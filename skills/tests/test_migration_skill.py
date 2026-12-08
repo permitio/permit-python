@@ -1713,7 +1713,9 @@ def test_the_documented_warnings_as_errors_run_fails_on_a_flat_call(
     tmp_path: Path, path: Path
 ) -> None:
     command = re.search(
-        r"^\s*python -m pytest((?: -W (?:\"[^\"]+\"|\S+))+)\s*$", path.read_text(), re.MULTILINE
+        r"^\s*python -m pytest((?: -W (?:\"[^\"]+\"|[^\s\"]\S*))+)\s*$",
+        path.read_text(),
+        re.MULTILINE,
     )
     assert command, f"{path.name} has no `python -m pytest -W ...` command"
 
