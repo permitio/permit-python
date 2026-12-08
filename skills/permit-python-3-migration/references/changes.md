@@ -80,6 +80,10 @@ is installed with it. `idna` and `typing-extensions` still are.
 
 pydantic 2.0 to 2.4.1 are excluded on every Python.
 
+permit 3.1.0 raises the aiohttp floor to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 has advisories that
+3.14.4 fixes. The scanner checks pins against the floors of the newest 3.x release, so it reports
+an aiohttp pin that allows nothing from 3.14.5 up.
+
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic
   from 1 to 2 is D1, not C3.

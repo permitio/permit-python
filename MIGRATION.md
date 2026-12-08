@@ -130,12 +130,15 @@ it, so declare the ones your code imports first (C2).
     - typing-extensions releases before 4.6 break `import permit` on Python 3.12 and later, releases
       before 4.12 break it on 3.13 and later, and 4.12-4.13 lose `TypedDict` keys on 3.14.
     - loguru releases before 0.7.3 warn on 3.14 about an asyncio API that Python 3.16 removes.
+    - permit 3.1.0 raises the aiohttp floor again, to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 has
+      advisories that 3.14.4 fixes. A project whose aiohttp pin allows nothing from 3.14.5 up
+      does not get permit 3.1.0.
 - **Who is affected:** projects that pin one of these packages below its floor.
 - **What to do:** raise the pin.
 
 ```diff
 - aiohttp==3.12.14
-+ aiohttp>=3.14.3,<4
++ aiohttp>=3.14.5,<4
 ```
 
 Breaking change 4 in the release notes, the typed package, is covered under [Typing](#typing).

@@ -866,6 +866,16 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             id="pip-compiled",
         ),
         pytest.param(
+            "requirements.txt",
+            """
+            permit>=3.0.0,<4
+            aiohttp==3.14.4
+            aiohttp==3.14.5
+            """,
+            [(2, "C3", SAFE)],
+            id="below-a-floor-raised-after-3.0.0",
+        ),
+        pytest.param(
             "pyproject.toml",
             """
             [project]
@@ -1545,7 +1555,20 @@ def test_the_removed_name_tables_match_the_scanner() -> None:
     assert set(removed_rows(MIGRATION, "A6")) == set(removed_rows(CHANGES, "A6"))
 
 
-def test_the_floor_tables_match_the_runtime_requirements() -> None:
+# What permit 3.0.0 declared. The floor tables in MIGRATION.md and references/changes.md
+# describe the upgrade to 3.0.0 and stay at it. A later 3.x release may raise one of these
+# floors (3.1.0 raises aiohttp's to 3.14.5 for advisories fixed in 3.14.4), but never lowers
+# one or moves a ceiling. The scanner checks pins against the current floors in pyproject.toml,
+# so a pin it accepts lets the newest 3.x release install, and section C3 of both documents
+# names each floor raised since 3.0.0.
+PERMIT_3_0_0_REQUIREMENTS = {
+    "aiohttp": ">=3.14.3,<4",
+    "loguru": ">=0.7.3,<1",
+    "typing-extensions": ">=4.14.0,<5",
+}
+
+
+def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floors() -> None:
     with (REPO_ROOT / "pyproject.toml").open("rb") as file:
         dependencies = tomllib.load(file)["project"]["dependencies"]
     requirements: dict[str, list[Requirement]] = {}
@@ -1575,13 +1598,21 @@ def test_the_floor_tables_match_the_runtime_requirements() -> None:
         assert set(cells) == {"aiohttp", "loguru", "typing-extensions", "pydantic"}, path.name
         for name in ("aiohttp", "loguru", "typing-extensions"):
             specifier = SpecifierSet(cells[name].strip("`"))
-            assert [requirement.specifier for requirement in requirements[name]] == [specifier], (
-                name
-            )
-            assert scan.FLOOR_TEXT[name] == f"{name}{cells[name].strip('`')}"
+            assert specifier == SpecifierSet(PERMIT_3_0_0_REQUIREMENTS[name]), (path.name, name)
             floor = next(spec.version for spec in specifier if spec.operator == ">=")
             ceiling = next(spec.version for spec in specifier if spec.operator == "<")
-            assert scan.FLOORS[name] == [(Version(floor).release, Version(ceiling).release)], name
+            (current,) = requirements[name]
+            current_floor = next(s.version for s in current.specifier if s.operator == ">=")
+            current_ceiling = next(s.version for s in current.specifier if s.operator == "<")
+            assert Version(current_floor) >= Version(floor), name
+            assert current_ceiling == ceiling, name
+            current_text = f"{name}>={current_floor},<{current_ceiling}"
+            assert scan.FLOOR_TEXT[name] == current_text, name
+            assert scan.FLOORS[name] == [
+                (Version(current_floor).release, Version(current_ceiling).release)
+            ], name
+            if Version(current_floor) > Version(floor):
+                assert f"`{current_text}`" in doc_section(path, "C3"), (path.name, name)
         floors = re.findall(
             r"`>=([\d.]+),<2` or `>=([\d.]+)` on (?:Python )?(3\.\d+)(?:-(3\.\d+))?",
             cells["pydantic"],

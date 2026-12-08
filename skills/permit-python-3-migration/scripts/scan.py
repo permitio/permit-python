@@ -230,15 +230,16 @@ IMPORT_IGNORE_CODES = {
 Version = Tuple[int, ...]
 Bound = Tuple[str, Version]
 
-# Allowed version ranges in permit 3.0.0, as [low, high) pairs; None is open.
+# Allowed version ranges in the newest permit 3.x release, as [low, high) pairs; None is open.
+# permit 3.1.0 raised aiohttp's floor from 3.14.3 to 3.14.5.
 FLOORS: Dict[str, List[Tuple[Optional[Version], Optional[Version]]]] = {
-    "aiohttp": [((3, 14, 3), (4,))],
+    "aiohttp": [((3, 14, 5), (4,))],
     "typing-extensions": [((4, 14, 0), (5,))],
     "loguru": [((0, 7, 3), (1,))],
     "pydantic": [((1, 10, 18), (2,)), ((2, 4, 2), None)],
 }
 FLOOR_TEXT = {
-    "aiohttp": "aiohttp>=3.14.3,<4",
+    "aiohttp": "aiohttp>=3.14.5,<4",
     "typing-extensions": "typing-extensions>=4.14.0,<5",
     "loguru": "loguru>=0.7.3,<1",
     "pydantic": (
