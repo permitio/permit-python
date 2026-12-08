@@ -32,6 +32,7 @@ from permit.api.base import BasePermitApi, SimpleHttpClient
 from permit.exceptions import PermitConnectionError
 from permit.pdp_api.base import BasePdpPermitApi
 from permit.sync import Permit as SyncPermit
+from permit.utils import http_sessions
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.sdk_logger import sdk_logger
 from tests.keepalive_server import KeepAliveServer, ServedRequest
@@ -570,6 +571,19 @@ async def test_a_write_to_the_api_is_sent_once() -> None:
         await client.close()
 
     assert [request.method for request in server.requests] == ["GET", "POST"]
+
+
+async def test_an_idle_connection_is_not_reused_after_the_keep_alive_timeout(
+    server: KeepAliveServer, client: Permit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(http_sessions, "_KEEPALIVE_TIMEOUT_SECONDS", 0.2)
+
+    assert await check(client)
+    await asyncio.sleep(0.5)
+    assert await check(client)
+    await client.close()
+
+    assert (server.opened, server.wait_until_closed(2)) == (2, 2)
 
 
 # --- close() and the context manager -------------------------------------------

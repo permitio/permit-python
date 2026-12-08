@@ -1,15 +1,17 @@
+import ssl
 from typing import TYPE_CHECKING, Literal
 
 from permit.api.context import ApiContext
+from permit.utils.http_sessions import require_verifying_client_context
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 
 if TYPE_CHECKING:
     # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import BaseModel, Field
+    from pydantic.v1 import BaseModel, Field, validator
 elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import BaseModel, Field
+    from pydantic import BaseModel, Field, validator
 else:
-    from pydantic.v1 import BaseModel, Field
+    from pydantic.v1 import BaseModel, Field, validator
 
 
 class LoggerConfig(BaseModel):
@@ -152,6 +154,37 @@ class PermitConfig(BaseModel):
         default=None,
         description="The policy to apply when the facts sync timeout is reached.",
     )
+    ssl_context: ssl.SSLContext | None = Field(
+        default=None,
+        description="The TLS settings, trusted certificates included, of every HTTPS "
+        "connection the client opens: to the Permit REST API, Elements, the PDP's decision "
+        "routes and its API, and the facts requests sent through the PDP. One context "
+        "verifies them all. For example, ssl.create_default_context(cafile=certifi.where()) "
+        "trusts certifi's CA bundle in place of Python's default store, and the context's "
+        "load_verify_locations(cafile='/path/to/private-ca.pem') adds a private CA to it. It "
+        "must be a client context that verifies the server's certificate and hostname: a "
+        "context made for servers (ssl.PROTOCOL_TLS_SERVER), or one whose verify_mode is "
+        "ssl.CERT_NONE or whose check_hostname is False, is rejected when the configuration "
+        "is created and when a client, or an API object or enforcer on its own, is built from "
+        "it. The client uses the context as given, without copying it, and does not check it "
+        "again after it is built. A configuration that holds a context cannot be pickled or "
+        "deep-copied, because an ssl.SSLContext cannot. None, the default, uses aiohttp's "
+        "default context, which trusts Python's default certificate store. A URL that starts "
+        "with http://, such as the default pdp, opens no TLS connection.",
+    )
 
     class Config:
         arbitrary_types_allowed = True
+
+    @validator("ssl_context", pre=True)
+    @classmethod
+    def _require_a_verifying_client_context(cls, context: object) -> object:
+        """Reject an ``ssl_context`` the SDK cannot connect with, or that verifies nothing.
+
+        Raises:
+            TypeError: If it is neither None nor an ``ssl.SSLContext``.
+            ValueError: If it is a server context, or does not verify the server's
+                certificate or hostname.
+        """
+        require_verifying_client_context(context)
+        return context

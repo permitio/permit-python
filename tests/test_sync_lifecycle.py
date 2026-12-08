@@ -1041,7 +1041,7 @@ def test_a_session_close_handed_to_the_loop_as_it_stops_still_closes_the_session
 ) -> None:
     """The loop cancels that close as it settles; shutting down its async generators closes it."""
     loop_thread = _LoopThread()
-    sessions = LoopSessions()
+    sessions = LoopSessions(ssl_context=None)
 
     async def open_a_connection(through: LoopSessions) -> None:
         session = await through.current()

@@ -70,8 +70,8 @@ class Permit:
             creation_site(self).warn(facts_proxied_to_the_cloud_pdp(self._config.pdp), UserWarning)
 
         configure_logger(self._config)
-        self._api_sessions = LoopSessions()
-        self._pdp_sessions = LoopSessions()
+        self._api_sessions = LoopSessions(ssl_context=self._config.ssl_context)
+        self._pdp_sessions = LoopSessions(ssl_context=self._config.ssl_context)
         # A client made by wait_for_sync() uses the sessions of the client it was made from,
         # and leaves closing them to that client.
         self._owns_sessions = True

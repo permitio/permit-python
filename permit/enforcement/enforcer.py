@@ -191,7 +191,7 @@ class Enforcer:
         self._base_url = self._config.pdp
         # The PDP URL as error messages show it: a proxy URL's user and password left out.
         self._shown_pdp_url = without_userinfo(self._config.pdp)
-        self._sessions = LoopSessions()
+        self._sessions = LoopSessions(ssl_context=self._config.ssl_context)
 
     def _use_sessions(self, sessions: LoopSessions) -> None:
         """Send the queries through ``sessions`` from now on."""

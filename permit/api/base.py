@@ -106,7 +106,8 @@ class SimpleHttpClient:
         timeout: The total timeout of each request in seconds, in place of
             ``client_config["timeout"]``.
         sessions: The sessions to send the requests through. Without them, the client has
-            sessions of its own.
+            sessions of its own, which use aiohttp's default TLS settings: Python's default
+            certificate store.
         container_pdp_advice: For a client of a PDP route that only the container PDP
             serves: what to do instead, said by the error it raises when the cloud PDP
             answers 404 for the route (see ``is_cloud_pdp_route_not_found``). The error is a
@@ -139,7 +140,7 @@ class SimpleHttpClient:
             ClientTimeout(total=timeout) if timeout is not None else client_config.get("timeout")
         )
         self._base_url = base_url
-        self._sessions = sessions if sessions is not None else LoopSessions()
+        self._sessions = sessions if sessions is not None else LoopSessions(ssl_context=None)
         self._container_pdp_advice = container_pdp_advice
 
     def _use_sessions(self, sessions: LoopSessions) -> None:
@@ -349,7 +350,7 @@ class BasePermitApi:
             config: The Permit SDK configuration.
         """
         self.config = config
-        self._sessions = LoopSessions()
+        self._sessions = LoopSessions(ssl_context=config.ssl_context)
         self.__api_keys = self._build_http_client("/v2/api-key")
 
     def _use_sessions(self, sessions: LoopSessions) -> None:

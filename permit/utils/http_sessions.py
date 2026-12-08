@@ -4,6 +4,7 @@ import concurrent.futures
 import contextlib
 import functools
 import os
+import ssl
 import sys
 import threading
 import weakref
@@ -11,6 +12,54 @@ from collections.abc import AsyncGenerator
 from typing import NamedTuple
 
 import aiohttp
+
+
+def require_verifying_client_context(context: object) -> None:
+    """Reject an ``ssl_context`` the SDK cannot connect with, or that verifies nothing.
+
+    ``PermitConfig`` runs it when the configuration is created, and ``LoopSessions`` when it
+    is built, so a context put in a configuration without its validator, by assignment,
+    ``copy(update=...)`` or ``construct()``, or changed after the configuration was created,
+    is checked too. None passes: it stands for aiohttp's default context, which verifies the
+    server's certificate and hostname.
+
+    Args:
+        context: The value given for ``ssl_context``.
+
+    Raises:
+        TypeError: If it is neither None nor an ``ssl.SSLContext``.
+        ValueError: If it is a server context, or does not verify the server's
+            certificate or hostname.
+    """
+    if context is None:
+        return
+    trust_a_ca = "ssl.create_default_context(cafile='/path/to/ca.pem')"
+    if not isinstance(context, ssl.SSLContext):
+        msg = (
+            f"ssl_context takes an ssl.SSLContext, not {type(context).__name__}. "
+            f"To trust the certificates in a CA bundle file, pass {trust_a_ca}."
+        )
+        raise TypeError(msg)
+    if context.protocol == ssl.PROTOCOL_TLS_SERVER:
+        msg = (
+            "ssl_context is a server context (ssl.PROTOCOL_TLS_SERVER), which cannot open "
+            f"the SDK's connections. Pass a client context, such as {trust_a_ca}."
+        )
+        raise ValueError(msg)
+    if context.verify_mode == ssl.CERT_NONE:
+        msg = (
+            "ssl_context does not verify certificates (its verify_mode is ssl.CERT_NONE). "
+            "The SDK takes only a context that verifies the server's certificate and "
+            f"hostname. To trust a private CA, pass {trust_a_ca}."
+        )
+        raise ValueError(msg)
+    if not context.check_hostname:
+        msg = (
+            "ssl_context does not check hostnames (its check_hostname is False). The SDK "
+            "takes only a context that verifies the server's certificate and hostname. "
+            f"To trust a private CA, pass {trust_a_ca}."
+        )
+        raise ValueError(msg)
 
 
 class _LoopSession(NamedTuple):
@@ -50,13 +99,30 @@ class LoopSessions:
     session serves every request sent from its loop. They keep no cookies either, so a
     request carries exactly the headers it would carry through a session of its own.
 
+    Every session's connections use ``ssl_context`` for TLS, so every HTTPS request sent
+    through these sessions verifies the server against it; None uses aiohttp's default,
+    Python's default certificate store. The sessions are the only ones the SDK opens.
+    ``require_verifying_client_context()`` checks the context when this object is built, so
+    every client, API object and enforcer refuses, as it is built, a context that does not
+    verify the server's certificate and hostname, however its configuration got it. The
+    context is used as given, without copying it, and is not checked again after that.
+
     Every API object, HTTP client and enforcer builds one of these for itself, so that it
     works when used alone. A ``Permit`` client then gives all of them its own two, one for
     the Permit API and one for the PDP, through their ``_use_sessions()``: the ones they
     built open no session, and are collected right away.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, ssl_context: ssl.SSLContext | None) -> None:
+        """Build the sessions of a client, after checking ``ssl_context``.
+
+        Raises:
+            TypeError: If ``ssl_context`` is neither None nor an ``ssl.SSLContext``.
+            ValueError: If ``ssl_context`` is a server context, or does not verify the
+                server's certificate or hostname.
+        """
+        require_verifying_client_context(ssl_context)
+        self._ssl_context = ssl_context
         self._lock = threading.Lock()
         # Changed in place only: the finalizer holds this dict.
         self._sessions: dict[asyncio.AbstractEventLoop, _LoopSession] = {}
@@ -80,8 +146,13 @@ class LoopSessions:
             abandoned = self._take_sessions_of_closed_loops() + _take_orphans_of_closed_loops()
             session = aiohttp.ClientSession(
                 # No limit on concurrent connections, as when every request had a session of
-                # its own; idle connections are kept open for the next request.
-                connector=aiohttp.TCPConnector(limit=0),
+                # its own; idle connections are kept open for the next request, for
+                # _KEEPALIVE_TIMEOUT_SECONDS. ssl=True is aiohttp's default.
+                connector=aiohttp.TCPConnector(
+                    limit=0,
+                    keepalive_timeout=_KEEPALIVE_TIMEOUT_SECONDS,
+                    ssl=True if self._ssl_context is None else self._ssl_context,
+                ),
                 cookie_jar=aiohttp.DummyCookieJar(),
             )
             closer = _close_with_loop(weakref.ref(self), loop, session)
@@ -344,6 +415,13 @@ _open_at_exit: weakref.WeakSet[LoopSessions] = weakref.WeakSet()
 # collected LoopSessions, and those close() kept while their loop had a new one.
 _orphaned: dict[int, tuple[asyncio.AbstractEventLoop, _LoopSession]] = {}
 _closing_tasks: set[asyncio.Task[None]] = set()
+# How long a connection is kept idle for the next request; aiohttp's default is 15 s. It is
+# below the idle timeout of common servers, such as uvicorn's 5 s and Node's 5 s, so the
+# client stops using a connection before such a server closes it. aiohttp checks it when it
+# takes a connection for a request too, so it holds when the loop did not run in between,
+# as between two runs of an asyncio.Runner. A server that closes sooner is still possible:
+# the enforcer sends a decision query again when its connection breaks.
+_KEEPALIVE_TIMEOUT_SECONDS = 4.0
 # How often close() looks whether a loop it waits for in another thread still runs.
 _STOPPED_LOOP_POLL_SECONDS = 0.05
 _sessions_lost_to_fork: list[_LoopSession] = []

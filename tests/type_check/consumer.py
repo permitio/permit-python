@@ -6,6 +6,7 @@ a type checker. The lines marked ``# type: ignore[...]`` are real mistakes that 
 errors: with warn_unused_ignores, the check fails if one of them stops being reported.
 """
 
+import ssl
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
@@ -72,6 +73,9 @@ async def async_client() -> None:
     permit = Permit(CONFIG)
     Permit(token="permit_key_x", pdp="http://localhost:7766")
     assert_type(permit.config, PermitConfig)
+    Permit(token="permit_key_x", ssl_context=ssl.create_default_context())
+    Permit(PermitConfig(token="permit_key_x", ssl_context=ssl.create_default_context()))
+    assert_type(permit.config.ssl_context, ssl.SSLContext | None)
 
     assert_type(await permit.check("user", "read", "document"), bool)
     assert_type(
@@ -203,6 +207,8 @@ def dict_parameters(query: CheckQuery) -> None:
 
 def sync_client() -> None:
     permit = SyncPermit(CONFIG)
+    SyncPermit(token="permit_key_x", ssl_context=ssl.create_default_context())
+    SyncPermit(PermitConfig(token="permit_key_x", ssl_context=ssl.create_default_context()))
 
     assert_type(permit.check("user", "read", "document"), bool)
     assert_type(permit.get_user_permissions("u"), dict[str, Any])
@@ -269,6 +275,10 @@ async def mistakes_stay_errors() -> None:
     # A required field is still required.
     UserCreate()  # type: ignore[call-arg]
     PermitConfig()  # type: ignore[call-arg]
+    # The trust store is an ssl.SSLContext: no flag turns verification off, and a CA
+    # bundle path is not a second way to name one.
+    PermitConfig(token="permit_key_x", ssl_context=False)  # type: ignore[arg-type]
+    PermitConfig(token="permit_key_x", ssl_context="/etc/ssl/cert.pem")  # type: ignore[arg-type]
     # Accepting both spellings of an aliased field does not mean accepting any name.
     UserInput(key="u", firstname="A")  # type: ignore[call-arg]
     # Accepting dicts does not mean accepting anything.

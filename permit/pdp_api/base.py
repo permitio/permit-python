@@ -16,7 +16,7 @@ class BasePdpPermitApi:
             config: The Permit SDK configuration.
         """
         self.config = config
-        self._sessions = LoopSessions()
+        self._sessions = LoopSessions(ssl_context=config.ssl_context)
 
     def _use_sessions(self, sessions: LoopSessions) -> None:
         """Send this API's requests through ``sessions`` from now on."""

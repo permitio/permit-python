@@ -89,8 +89,9 @@ with Permit(token="<YOUR_API_KEY>") as permit:
   `wait_for_sync()` logs a warning and yields the client itself, whose `close()` closes them.
 - A child process made by `fork()` leaves the connections it inherits to its parent, and
   opens its own; the blocking client starts a thread of its own in the child.
-- The number of connections open at once is not capped, as before. An idle connection is
-  closed after aiohttp's keep-alive timeout of 15 seconds.
+- The number of connections open at once is not capped, as before. A connection idle for 4
+  seconds is closed rather than used again, so the client stops using it before a server
+  with a common idle timeout, such as uvicorn's or Node's 5 seconds, closes it.
 - A server, or a proxy in between, that closes idle connections sooner, or closes one for
   another reason such as a restart, may close a connection just as a request goes out on it.
   The PDP's decision queries (`check()`, `bulk_check()`, `filter_objects()`, `check_url()`,
@@ -109,6 +110,50 @@ with Permit(token="<YOUR_API_KEY>") as permit:
   3.1.0, each request opened a connection of its own, which the load balancer placed. A
   load balancer that places each request, such as an HTTP ingress or a service mesh proxy,
   is not affected.
+
+### Trusted certificates
+
+Both clients verify the certificate of every HTTPS server they connect to against Python's
+default certificate store. To trust other certificates, pass an `ssl.SSLContext` as
+`ssl_context`. Every HTTPS connection the client opens then uses it: to the Permit API,
+Elements, the PDP's decision routes and its API, and the facts requests sent through the PDP.
+
+```py
+import ssl
+
+import certifi
+
+# certifi's CA bundle in place of Python's default store, for a Python whose store is
+# empty or out of date:
+context = ssl.create_default_context(cafile=certifi.where())
+
+# A private CA as well, for a PDP or a proxy whose certificate it signed. The same context
+# verifies the Permit API, so keep the public CAs in it:
+context.load_verify_locations(cafile="/path/to/private-ca.pem")
+
+permit = Permit(token="<YOUR_API_KEY>", ssl_context=context)
+```
+
+- Without `ssl_context`, the client uses aiohttp's default context, which trusts Python's
+  default certificate store: the file and the directory OpenSSL was built with
+  (`python -c "import ssl; print(ssl.get_default_verify_paths())"` shows them) and, on
+  Windows, the system's certificate store. Some Python builds, such as the python.org
+  installers for macOS, leave that store empty until you run their
+  `Install Certificates.command`.
+- `ssl.create_default_context(cafile=...)` trusts only the certificates in the file it is
+  given. Setting the `SSL_CERT_FILE` environment variable alone replaces the default file but
+  not the default directory: the certificates in OpenSSL's default directory stay trusted. To
+  trust only the certificates you choose, build the context from them.
+- The context must be a client context that verifies the server's certificate and hostname.
+  One made for servers (`ssl.PROTOCOL_TLS_SERVER`), and one whose `verify_mode` is
+  `ssl.CERT_NONE` or whose `check_hostname` is False, is rejected when the configuration is
+  created and when a client, or an API object or enforcer on its own, is built from it.
+- The client uses the context as given, without copying it, and does not check it again
+  after it is built.
+- A configuration that holds a context cannot be pickled or deep-copied, because an
+  `ssl.SSLContext` cannot. Build the context in each process.
+- certifi is not a dependency of permit: install it to use it.
+- A URL that starts with `http://`, such as the default `pdp`, opens no TLS connection.
 
 ## Authorization decisions
 
