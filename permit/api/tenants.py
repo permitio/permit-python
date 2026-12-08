@@ -124,8 +124,7 @@ class TenantsApi(BasePermitApi):
         The request always goes to the Permit REST API, even with ``proxy_facts_via_pdp``
         set, so ``wait_for_sync()`` does not make it wait for the PDP. A membership without a
         role does not show in ``permit.get_user_tenants()``, which lists the tenants in which
-        the user has a role, and ``delete_tenant_user()`` cannot remove it: delete the user
-        with ``api.users.delete()`` instead.
+        the user has a role. ``delete_tenant_user()`` removes it.
 
         Needs an environment-level API key, or a broader key with the SDK's API context set
         to the environment.
@@ -317,16 +316,17 @@ class TenantsApi(BasePermitApi):
 
     @validate_arguments
     async def delete_tenant_user(self, tenant_key: str, user_key: str) -> None:
-        """Removes the roles a user holds in a tenant.
+        """Removes a user from a tenant.
 
-        The API removes the user's tenant-level roles in the tenant, and answers 404 when the
-        user holds none there. That includes a member that ``create_user()`` created without a
-        role, which this cannot remove: delete such a user with ``api.users.delete()``.
+        The API removes the user's tenant-level roles in the tenant, their roles on the
+        tenant's resource instances, and their membership in it, so ``list_tenant_users()``
+        no longer lists the user. A member that ``create_user()`` created without a role is
+        removed too. The API answers 404 when the user has no role and no membership in the
+        tenant.
 
-        When the user is then left with no tenant-level role in any tenant, the API deletes
-        the user, even if the user is still a member of a tenant without a role or holds roles
-        on resource instances, so ``create_user()`` can create a user with that key again.
-        Otherwise the user stays a member of the tenant, with no tenant-level role there.
+        When the user is then left with no role and no membership in any tenant, the API
+        deletes the user, so ``create_user()`` can create a user with that key again.
+        Otherwise the user stays, with their roles and memberships in the other tenants.
 
         Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
         PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
@@ -334,11 +334,11 @@ class TenantsApi(BasePermitApi):
 
         Args:
             tenant_key: The key of the tenant.
-            user_key: The key of the user whose roles in the tenant to remove.
+            user_key: The key of the user to remove from the tenant.
 
         Raises:
-            PermitApiError: If the user holds no tenant-level role in the tenant (404), or the
-                API returns any other error HTTP status code.
+            PermitApiError: If the user has no role and no membership in the tenant (404), or
+                the API returns any other error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """

@@ -249,8 +249,10 @@ await permit.check("alice", "edit", {"type": "document", "key": "readme", "tenan
 user a role in the tenant with `permit.api.users.assign_role()` instead. The request always
 goes to the Permit REST API, even with `proxy_facts_via_pdp`, and needs an environment-level
 API key, or a broader key with the SDK's API context set to the environment.
-`permit.api.tenants.delete_tenant_user()` answers 404 for a member with no role, so remove
-such a member with `permit.api.users.delete()`.
+`permit.api.tenants.delete_tenant_user()` removes a user from a tenant, with or without a role
+there: their tenant-level roles, their roles on the tenant's resource instances and their
+membership. It answers 404 when the user has none of these in the tenant. Once the user has no
+role and no membership in any tenant, the API deletes the user.
 
 `permit.get_user_tenants("alice")` asks the PDP for the tenants in which the user has a
 tenant-level role, as `TenantDetails` objects with a `key` and `attributes`. Membership

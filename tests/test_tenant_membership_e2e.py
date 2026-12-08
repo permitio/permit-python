@@ -2,10 +2,11 @@
 
 ``tenants.create_user`` creates a user as a member of one tenant, with no role there. The
 user must be new: the API answers 409 for a key that already exists, so it does not add
-an existing user to another tenant. ``tenants.delete_tenant_user`` removes the roles the
-user holds in the tenant, and answers 404 for a member with no role there. A user who
-still holds a role in another tenant stays a member; the API deletes a user left with no
-role in any tenant.
+an existing user to another tenant. ``tenants.delete_tenant_user`` removes the user from
+the tenant, with or without a role there: their tenant-level roles, their roles on the
+tenant's resource instances and their membership. It answers 404 when the user has none
+of these in the tenant. A user who still has a role or a membership in another tenant
+stays; the API deletes a user left with none of these anywhere.
 
 ``get_user_tenants`` asks the PDP for the user's tenants. The PDP lists the tenants in
 which the user holds a role assigned in the tenant, with each tenant's attributes; a
@@ -13,7 +14,8 @@ member with no role in a tenant is not listed. Only a container PDP serves the r
 the tests that call it skip when the PDP in use is the hosted cloud PDP (conftest.py's
 ``container_pdp`` fixture).
 
-Each test makes its own tenants, role and user in the environment the API key belongs to.
+Each test makes its own tenants, roles, users and resource instances in the environment
+the API key belongs to.
 Every key is unique to the run, and every delete is registered before the create it
 undoes, so a test that fails part way still removes what it made. Teardown runs in
 reverse order of registration, and a 404 there counts as success.
@@ -42,6 +44,10 @@ pytestmark = pytest.mark.e2e
 NOT_FOUND: Final[int] = 404
 CONFLICT: Final[int] = 409
 REGION: Final[dict[str, Any]] = {"region": "eu"}
+READ: Final[str] = "read"
+# The role the document type grants on its instances.
+EDITOR: Final[str] = "editor"
+DOCUMENT_KEY: Final[str] = "readme"
 
 # Writes reach the PDP asynchronously. The bound is reached only when an answer never
 # converges; polling returns as soon as it does.
@@ -85,6 +91,37 @@ async def create_role(permit: Permit, teardown: AsyncExitStack) -> str:
     return key
 
 
+async def create_document(permit: Permit, teardown: AsyncExitStack, tenant: str) -> str:
+    """Create a document type with an ``editor`` role, and one document in the tenant.
+
+    Both deletes are registered first. Returns the document as ``"<type>:<key>"``.
+    """
+    document_type = unique_key("member-doc")
+    teardown.push_async_callback(
+        delete_quietly,
+        functools.partial(permit.api.resources.delete, document_type),
+        f"resource '{document_type}'",
+    )
+    await permit.api.resources.create(
+        {
+            "key": document_type,
+            "name": document_type,
+            "actions": {READ: {}},
+            "roles": {EDITOR: {"name": "Editor", "permissions": [READ]}},
+        }
+    )
+    document = f"{document_type}:{DOCUMENT_KEY}"
+    teardown.push_async_callback(
+        delete_quietly,
+        functools.partial(permit.api.resource_instances.delete, document),
+        f"resource instance '{document}'",
+    )
+    await permit.api.resource_instances.create(
+        {"key": DOCUMENT_KEY, "resource": document_type, "tenant": tenant}
+    )
+    return document
+
+
 def register_user_delete(permit: Permit, teardown: AsyncExitStack, user_key: str) -> None:
     """Register the delete of a user that ``create_user`` is about to create."""
     teardown.push_async_callback(
@@ -93,10 +130,21 @@ def register_user_delete(permit: Permit, teardown: AsyncExitStack, user_key: str
 
 
 async def assign_role(
-    permit: Permit, teardown: AsyncExitStack, user_key: str, role: str, tenant: str
+    permit: Permit,
+    teardown: AsyncExitStack,
+    user_key: str,
+    role: str,
+    tenant: str,
+    *,
+    resource_instance: str | None = None,
 ) -> None:
-    """Give the user a role in the tenant, its removal registered first."""
+    """Give the user a role in the tenant, its removal registered first.
+
+    With ``resource_instance``, the role is on that instance of the tenant instead.
+    """
     assignment = {"user": user_key, "role": role, "tenant": tenant}
+    if resource_instance is not None:
+        assignment["resource_instance"] = resource_instance
     teardown.push_async_callback(
         delete_quietly,
         functools.partial(permit.api.users.unassign_role, assignment),
@@ -145,6 +193,13 @@ async def test_create_user_creates_a_member_with_no_role(
         listed = await tenants.list_tenant_users(tenant_key)
         return [(user.key, tenant_roles(user)) for user in listed.data]
 
+    async def roles_in(tenant_key: str) -> list[tuple[str, str | None]]:
+        """The user's role assignments in the tenant, as ``(role, resource instance)``."""
+        assignments = await permit.api.role_assignments.list(
+            user_key=user_key, tenant_key=tenant_key
+        )
+        return [(assignment.role, assignment.resource_instance) for assignment in assignments]
+
     member = await tenants.create_user(
         tenant,
         UserCreate(
@@ -183,30 +238,36 @@ async def test_create_user_creates_a_member_with_no_role(
         await tenants.create_user(missing_tenant, {"key": unadded_key})
     assert no_tenant.value.status_code == NOT_FOUND
 
-    # The member holds no role in the tenant, so delete_tenant_user has nothing to remove.
-    with pytest.raises(PermitApiError) as no_role:
-        await tenants.delete_tenant_user(tenant, user_key)
-    assert no_role.value.status_code == NOT_FOUND
-    assert await members_of(tenant) == [(user_key, [(tenant, [])])]
-
-    await assign_role(permit, teardown, user_key, role, tenant)
     await assign_role(permit, teardown, user_key, role, other_tenant)
+    # The member holds no role in the tenant: delete_tenant_user removes the membership.
     await tenants.delete_tenant_user(tenant, user_key)
 
-    # The user still holds a role in the other tenant, so they stay a member of this one.
-    assert await members_of(tenant) == [(user_key, [(tenant, [])])]
+    # The user still holds a role in the other tenant, so the API keeps the user.
+    assert await members_of(tenant) == []
+    assert await members_of(other_tenant) == [(user_key, [(other_tenant, [role])])]
+    with pytest.raises(PermitApiError) as nothing_left:
+        await tenants.delete_tenant_user(tenant, user_key)
+    assert nothing_left.value.status_code == NOT_FOUND
+
+    # A role on one of the tenant's resource instances is removed with the user too.
+    document = await create_document(permit, teardown, tenant)
+    await assign_role(permit, teardown, user_key, EDITOR, tenant, resource_instance=document)
+    assert await roles_in(tenant) == [(EDITOR, document)]
+    await tenants.delete_tenant_user(tenant, user_key)
+
+    assert await roles_in(tenant) == []
+    assert await members_of(tenant) == []
     assert await members_of(other_tenant) == [(user_key, [(other_tenant, [role])])]
 
     await tenants.delete_tenant_user(other_tenant, user_key)
 
-    # No role is left in any tenant, so the API deleted the user, membership and all.
+    # No role and no membership is left in any tenant, so the API deleted the user.
     assert await members_of(other_tenant) == []
-    assert await members_of(tenant) == []
     with pytest.raises(PermitApiError) as deleted_user:
         await permit.api.users.get(user_key)
     assert deleted_user.value.status_code == NOT_FOUND
     with pytest.raises(PermitApiError) as removed_twice:
-        await tenants.delete_tenant_user(tenant, user_key)
+        await tenants.delete_tenant_user(other_tenant, user_key)
     assert removed_twice.value.status_code == NOT_FOUND
 
 
