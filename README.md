@@ -680,8 +680,9 @@ that says what to do instead.
 - **The flat methods on `permit.api`**, such as `permit.api.get_user()`. Use the grouped
   APIs instead, such as `permit.api.users.get()`. Each flat method's warning names its
   replacement.
-- **`permit.api.tenants.add_user()`**, an alias of `permit.api.tenants.create_user()`. The
-  route creates the user, so `create_user()` is the name that says what it does.
+- **`permit.api.tenants.add_user()`**, an alias of `permit.api.tenants.create_user()`, added in
+  3.1.0. It warns when called, and permit 4.0 removes it. The route creates the user, so
+  `create_user()` is the name that says what it does.
 - **The `detailed_key` argument of `permit.api.resource_instances.list()`**, which sends a
   query parameter the API has deprecated. Use `permit.api.resource_instances.list_detailed()`
   instead (see [Detailed lists](#detailed-lists)). Only a call that passes `detailed_key=True`

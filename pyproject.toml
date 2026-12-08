@@ -29,6 +29,10 @@ classifiers = [
 # Open ranges on purpose: this is a library, and consumers resolve these
 # against their own tree. The floors are the real exposure, which is why
 # .github/scripts/audit-deps.sh scans them with --resolution lowest-direct.
+# Every floor but pydantic's is the release uv.lock pins, which CI tests, raised
+# by hand with each update (CONTRIBUTING.md, "Dependencies");
+# tests/test_offline_regressions.py fails while one is lower. The comments say
+# why releases below a floor would not do.
 dependencies = [
     # 3.14.3 has eleven HIGH advisories fixed in 3.14.4 (CVE-2026-111064, CVE-2026-111066,
     # CVE-2026-123817, CVE-2026-128124 and CVE-2026-128126 to CVE-2026-128132). The floor
@@ -40,10 +44,9 @@ dependencies = [
     # 6.7.0 to 6.9.0 are affected by CVE-2026-104874, a reference leak in the items-view
     # union and subtraction, and 6.9.1 has wheels for every supported Python.
     "multidict>=6.9.1,<7",
-    # The floor is the release uv.lock pins, which CI tests, raised by hand with each update
-    # (CONTRIBUTING.md, "Dependencies"). 0.8.0 adds the UTC offset to the time in loguru's
-    # default format (MIGRATION.md, C3). Releases before 0.7.3 also warn on `import loguru`
-    # under Python 3.14: they call asyncio.iscoroutinefunction, which 3.16 removes.
+    # 0.8.0 adds the UTC offset to the time in loguru's default format (MIGRATION.md, C3).
+    # Releases before 0.7.3 also warn on `import loguru` under Python 3.14: they call
+    # asyncio.iscoroutinefunction, which 3.16 removes.
     "loguru>=0.8.0,<1",
     # pydantic has one line per Python range, updated by hand: Dependabot ignores
     # pydantic (see .github/dependabot.yml). Why each version is excluded:
@@ -74,17 +77,14 @@ dependencies = [
     'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1; python_version < "3.13"',
     'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*; python_version == "3.13"',
     'pydantic[email]>=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*; python_version >= "3.14"',
-    # 4.14.0 is the lowest release that works on every supported Python: releases
-    # before 4.6 break `import permit` on 3.12+, before 4.12 on 3.13+, and 4.12-4.13
-    # lose TypedDict keys on 3.14.
-    "typing-extensions>=4.14.0,<5",
-    # Imported directly (permit/api/base.py). aiohttp requires it too: from 1.25.1 since
-    # aiohttp 3.14.4, so every install permit allows gets 1.25.1 or later. This
-    # floor is the first release the API-key redaction tests pass on: before it, a
-    # redirect to a host with a zero-width space fails with a DNS error the key cannot be
-    # removed from, which the SDK then leaves out of its exception. It has wheels for
-    # every supported Python, 3.14 and 3.14t included.
-    "yarl>=1.24.5,<2",
+    # Releases before 4.6 break `import permit` on 3.12+, before 4.12 on 3.13+, and
+    # 4.12-4.13 lose TypedDict keys on 3.14.
+    "typing-extensions>=4.16.0,<5",
+    # Imported directly (permit/api/base.py). aiohttp 3.14.4 and later require 1.25.1 too.
+    # Releases before 1.24.5 fail the API-key redaction tests: a redirect to a host with a
+    # zero-width space fails with a DNS error the key cannot be removed from, which the SDK
+    # then leaves out of its exception.
+    "yarl>=1.25.1,<2",
 ]
 
 [project.urls]

@@ -145,6 +145,9 @@ it, so declare the ones your code imports first (C2).
       when `NO_COLOR` is set or `TERM` is `dumb`, and colours a stderr that is not a terminal
       when `FORCE_COLOR` is set. The lines the SDK and your application write there change
       with it.
+    - permit 3.1.0 also raises the typing-extensions floor, to `typing-extensions>=4.16.0,<5`, the
+      release it is tested on. A project whose typing-extensions pin allows nothing from 4.16.0 up
+      does not get permit 3.1.0.
 - **Who is affected:** projects that pin one of these packages below its floor.
 - **What to do:** raise the pin.
 

@@ -62,11 +62,13 @@ uv run --group pydantic-v1 ty check
   dependency to a newer release in `uv.lock`, it also raises that dependency's floor in
   `[project].dependencies` to the same release, by hand. Dependabot's uv updates move only
   `uv.lock` and the exact pins of the `dev` group: they leave a `>=` floor that already
-  allows the new release as it is. Update the comment above the floor too. For aiohttp,
-  typing-extensions and loguru, `skills/tests` fails until section C3 of `MIGRATION.md` and
-  of the migration skill's `references/changes.md`, and the skill's `scripts/scan.py`, name
-  the new floor. pydantic is the exception: Dependabot does not update it, and its floors are
-  set per Python range for the reasons in the comments above its lines.
+  allows the new release as it is. `tests/test_offline_regressions.py` fails while a floor
+  is below the release `uv.lock` resolves for it, and names each such floor. Update the
+  comment above the floor too. For aiohttp, typing-extensions and loguru, `skills/tests`
+  fails until section C3 of `MIGRATION.md` and of the migration skill's
+  `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor. pydantic
+  is the exception: Dependabot does not update it, and its floors are set per Python range
+  for the reasons in the comments above its lines.
 - Dev tools are exact pins in the `dev` dependency group, which `uv sync` installs by
   default.
 - After changing either, run `uv lock` and commit `uv.lock` with the change. The `uv-lock`

@@ -22,6 +22,7 @@ import aiohttp
 import pydantic
 import pytest
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 from packaging.version import Version
 from pydantic.v1 import ValidationError
 from pytest_httpserver import HTTPServer
@@ -570,6 +571,7 @@ async def test_a_pdp_answering_501_raises_a_connection_error_naming_the_status(
 
 
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+UV_LOCK = PYPROJECT.with_name("uv.lock")
 
 
 def runtime_requirement(name: str, python_version: str) -> Requirement:
@@ -707,6 +709,37 @@ def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
     for affected in ("6.7.0", "6.8.0", "6.9.0"):
         assert not specifier.contains(affected), affected
     assert specifier.contains("6.9.1")
+
+
+def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None:
+    # Dependabot's uv updates move only uv.lock, so a floor left below the locked release
+    # lets consumers install a release CI no longer tests. pydantic is the exception: its
+    # range spans pydantic 1 and 2, and uv.lock pins one release of each.
+    with PYPROJECT.open("rb") as file:
+        dependencies = tomllib.load(file)["project"]["dependencies"]
+    with UV_LOCK.open("rb") as file:
+        packages = tomllib.load(file)["package"]
+    locked: dict[str, list[Version]] = {}
+    for package in packages:
+        locked.setdefault(canonicalize_name(package["name"]), []).append(
+            Version(package["version"])
+        )
+
+    lagging = []
+    for requirement in map(Requirement, dependencies):
+        name = canonicalize_name(requirement.name)
+        if name == "pydantic":
+            continue
+        floors = [Version(spec.version) for spec in requirement.specifier if spec.operator == ">="]
+        assert len(floors) == 1, f"{requirement}: expected one >= floor, got {floors}"
+        assert name in locked, f"{name} is a runtime dependency that uv.lock does not resolve"
+        lowest_locked = min(locked[name])
+        if floors[0] < lowest_locked:
+            lagging.append(
+                f"{name}>={floors[0]} is below the {lowest_locked} that uv.lock resolves:"
+                " raise the floor by hand (CONTRIBUTING, Dependencies)"
+            )
+    assert not lagging, "\n".join(lagging)
 
 
 def test_deprecated_decorator_keeps_async_functions_async() -> None:
