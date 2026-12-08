@@ -49,6 +49,7 @@ from permit.utils.sdk_logger import (
     sdk_logger,
     without_userinfo,
 )
+from tests.utils import chained_exceptions
 
 SENTINEL = "permit_key_SENTINEL_9f8e7d6c5b4a39281706f5e4d3c2b1a0"
 # The key as given and as aiohttp lower-cases it in some of its error messages.
@@ -876,18 +877,6 @@ def assert_holds_no_key(error: BaseException) -> None:
     shown += [repr(vars(chained)) + repr(chained.args) for chained in chained_exceptions(error)]
     for key in SENTINEL_SPELLINGS:
         assert [text for text in shown if key in text] == []
-
-
-def chained_exceptions(error: BaseException) -> list[BaseException]:
-    """Every exception reachable from `error` through `__cause__` and `__context__`."""
-    found: list[BaseException] = []
-    pending: list[BaseException | None] = [error]
-    while pending:
-        current = pending.pop()
-        if current is not None and not any(current is seen for seen in found):
-            found.append(current)
-            pending += [current.__cause__, current.__context__]
-    return found
 
 
 @pytest.mark.parametrize("status", [200, 502])

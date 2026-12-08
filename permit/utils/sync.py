@@ -139,6 +139,12 @@ def _run_blocking(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
     try:
         asyncio.get_running_loop()
     except RuntimeError:
+        in_running_loop = False
+    else:
+        in_running_loop = True
+    # Outside the `except` block, or every exception the coroutine raises would carry the
+    # RuntimeError of this check as its context.
+    if not in_running_loop:
         return _run_in_new_event_loop(coroutine, call_site)
 
     # This thread already drives a running event loop, which cannot be reused:

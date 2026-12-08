@@ -34,7 +34,7 @@ from permit.api.base import SimpleHttpClient
 from permit.exceptions import PermitConnectionError
 from permit.sync import Permit as SyncPermit
 from permit.utils.sdk_logger import sdk_logger
-from tests.utils import FACTS, offline_config
+from tests.utils import FACTS, chained_exceptions, offline_config
 
 SENTINEL = "permit_key_SENTINEL_5b1e0c9d7a3f42e8b6d4c2a0f9e8d7c6"
 TIMEOUT = 1
@@ -286,18 +286,6 @@ async def outcomes(
             if isinstance(closed, Awaitable):
                 await closed
     return {case.id: result for case, result in zip(cases, results, strict=True)}
-
-
-def chained_exceptions(error: BaseException) -> list[BaseException]:
-    """Every exception reachable from `error` through `__cause__` and `__context__`."""
-    found: list[BaseException] = []
-    pending: list[BaseException | None] = [error]
-    while pending:
-        current = pending.pop()
-        if current is not None and not any(current is seen for seen in found):
-            found.append(current)
-            pending += [current.__cause__, current.__context__]
-    return found
 
 
 @pytest.fixture

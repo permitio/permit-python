@@ -70,6 +70,18 @@ def sent(request: Request) -> dict[str, Any]:
     }
 
 
+def chained_exceptions(error: BaseException) -> list[BaseException]:
+    """Every exception reachable from `error` through `__cause__` and `__context__`."""
+    found: list[BaseException] = []
+    pending: list[BaseException | None] = [error]
+    while pending:
+        current = pending.pop()
+        if current is not None and not any(current is seen for seen in found):
+            found.append(current)
+            pending += [current.__cause__, current.__context__]
+    return found
+
+
 # --- offline wire tests of a permit.api method --------------------------------
 #
 # A wire test calls a method through the async and the blocking client, each closed once
