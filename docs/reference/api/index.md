@@ -12,6 +12,7 @@ show them in use.
 
 | Attribute | Page |
 |---|---|
+| `permit.api.access_requests` | [Access requests](access-requests.md) |
 | `permit.api.condition_set_rules` | [Condition set rules](condition-set-rules.md) |
 | `permit.api.condition_sets` | [Condition sets](condition-sets.md) |
 | `permit.api.environments` | [Environments](environments.md) |

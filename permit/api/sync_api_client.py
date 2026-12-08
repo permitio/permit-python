@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 
+from permit.api.access_requests import AccessRequestsApi
 from permit.api.condition_set_rules import ConditionSetRulesApi
 from permit.api.condition_sets import ConditionSetsApi
 from permit.api.deprecated import DeprecatedApi
@@ -27,6 +28,7 @@ from permit.utils.sync import SyncClass
 # Type checkers read these classes from a generated stub: the SyncClass metaclass
 # makes their methods blocking at runtime, which they cannot see.
 if TYPE_CHECKING:
+    from permit._sync_types import SyncAccessRequestsApi as SyncAccessRequestsApi
     from permit._sync_types import SyncConditionSetRulesApi as SyncConditionSetRulesApi
     from permit._sync_types import SyncConditionSetsApi as SyncConditionSetsApi
     from permit._sync_types import SyncDeprecatedApi as SyncDeprecatedApi
@@ -49,6 +51,9 @@ if TYPE_CHECKING:
     from permit._sync_types import SyncUserInvitesApi as SyncUserInvitesApi
     from permit._sync_types import SyncUsersApi as SyncUsersApi
 else:
+
+    class SyncAccessRequestsApi(AccessRequestsApi, metaclass=SyncClass):
+        """Blocking variant of `AccessRequestsApi`."""
 
     class SyncConditionSetRulesApi(ConditionSetRulesApi, metaclass=SyncClass):
         """Blocking variant of `ConditionSetRulesApi`."""
@@ -125,6 +130,7 @@ class SyncPermitApiClient(SyncDeprecatedApi):
         """
         super().__init__(config)
 
+        self._access_requests = SyncAccessRequestsApi(config)
         self._condition_set_rules = SyncConditionSetRulesApi(config)
         self._condition_sets = SyncConditionSetsApi(config)
         self._environments = SyncEnvironmentsApi(config)
@@ -145,6 +151,14 @@ class SyncPermitApiClient(SyncDeprecatedApi):
         self._user_attributes = SyncUserAttributesApi(config)
         self._user_invites = SyncUserInvitesApi(config)
         self._users = SyncUsersApi(config)
+
+    @property
+    def access_requests(self) -> SyncAccessRequestsApi:
+        """API for filing and reviewing access requests. Early access: the API may change.
+
+        See: https://api.permit.io/v2/redoc#tag/Access-Requests-(EAP)
+        """
+        return self._access_requests
 
     @property
     def condition_set_rules(self) -> SyncConditionSetRulesApi:

@@ -46,6 +46,7 @@ nav:
       - Enforcement types: reference/enforcement.md
       - REST API (permit.api):
           - reference/api/index.md
+          - Access requests: reference/api/access-requests.md
           - Condition set rules: reference/api/condition-set-rules.md
           - Condition sets: reference/api/condition-sets.md
           - Environments: reference/api/environments.md

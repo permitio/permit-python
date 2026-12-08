@@ -164,57 +164,57 @@
       "api": "control-plane",
       "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "POST /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/approve",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/cancel",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/deny",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PATCH /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/reviewer",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests for Elements, which need an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
@@ -292,57 +292,57 @@
       "api": "control-plane",
       "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "POST /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/approve",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/cancel",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/deny",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
       "operation": "PATCH /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/reviewer",
       "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP Elements Operation Approval, which needs an Elements session rather than an API key."
+      "status": "deferred",
+      "ticket": "PER-16801",
+      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",
@@ -359,62 +359,6 @@
       "status": "excluded",
       "ticket": "PER-16337",
       "reason": "EAP Elements configuration, which is dashboard setup."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
-    },
-    {
-      "api": "control-plane",
-      "operation": "POST /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/approve",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/cancel",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/deny",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PATCH /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/reviewer",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16337",
-      "reason": "EAP Access Requests; add it once the feature leaves EAP."
     },
     {
       "api": "control-plane",

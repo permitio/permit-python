@@ -25,6 +25,11 @@ from permit import (
 )
 from permit.api.elements import UserLoginAsResponse
 from permit.api.models import (
+    AccessRequestApproved,
+    AccessRequestCanceled,
+    AccessRequestDenied,
+    AccessRequestRead,
+    AccessRequestReview,
     BulkRoleAssignmentReport,
     ElementsUserInviteRead,
     ElementsUserInviteUpdate,
@@ -32,12 +37,14 @@ from permit.api.models import (
     GroupCreate,
     GroupRead,
     GroupReadSchema,
+    PaginatedResultAccessRequestList,
     PaginatedResultGroupReadSchema,
     PaginatedResultRelationshipTupleDetailedRead,
     PaginatedResultResourceInstanceDetailedRead,
     PaginatedResultRoleAssignmentDetailedRead,
     PaginatedResultUserRead,
     PDPDataRefreshResponse,
+    RequestStatus,
     ResourceAttributeCreate,
     ResourceAttributeRead,
     ResourceAttributeUpdate,
@@ -226,6 +233,57 @@ async def async_client() -> None:
     assert_type(task.status, TaskStatus)
     polled = await permit.api.environments.get_copy_result("web", "dev", task.task_id, wait=0.5)
     assert_type(polled, TaskResultEnvironmentRead)
+    # An access request's scope is named by keyword: the element, and the user and the tenant
+    # the call acts as.
+    access_requests = permit.api.access_requests
+    filed = await access_requests.create(
+        {"access_request_details": {"tenant": "t1", "role": "auditor"}, "reason": "Audit"},
+        elements_config_key="approvals",
+        user_key="u",
+        tenant_key="t1",
+    )
+    assert_type(filed, AccessRequestRead)
+    assert_type(filed.status, RequestStatus)
+    pending = await access_requests.list(
+        elements_config_key="approvals", user_key="r", tenant_key="t1", status=RequestStatus.pending
+    )
+    assert_type(pending, PaginatedResultAccessRequestList)
+    assert_type(
+        await access_requests.get(
+            filed.id, elements_config_key="approvals", user_key="r", tenant_key="t1"
+        ),
+        AccessRequestRead,
+    )
+    approved = await access_requests.approve(
+        pending.data[0].id,
+        AccessRequestReview(reviewer_comment="Welcome"),
+        elements_config_key="approvals",
+        user_key="r",
+        tenant_key="t1",
+    )
+    assert_type(approved, AccessRequestApproved)
+    assert_type(
+        await access_requests.deny(
+            filed.id, {}, elements_config_key="approvals", user_key="r", tenant_key="t1"
+        ),
+        AccessRequestDenied,
+    )
+    assert_type(
+        await access_requests.cancel(
+            filed.id, elements_config_key="approvals", user_key="u", tenant_key="t1"
+        ),
+        AccessRequestCanceled,
+    )
+    assert_type(
+        await access_requests.update_reviewer(
+            filed.id,
+            {"role": "viewer"},
+            elements_config_key="approvals",
+            user_key="r",
+            tenant_key="t1",
+        ),
+        AccessRequestRead,
+    )
 
     # A list built before a bulk call is accepted too, whether of models or of dicts.
     users = [UserCreate(key=key) for key in ("u4", "u5")]
@@ -347,7 +405,70 @@ def sync_client() -> None:
     assert_type(
         permit.api.groups.assign_group("group:leads", {"group_instance_key": "eng"}), GroupRead
     )
-    assert_type(permit.elements.login_as("u", "t1"), UserLoginAsResponse)
+    request_id = UUID(int=3)
+    access_requests = permit.api.access_requests
+    assert_type(
+        access_requests.list(
+            elements_config_key="approvals", user_key="r", tenant_key="t1", page=2
+        ),
+        PaginatedResultAccessRequestList,
+    )
+    # The scope takes ids as the models give them, UUIDs, as well as keys.
+    access_requests.list(
+        elements_config_key="approvals",
+        user_key=UUID(int=4),
+        tenant_key=permit.api.tenants.get("t1").id,
+    )
+    assert_type(
+        access_requests.get(
+            request_id, elements_config_key="approvals", user_key="r", tenant_key="t1"
+        ),
+        AccessRequestRead,
+    )
+    assert_type(
+        access_requests.create(
+            {"access_request_details": {"tenant": "t1", "role": "auditor"}},
+            elements_config_key="approvals",
+            user_key="u",
+            tenant_key="t1",
+        ),
+        AccessRequestRead,
+    )
+    assert_type(
+        access_requests.approve(
+            request_id, {}, elements_config_key="approvals", user_key="r", tenant_key="t1"
+        ),
+        AccessRequestApproved,
+    )
+    assert_type(
+        access_requests.deny(
+            request_id,
+            {"reviewer_comment": "No"},
+            elements_config_key="approvals",
+            user_key="r",
+            tenant_key="t1",
+        ),
+        AccessRequestDenied,
+    )
+    assert_type(
+        access_requests.cancel(
+            request_id, elements_config_key="approvals", user_key="u", tenant_key="t1"
+        ),
+        AccessRequestCanceled,
+    )
+    assert_type(
+        access_requests.update_reviewer(
+            request_id,
+            AccessRequestReview(reviewer_comment="Later"),
+            elements_config_key="approvals",
+            user_key="r",
+            tenant_key="t1",
+        ),
+        AccessRequestRead,
+    )
+    ticket = permit.elements.login_as("u", "t1")
+    assert_type(ticket, UserLoginAsResponse)
+    assert_type(ticket.element_bearer_token, str | None)
     pdp_role_assignments: SyncRoleAssignmentsApi = permit.pdp_api.role_assignments
     assert_type(pdp_role_assignments.list(), list[RoleAssignment])
     for listed in permit.api.users.list().data:
@@ -395,6 +516,16 @@ async def mistakes_stay_errors() -> None:
     # So do a copy task's wait and a PDP refresh's shard.
     await permit.api.environments.get_copy_result("web", "dev", "t", 5)  # type: ignore[call-arg]
     sync_permit.api.pdps.refresh_pdp("pdp-config-id", None, 0)  # type: ignore[call-arg]
+    # An access request's scope is keyword-only, so a user, a tenant and an element cannot
+    # be swapped by position; and the request is named by its id, a UUID.
+    access_requests = permit.api.access_requests
+    await access_requests.cancel(UUID(int=3), "approvals", "u", "t1")  # type: ignore[call-arg]
+    sync_permit.api.access_requests.get(
+        "latest",  # type: ignore[arg-type]
+        elements_config_key="approvals",
+        user_key="r",
+        tenant_key="t1",
+    )
     # check_url() needs the tenant: the PDP has no default for it.
     await permit.check_url("u", "GET", "https://app.example.com/d/1")  # type: ignore[call-arg]
     # SDK models are pydantic v1 models, so the pydantic v2 API does not exist on them.

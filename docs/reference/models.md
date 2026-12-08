@@ -19,6 +19,13 @@ one of them, with each field's constraints.
       show_bases: false
       show_labels: false
       members:
+        - AccessRequestApproved
+        - AccessRequestCanceled
+        - AccessRequestDenied
+        - AccessRequestRead
+        - AccessRequestReview
+        - AccessRequestReviewDeny
+        - AccessRequestUserCreate
         - APIKeyRead
         - BulkRoleAssignmentReport
         - BulkRoleUnAssignmentReport
@@ -47,6 +54,7 @@ one of them, with each field's constraints.
         - GroupRead
         - GroupReadSchema
         - HTTPValidationError
+        - PaginatedResultAccessRequestList
         - PaginatedResultElementsUserInviteRead
         - PaginatedResultGroupReadSchema
         - PaginatedResultRelationRead
@@ -66,6 +74,7 @@ one of them, with each field's constraints.
         - RelationshipTupleDelete
         - RelationshipTupleDeleteBulkOperationResult
         - RelationshipTupleRead
+        - RequestStatus
         - ResourceActionCreate
         - ResourceActionGroupCreate
         - ResourceActionGroupRead

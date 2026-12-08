@@ -402,6 +402,70 @@ It needs an environment-level API key, or a broader key with the SDK's API conte
 environment, and goes to the Permit REST API even with `proxy_facts_via_pdp`. The blocking
 client has it too.
 
+## Elements login
+
+`permit.elements.login_as(user, tenant)` returns the login ticket, a `UserLoginAsResponse`.
+Your backend's login route returns the part of it that the frontend's
+[Elements login method](https://docs.permit.io/embeddable-uis/element-login/) reads:
+
+- `LoginMethod.cookie`: a redirect to `ticket.redirect_url`.
+- `LoginMethod.bearer` and `LoginMethod.header`: `ticket.content`, as JSON.
+- `LoginMethod.supportsPrivateBrowser`: `{"url": ticket.element_bearer_token}`, as JSON.
+
+```py
+ticket = await permit.elements.login_as(user_key, tenant_key)
+private_browser_login = {"url": ticket.element_bearer_token}
+```
+
+- `element_bearer_token` is a `str`, or `None` when the API sends none.
+- `repr()` and `str()` of the ticket leave out `token`, `element_bearer_token`,
+  `redirect_url` and `content`: each of them logs the user in.
+- The API answers a refused login, such as one with a read-only API key, with status 200:
+  `error` and `error_code` are set and `token` is `None`. The SDK returns that ticket as it
+  is. The blocking client returns the same model.
+
+## Access requests (early access)
+
+`permit.api.access_requests` files and reviews access requests: a user asks for a role, and a
+reviewer approves the request, which assigns the role, or denies it. The routes are early
+access, so the API may change. Each request is filed through a Permit Elements element, and
+every call acts as one user in one tenant, which keyword arguments name, by key or id:
+
+```py
+access_requests = permit.api.access_requests
+filed = await access_requests.create(
+    {"access_request_details": {"tenant": "acme", "role": "auditor"}, "reason": "Audit"},
+    elements_config_key="approvals",
+    user_key="alice",
+    tenant_key="acme",
+)
+# bob reviews in the same tenant; approving assigns alice the auditor role there.
+await access_requests.approve(
+    filed.id,
+    {"reviewer_comment": "Welcome"},
+    elements_config_key="approvals",
+    user_key="bob",
+    tenant_key="acme",
+)
+```
+
+- The API decides what a call may do from the roles the user has in the tenant and the
+  permission levels the element gives those roles, as the element's own interface would:
+  who may file a request, who sees which requests in `list()`, and who may review one. No
+  one may approve or deny a request they filed.
+- `list()` sends a filter (`status`, `role`, `resource`, `resource_instance`) only when you
+  give one. The other methods are `get()` and `deny()`, for a reviewer; `cancel()`, which
+  only the requester may call; and `update_reviewer()`, which changes the role a pending
+  request asks for. The request id they take is a UUID, such as the `id` that `create()`
+  returns.
+- `elements_config_key`, `user_key` and `tenant_key` each take a UUID, or a string of only
+  letters, digits and `|@+-._` other than `.` and `..`. Any other value, such as one with a
+  `/`, could make the request act as another user, so it raises pydantic's `ValidationError`
+  before anything is sent.
+- They need an environment-level API key, or a broader key with the SDK's API context set to
+  the environment, and always go to the Permit REST API, even with `proxy_facts_via_pdp`.
+  The blocking client has the same methods.
+
 ## Read-your-writes through the PDP
 
 With `proxy_facts_via_pdp=True`, the facts methods of `permit.api`, those of its `users`,

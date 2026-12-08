@@ -1,8 +1,9 @@
-"""Offline tests for permit.elements.login_as() (PER-16177).
+"""Offline tests for permit.elements.login_as() (PER-16177, PER-16801).
 
 It is called through the async and the blocking client, each closed once the call returns,
 and the test checks the request it puts on the wire (method, path, query string, headers
-and JSON body), what the response parses into, and that the API's error response raises
+and JSON body), what the response parses into, that ``repr()`` and ``str()`` of the
+response leave out the credentials it carries, and that the API's error response raises
 the matching ``PermitApiError``. Every request is served by a local ``pytest_httpserver``
 and the API context is pre-populated, so no API key and no ``/v2/api-key/scope`` lookup
 are needed.
@@ -10,13 +11,14 @@ are needed.
 
 import asyncio
 import inspect
+from collections.abc import Mapping
 from uuid import UUID
 
 import pytest
 from pytest_httpserver import HTTPServer
 
 from permit import Permit
-from permit.api.elements import UserLoginAsResponse
+from permit.api.elements import EmbeddedLoginRequestOutput, UserLoginAsResponse
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
@@ -27,6 +29,23 @@ LOGIN_AS = "/v2/auth/elements_login_as"
 USER_ID = "01234567-89ab-cdef-0123-456789abcdef"
 TENANT_ID = "fedcba98-7654-3210-fedc-ba9876543210"
 TICKET = {"redirect_url": "https://app.example.com/login?token=abc", "token": "abc"}
+
+# The API's answer with, without, and with a null element_bearer_token, the token of the
+# private-browsing login, and the value the response's field then holds.
+BEARER_TICKETS: dict[str, tuple[Mapping[str, str | None], str | None]] = {
+    "sent": ({**TICKET, "element_bearer_token": "elements-bearer"}, "elements-bearer"),
+    "absent": (TICKET, None),
+    "null": ({**TICKET, "element_bearer_token": None}, None),
+}
+
+# Every value below that completes a login holds SECRET. The redirect URL does too: opening
+# it logs the user in.
+SECRET = "s3cr3t-sentinel"
+SECRET_TICKET = {
+    "redirect_url": f"https://api.example.com/v2/auth/login_elements?token={SECRET}-login",
+    "token": f"{SECRET}-login",
+    "element_bearer_token": f"{SECRET}-bearer",
+}
 
 # The ids login_as() is called with, and the ids it sends: a UUID in its canonical
 # hyphenated form, not UUID.hex.
@@ -94,3 +113,59 @@ def test_login_as_raises_the_api_error_for_an_unknown_user(
     assert raised.value.status_code == NOT_FOUND.status
     assert raised.value.details == NOT_FOUND.body
     assert len(httpserver.log) == 1
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(("answer", "bearer"), BEARER_TICKETS.values(), ids=BEARER_TICKETS.keys())
+def test_login_as_returns_the_element_bearer_token(
+    *,
+    httpserver: HTTPServer,
+    config: PermitConfig,
+    answer: Mapping[str, str | None],
+    bearer: str | None,
+    flavour: str,
+) -> None:
+    """``element_bearer_token`` is a field of the response, None when the API sends none."""
+    httpserver.expect_request(LOGIN_AS, method="POST").respond_with_json(answer)
+
+    result = login_as(config, flavour, "alice", "acme")
+
+    assert result.element_bearer_token == bearer
+    assert result == UserLoginAsResponse(**answer, content={"url": TICKET["redirect_url"]})
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_login_as_response_repr_leaves_out_the_credentials(
+    httpserver: HTTPServer, config: PermitConfig, flavour: str
+) -> None:
+    """``repr()`` and ``str()`` leave out the tokens, the redirect URL and ``content``.
+
+    They stay readable as attributes, and in ``dict()``, for the login route to return.
+    """
+    httpserver.expect_request(LOGIN_AS, method="POST").respond_with_json(SECRET_TICKET)
+
+    result = login_as(config, flavour, "alice", "acme")
+
+    for shown in (repr(result), str(result)):
+        assert SECRET not in shown
+        assert "error_code=None" in shown
+    assert result.token == SECRET_TICKET["token"]
+    assert result.element_bearer_token == SECRET_TICKET["element_bearer_token"]
+    assert result.redirect_url == SECRET_TICKET["redirect_url"]
+    assert result.content == {"url": SECRET_TICKET["redirect_url"]}
+    assert result.dict() == {
+        **SECRET_TICKET,
+        "error": None,
+        "error_code": None,
+        "extra": None,
+        "content": {"url": SECRET_TICKET["redirect_url"]},
+    }
+
+
+def test_login_ticket_repr_leaves_out_the_credentials() -> None:
+    """The model ``permit.api.elements_login_as()`` is typed to return hides them too."""
+    ticket = EmbeddedLoginRequestOutput(**SECRET_TICKET)
+
+    assert SECRET not in repr(ticket)
+    assert SECRET not in str(ticket)
+    assert ticket.element_bearer_token == SECRET_TICKET["element_bearer_token"]

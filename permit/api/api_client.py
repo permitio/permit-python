@@ -1,3 +1,4 @@
+from permit.api.access_requests import AccessRequestsApi
 from permit.api.condition_set_rules import ConditionSetRulesApi
 from permit.api.condition_sets import ConditionSetsApi
 from permit.api.deprecated import DeprecatedApi
@@ -33,6 +34,7 @@ class PermitApiClient(DeprecatedApi):
         """
         super().__init__(config)
 
+        self._access_requests = AccessRequestsApi(config)
         self._condition_set_rules = ConditionSetRulesApi(config)
         self._condition_sets = ConditionSetsApi(config)
         self._environments = EnvironmentsApi(config)
@@ -53,6 +55,14 @@ class PermitApiClient(DeprecatedApi):
         self._user_attributes = UserAttributesApi(config)
         self._user_invites = UserInvitesApi(config)
         self._users = UsersApi(config)
+
+    @property
+    def access_requests(self) -> AccessRequestsApi:
+        """API for filing and reviewing access requests. Early access: the API may change.
+
+        See: https://api.permit.io/v2/redoc#tag/Access-Requests-(EAP)
+        """
+        return self._access_requests
 
     @property
     def condition_set_rules(self) -> ConditionSetRulesApi:

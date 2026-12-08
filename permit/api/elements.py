@@ -17,7 +17,12 @@ from permit.utils.sync import SyncClass
 
 
 class EmbeddedLoginRequestOutput(BaseModel):
-    """The API's answer to an Elements login request."""
+    """The API's answer to an Elements login request.
+
+    `repr()` and `str()` leave out `token`, `element_bearer_token` and `redirect_url`, so a
+    log line or traceback that prints the ticket does not show them: each of them logs the
+    user in. Read them as attributes.
+    """
 
     class Config:
         extra = Extra.allow
@@ -34,8 +39,17 @@ class EmbeddedLoginRequestOutput(BaseModel):
     )
     token: str | None = Field(
         default=None,
+        repr=False,
         description="The auth token that lets your users login into permit elements",
         title="Token",
+    )
+    element_bearer_token: str | None = Field(
+        default=None,
+        repr=False,
+        description="The token of the private-browsing login "
+        "(LoginMethod.supportsPrivateBrowser): your login route returns it as "
+        '{"url": element_bearer_token}',
+        title="Element Bearer Token",
     )
     extra: str | None = Field(
         default=None,
@@ -44,6 +58,7 @@ class EmbeddedLoginRequestOutput(BaseModel):
     )
     redirect_url: str = Field(
         ...,
+        repr=False,
         description="The full URL to which the user should be redirected "
         "in order to complete the login process",
         title="Redirect Url",
@@ -62,12 +77,16 @@ class LoginAsSchema(BaseModel):
 
 
 class UserLoginAsResponse(EmbeddedLoginRequestOutput):
-    """The response to a login-as request: where to redirect, and what to send."""
+    """The response to a login-as request: where to redirect, and what to send.
+
+    `repr()` and `str()` also leave out `content`, which holds the redirect URL.
+    """
 
     # Bare `dict` on purpose: pydantic v1 passes it through as is, while a parameterized
     # dict would be validated as a mapping and copied.
     content: dict | None = Field(  # type: ignore[type-arg]
         default=None,
+        repr=False,
         description="Content to return in the response body for header/bearer login",
     )
 
@@ -87,7 +106,12 @@ class ElementsApi(BasePermitApi):
             tenant_id: The key or ID of the tenant the user will be able to access.
 
         Returns:
-            The login ticket, including the URL that completes the login.
+            The login ticket. Your login route returns the part of it that the frontend's
+                Elements login method reads: a redirect to `redirect_url` for the cookie
+                login, `content` for the bearer-token and header logins, and
+                `{"url": element_bearer_token}` for the private-browsing login. The API
+                answers a refused login, such as one with a read-only API key, with status
+                200: `error` and `error_code` are set and `token` is None.
 
         Raises:
             PermitApiError: If the API returns an error HTTP status code.
