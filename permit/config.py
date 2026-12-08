@@ -26,9 +26,11 @@ class LoggerConfig(BaseModel):
     Whatever these settings, the SDK replaces the API key of every client in the process
     with `[REDACTED]` in the messages it logs, in the messages and error bodies of the
     exceptions it raises, and in the aiohttp objects those exceptions carry; the README
-    lists what it does not cover. The client's start-up line logs `api_url` and `pdp`
-    without a user name or password, and the other messages it logs have those of a URL
-    replaced with `[REDACTED]`; the README lists the forms of URL that neither recognises.
+    lists what it does not cover. The client's start-up line shows an `api_url` or `pdp`
+    that its requests refuse, one that may hold a user name or password, as
+    `<url with credentials hidden>`. The other messages it logs have the user name and
+    password of a URL replaced with `[REDACTED]`; the README lists the forms of URL that
+    this does not recognise.
     """
 
     enable: bool = Field(
@@ -97,9 +99,17 @@ class PermitConfig(BaseModel):
     )
     pdp: str = Field(
         default="http://localhost:7766",
-        description="Configures the Policy Decision Point (PDP) url.",
+        description="Configures the Policy Decision Point (PDP) url. The SDK authenticates "
+        "with the API key and cannot send credentials in a URL: a pdp that holds an '@', as "
+        "one with a user name or password does, or that does not parse as a URL, is accepted "
+        "here, but every request to it raises ValueError before it is sent.",
     )
-    api_url: str = Field(default="https://api.permit.io", description="The url of Permit REST API")
+    api_url: str = Field(
+        default="https://api.permit.io",
+        description="The url of Permit REST API. Like pdp, an api_url that holds an '@' or does "
+        "not parse as a URL is accepted here, but every request to it raises ValueError before "
+        "it is sent.",
+    )
     log: LoggerConfig = Field(
         default=LoggerConfig(), description="the logger configuration used by the SDK"
     )

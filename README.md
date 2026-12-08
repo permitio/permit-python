@@ -116,6 +116,38 @@ with Permit(token="<YOUR_API_KEY>") as permit:
   load balancer that places each request, such as an HTTP ingress or a service mesh proxy,
   is not affected.
 
+### Server URLs
+
+`api_url` (default `https://api.permit.io`) is where the client sends its Permit API and
+Elements requests, and `pdp` (default `http://localhost:7766`) where it sends the PDP's
+decision queries and `permit.pdp_api`. The facts requests go to `pdp` with
+`proxy_facts_via_pdp` on, and to `api_url` otherwise.
+
+```py
+permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
+```
+
+- The SDK authenticates with the API key, which it sends in each request's `Authorization`
+  header, and cannot send a user name or password in a URL. An `api_url` or `pdp` that holds
+  an `@`, as `https://user:password@host` does, or that does not parse as a URL, is
+  refused: the client is still created, but every request to it raises `ValueError` before
+  anything is sent. The message names the setting and never shows the URL:
+
+    ```text
+    pdp holds an '@', which in a URL marks a user name or password, so the SDK sent no
+    request. The SDK authenticates with the API key and cannot send credentials in a URL.
+    Set pdp to the server's URL with no user name or password in it.
+    ```
+
+- The `@` counts wherever it is, since a parser can read the credentials as something else:
+  `http://user:12345/x@host` parses as host `user` and port 12345. Write an `@` that is part
+  of the URL's path as `%40`.
+- The client's start-up line, logged at DEBUG, and the warning for `proxy_facts_via_pdp` with
+  the cloud PDP show such a URL as `<url with credentials hidden>`.
+- Before 3.1.0, such a URL reached aiohttp. For a well-formed `http` or `https` URL, aiohttp
+  raised a `ValueError` of its own, so a handler for that still catches this one. Some of
+  the other forms raised `PermitConnectionError`, and now raise this `ValueError` too.
+
 ### Timeouts
 
 `api_timeout` and `pdp_timeout` cap how long a request may take, in seconds, from its start,
@@ -614,22 +646,19 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
     `await PermitApiError.response.text()`); and not in the values a traceback shows for
     each frame (loguru's `diagnose=True`, error trackers that record local variables), where
     the key is in the client's options and its request headers. A key shorter than 12
-    characters is not replaced. The client's start-up line shows `api_url` and `pdp` without
-    their user name and password, within the limit the next item states.
+    characters is not replaced. The client's start-up line shows an `api_url` or `pdp` that
+    holds an `@`, or does not parse as a URL, as `<url with credentials hidden>`: the
+    requests refuse such a URL (see [Server URLs](#server-urls)).
 
 - The SDK also replaces the user name and password of a URL in the messages it logs with
-  `[REDACTED]`, as in `ftp://[REDACTED]@pdp.example.com/allowed`. A request's URL,
-  aiohttp's error text and a response the SDK logs can each hold one, such as a proxy URL
-  given as `api_url` or `pdp`. It takes them to be the text between `//` and the last `@`
-  before the next `/`, `?`, `#` (where a URL's host ends), whitespace or double quote. A
-  password that holds `/`, `?` or `#` as it is, not percent-encoded, is not recognised,
-  and neither are credentials in a URL without `//`: the start-up line and the error
-  records show them as written. The exceptions the SDK raises are not changed: their
-  messages and the aiohttp errors they carry show such a URL as aiohttp gave it.
-
-- Do not put a user name and password in `api_url` or `pdp`. The SDK cannot send them:
-  aiohttp refuses a well-formed `http` or `https` URL with credentials next to the SDK's
-  `Authorization` header, so every request raises `ValueError`.
+  `[REDACTED]`, as in `ftp://[REDACTED]@elsewhere.example/x`. aiohttp's error text and a
+  response the SDK logs can each hold one, such as a redirect's `Location`. It takes them
+  to be the text between `//` and the last `@` before the next `/`, `?`, `#` (where a
+  URL's host ends), whitespace or double quote. A password that holds `/`, `?` or `#` as it
+  is, not percent-encoded, is not recognised, and neither are credentials in a URL without
+  `//`: the error records show them as written. The exceptions the SDK raises are not
+  changed: their messages and the aiohttp errors they carry show such a URL as aiohttp gave
+  it.
 
 - `level` also takes a loguru severity number, such as `10` for DEBUG. An unknown name is
   warned about once per process.

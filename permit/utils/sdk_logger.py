@@ -5,8 +5,12 @@ from typing import TypeAlias
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
+from yarl import URL
 
 REDACTED = "[REDACTED]"
+# What the client's start-up line, and the warning a client may issue as it is created, show
+# in place of an `api_url` or `pdp` that every request refuses (see `refuse_url_credentials`).
+CREDENTIALS_HIDDEN = "<url with credentials hidden>"
 # A secret shorter than this is not redacted: replacing a short value such as "token" in
 # every message would mangle the SDK's own text. Permit API keys are far longer.
 MIN_SECRET_LENGTH = 12
@@ -158,13 +162,72 @@ class SdkLogger:
         return redact_url_userinfo(self.scrub(text))
 
 
-def without_userinfo(url: str) -> str:
-    """`url` without a user name or password, which a proxy URL may carry.
+def _may_hold_credentials(url: str) -> bool:
+    """Whether `url` holds an `@`, which marks a user name or password, or does not parse.
 
-    For a log line or an exception message: it never raises, and a URL it can't parse
-    comes back as `<invalid URL>`. A URL whose password holds `/`, `?` or `#` unescaped,
-    where the parser ends the host, as in `http://user:pass/word@host`, comes back
-    unchanged, and so does one without `//`, as in `user:password@host:7766`.
+    The `@` is looked for in the whole text, because a parser does not always find the
+    credentials it marks: `http://user:12345/x@host` parses as host `user`, port 12345, and
+    `user:password@host:7766`, without `//`, as a relative URL. A URL that does not parse
+    counts too, rather than going to aiohttp, whose error for it shows the URL. The parse
+    error, whose text may hold part of the URL, is not kept.
+    """
+    if "@" in url:
+        return True
+    try:
+        URL(url)
+    except ValueError:
+        return True
+    return False
+
+
+def refuse_url_credentials(setting: str, url: str) -> None:
+    """Raise before a request to `url`, the SDK's `setting`, if it may hold credentials.
+
+    The SDK authenticates with the API key, which it sends in its `Authorization` header,
+    and cannot send a user name or password in a URL as well. A URL that holds an `@`
+    anywhere, or that does not parse as a URL, is refused, so no form of credentials
+    reaches aiohttp, whose errors would show them.
+
+    Args:
+        setting: The setting `url` comes from, `api_url` or `pdp`. The error names it.
+        url: The setting's value. The error never shows it, nor any part of it.
+
+    Raises:
+        ValueError: If `url` holds an `@` or does not parse as a URL.
+    """
+    if not _may_hold_credentials(url):
+        return
+    found = (
+        "holds an '@', which in a URL marks a user name or password"
+        if "@" in url
+        else "does not parse as a URL"
+    )
+    msg = (
+        f"{setting} {found}, so the SDK sent no request. The SDK authenticates with the API "
+        f"key and cannot send credentials in a URL. Set {setting} to the server's URL with no "
+        f"user name or password in it."
+    )
+    raise ValueError(msg)
+
+
+def shown_url(url: str) -> str:
+    """`url`, the SDK's `api_url` or `pdp`, as the SDK shows it before any request.
+
+    A URL that `refuse_url_credentials` refuses is shown as `<url with credentials hidden>`,
+    and any other as it is.
+    """
+    return CREDENTIALS_HIDDEN if _may_hold_credentials(url) else url
+
+
+def without_userinfo(url: str) -> str:
+    """`url` without a user name or password.
+
+    For a URL of a `SimpleHttpClient` built without a `url_setting`, which may carry
+    credentials for aiohttp to send, in a log line or an exception message. It never
+    raises, and a URL it can't parse comes back as `<invalid URL>`. A URL whose password
+    holds `/`, `?` or `#` unescaped, where the parser ends the host, as in
+    `http://user:pass/word@host`, comes back unchanged, and so does one without `//`, as in
+    `user:password@host:7766`.
     """
     try:
         parts = urlsplit(url)
@@ -182,8 +245,10 @@ def redact_url_userinfo(text: str) -> str:
     URL without a scheme, `//user:password@host`, at the start of a word. The user name and
     password are taken to be the text between `//` and the last `@` before the next `/`,
     `?`, `#` (where a URL's host ends), whitespace or double quote. The SDK applies it to
-    every message it logs: a request's URL, aiohttp's error text and a response's body may
-    each hold a URL with credentials, such as a proxy URL given as `api_url` or `pdp`.
+    every message it logs: aiohttp's error text and a response's body may each hold a URL
+    with credentials, such as a redirect's `Location`, and so may the request URL of a
+    `SimpleHttpClient` built without a `url_setting`. The SDK's own requests never carry
+    any: `refuse_url_credentials` refuses an `api_url` or `pdp` that may hold them.
 
     Two forms are not recognised and stay as written: a password that holds `/`, `?` or
     `#` unescaped, as in `http://user:pass/word@host`, which cannot be told from a host

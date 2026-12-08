@@ -42,10 +42,13 @@ from permit.enforcement.enforcer import CheckQuery
 from permit.exceptions import PermitApiError, PermitConnectionError, scrub_request_info
 from permit.sync import Permit as SyncPermit
 from permit.utils.sdk_logger import (
+    CREDENTIALS_HIDDEN,
     REDACTED,
     SdkLogger,
     redact_url_userinfo,
+    refuse_url_credentials,
     sdk_logger,
+    shown_url,
     without_userinfo,
 )
 from tests.utils import chained_exceptions
@@ -924,22 +927,6 @@ def test_without_userinfo_never_raises(url: str, shown: str) -> None:
     assert without_userinfo(url) == shown
 
 
-def test_the_init_line_leaves_out_the_url_user_and_password(
-    httpserver: HTTPServer, app_sinks: AppSinks
-) -> None:
-    url = httpserver.url_for("").rstrip("/").replace("://", "://proxy-user:proxy-password@")
-    config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
-    )
-
-    SyncPermit(config)
-
-    [record] = [r for r in app_sinks.sdk_records() if "SDK initialized" in r["message"]]
-    assert "proxy-password" not in record["message"]
-    assert "proxy-user" not in record["message"]
-    assert httpserver.url_for("").rstrip("/") in record["message"]
-
-
 @pytest.mark.parametrize(
     ("text", "shown"),
     [
@@ -1061,7 +1048,7 @@ async def call_the_pdp_the_api_and_the_pdp_api(permit: Permit) -> None:
         permit.pdp_api.role_assignments.list,
     ]
     for call in calls:
-        with pytest.raises((PermitConnectionError, ValueError)):
+        with pytest.raises(PermitConnectionError):
             await resolved(call())
 
 
@@ -1073,101 +1060,184 @@ def assert_url_credentials_not_logged(app_sinks: AppSinks) -> str:
     return output
 
 
-@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
-async def test_url_credentials_in_api_url_and_pdp_are_not_logged(
-    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit]
-) -> None:
-    """With the client's Authorization header, aiohttp refuses to send a URL with credentials."""
-    url = httpserver.url_for("").rstrip("/").replace("://", f"://{URL_CREDENTIALS}")
-    config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
+# The api_url and pdp values every request refuses (PER-16776), as templates: {address} is the
+# test server's host and port. Each holds URL_USER, URL_PASSWORD or the API key, which nothing
+# the request raises or logs may show.
+REFUSED_URLS = [
+    pytest.param("http://{user}:{password}@{address}", id="user-and-password"),
+    pytest.param("http://{user}@{address}", id="user-only"),
+    # A password holding "/", "?" or "#" unescaped: the parser ends the host there.
+    pytest.param("http://{user}:{password}/x@{address}", id="slash-in-password"),
+    pytest.param("http://{user}:{password}?x@{address}", id="question-mark-in-password"),
+    pytest.param("http://{user}:{password}#x@{address}", id="hash-in-password"),
+    # Parsed as host "user", port 12345, and a path holding the rest of the password.
+    pytest.param("http://{user}:12345/{password}@{address}", id="password-read-as-a-port"),
+    pytest.param("{user}:{password}@{address}", id="without-slashes"),
+    pytest.param("http://{user}:{password}@[::1]:7766", id="ipv6-host"),
+    pytest.param("http://{user}:{password}@[::1", id="unclosed-ipv6-host"),
+    pytest.param("ftp://{user}:{password}@{address}", id="not-http"),
+    pytest.param("http://{user}:{password}@localhost:99999", id="port-out-of-range"),
+    pytest.param("ftp://{user}:{password}[x@{address}", id="password-with-a-bracket"),
+    pytest.param("ftp://{user}:{password}\\x@{address}", id="password-with-a-backslash"),
+    pytest.param("http://{key}:{password}@{address}", id="key-as-user-name"),
+    pytest.param("http://{user}:{key}@{address}", id="key-as-password"),
+]
+SECRETS = (URL_USER, URL_PASSWORD, *SENTINEL_SPELLINGS)
+
+
+def refused_url(template: str, httpserver: HTTPServer) -> str:
+    address = httpserver.url_for("").removeprefix("http://").rstrip("/")
+    return template.format(user=URL_USER, password=URL_PASSWORD, key=SENTINEL, address=address)
+
+
+def refusal(
+    setting: str, found: str = "holds an '@', which in a URL marks a user name or password"
+) -> str:
+    """The message of the ValueError a request raises for an api_url or pdp it refuses."""
+    return (
+        f"{setting} {found}, so the SDK sent no request. The SDK authenticates with the API key "
+        f"and cannot send credentials in a URL. Set {setting} to the server's URL with no user "
+        f"name or password in it."
     )
 
-    await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
 
-    output = assert_url_credentials_not_logged(app_sinks)
-    assert "Sending HTTP request: GET /v2/api-key/scope" in output
-    assert "Sending HTTP request: GET /local/role_assignments" in output
+def calls_and_settings(permit: Permit) -> list[tuple[Callable[[], object], str]]:
+    """A check, a REST API request and a PDP API request, each with the setting it goes to."""
+    return [
+        (lambda: permit.check("user-1", "read", "document"), "pdp"),
+        (permit.api.users.list, "api_url"),
+        (permit.pdp_api.role_assignments.list, "pdp"),
+    ]
+
+
+def assert_shows_no_secret(error: BaseException) -> None:
+    """Check that the error's message, repr and traceback show no credential, nor a cause."""
+    shown = (str(error), repr(error), "".join(traceback.format_exception(error)))
+    for text in shown:
+        for secret in SECRETS:
+            assert secret not in text
+    assert error.__cause__ is None
+    assert error.__context__ is None
 
 
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize("template", REFUSED_URLS)
+async def test_a_request_refuses_an_api_url_or_pdp_with_credentials(
+    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit], template: str
+) -> None:
+    url = refused_url(template, httpserver)
+    permit = client_class(
+        PermitConfig(
+            token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
+        )
+    )
+
+    for call, setting in calls_and_settings(permit):
+        with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
+            await resolved(call())
+        assert str(caught.value) == refusal(setting)
+        assert_shows_no_secret(caught.value)
+    await resolved(permit.close())
+
+    assert httpserver.log == []
+    output = app_sinks.everything()
+    for secret in SECRETS:
+        assert secret not in output
+    assert "Sending HTTP request" not in output
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize("url", ["http://[::1", "http://localhost:not-a-port"])
+async def test_a_request_refuses_an_api_url_or_pdp_that_does_not_parse(
+    client_class: type[Permit], url: str
+) -> None:
+    permit = client_class(PermitConfig(token=SENTINEL, api_url=url, pdp=url))
+
+    for call, setting in calls_and_settings(permit):
+        with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
+            await resolved(call())
+        assert str(caught.value) == refusal(setting, "does not parse as a URL")
+        assert caught.value.__cause__ is None
+        assert caught.value.__context__ is None
+    await resolved(permit.close())
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+async def test_the_setting_without_credentials_still_works(
+    httpserver: HTTPServer, client_class: type[Permit]
+) -> None:
+    serve(httpserver)
+    good = httpserver.url_for("").rstrip("/")
+    bad = refused_url("http://{user}:{password}@{address}", httpserver)
+    bad_pdp = client_class(PermitConfig(token=SENTINEL, api_url=good, pdp=bad))
+    bad_api_url = client_class(PermitConfig(token=SENTINEL, api_url=bad, pdp=good))
+    facts_via_bad_pdp = client_class(
+        PermitConfig(token=SENTINEL, api_url=good, pdp=bad, proxy_facts_via_pdp=True)
+    )
+
+    await resolved(bad_pdp.api.users.list())
+    assert await resolved(bad_api_url.check("user-1", "read", "document")) is True
+    refused: list[tuple[Callable[[], object], str]] = [
+        (lambda: bad_pdp.check("user-1", "read", "document"), "pdp"),
+        (bad_pdp.pdp_api.role_assignments.list, "pdp"),
+        (bad_api_url.api.users.list, "api_url"),
+        # The API key's scope comes from api_url; the facts request then goes to pdp.
+        (facts_via_bad_pdp.api.users.list, "pdp"),
+    ]
+    for call, setting in refused:
+        with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
+            await resolved(call())
+        assert str(caught.value) == refusal(setting)
+        assert_shows_no_secret(caught.value)
+    for permit in (bad_pdp, bad_api_url, facts_via_bad_pdp):
+        await resolved(permit.close())
+
+    sent = [(request.method, request.path) for request, _ in httpserver.log]
+    assert sorted(sent) == sorted(
+        [
+            ("GET", "/v2/api-key/scope"),
+            ("GET", USERS),
+            ("POST", "/allowed"),
+            ("GET", "/v2/api-key/scope"),
+        ]
+    )
+
+
+@pytest.mark.parametrize("template", REFUSED_URLS)
+def test_the_init_line_hides_an_api_url_or_pdp_that_requests_refuse(
+    httpserver: HTTPServer, app_sinks: AppSinks, template: str
+) -> None:
+    good = httpserver.url_for("").rstrip("/")
+    config = PermitConfig(
+        token=SENTINEL,
+        api_url=refused_url(template, httpserver),
+        pdp=good,
+        log=LoggerConfig(enable=True, level="debug"),
+    )
+
+    SyncPermit(config).close()
+
+    [record] = [r for r in app_sinks.sdk_records() if "SDK initialized" in r["message"]]
+    assert record["message"] == (
+        f"[Permit] Permit SDK initialized: api_url={CREDENTIALS_HIDDEN}, pdp={good}"
+    )
+
+
 @pytest.mark.parametrize(
-    ("url", "shown"),
+    "url",
     [
-        pytest.param(
-            f"ftp://{URL_CREDENTIALS}localhost:7766",
-            f"ftp://{REDACTED}@localhost:7766/allowed",
-            id="not-http",
-        ),
-        pytest.param(
-            f"http://{URL_CREDENTIALS}localhost:99999",
-            f"http://{REDACTED}@localhost:99999/allowed",
-            id="port-out-of-range",
-        ),
-        pytest.param(
-            f"http://{URL_CREDENTIALS}[::1",
-            f"http://{REDACTED}@[::1/allowed",
-            id="unclosed-ipv6-host",
-        ),
-        # A password holding characters a URL may not hold unescaped.
-        pytest.param(
-            f"ftp://{URL_USER}:{URL_PASSWORD}[x@localhost:7766",
-            f"ftp://{REDACTED}@localhost:7766/allowed",
-            id="password-with-a-bracket",
-        ),
-        pytest.param(
-            f"ftp://{URL_USER}:{URL_PASSWORD}\\x@localhost:7766",
-            f"ftp://{REDACTED}@localhost:7766/allowed",
-            id="password-with-a-backslash",
-        ),
-        pytest.param(
-            f"ftp://{URL_USER}:{URL_PASSWORD}[^x@localhost:7766",
-            f"ftp://{REDACTED}@localhost:7766/allowed",
-            id="password-with-a-bracket-and-a-caret",
-        ),
+        "https://api.permit.io",
+        "http://localhost:7766",
+        "http://[::1]:7766",
+        "https://pdp.example.com/prefix/",
+        # An "@" in the path, percent-encoded.
+        "https://pdp.example.com/team%40example.com",
     ],
 )
-async def test_url_credentials_in_an_aiohttp_error_are_not_logged(
-    app_sinks: AppSinks, client_class: type[Permit], url: str, shown: str
-) -> None:
-    """These URLs are rejected by aiohttp before it connects, with the URL as its error's text."""
-    config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
-    )
+def test_a_url_without_credentials_is_shown_as_it_is_and_not_refused(url: str) -> None:
+    refuse_url_credentials("pdp", url)
 
-    await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
-
-    assert_url_credentials_not_logged(app_sinks)
-    # The check's error record shows the URL it was sent to, with the credentials replaced.
-    [check_error] = [r for r in app_sinks.sdk_records() if "permit.check(" in r["message"]]
-    assert check_error["level"]["name"] == "ERROR"
-    assert shown in check_error["message"]
-
-
-@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
-@pytest.mark.parametrize(
-    "credentials",
-    [
-        pytest.param(f"{SENTINEL}:{URL_PASSWORD}@", id="key-as-user-name"),
-        pytest.param(f"{URL_USER}:{SENTINEL}@", id="key-as-password"),
-    ],
-)
-async def test_url_credentials_holding_the_api_key_are_not_logged(
-    app_sinks: AppSinks, client_class: type[Permit], credentials: str
-) -> None:
-    """The key is replaced before the URL's credentials, which must still be replaced whole."""
-    url = f"ftp://{credentials}localhost:7766"
-    config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
-    )
-
-    await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
-
-    output = assert_url_credentials_not_logged(app_sinks)
-    for spelling in SENTINEL_SPELLINGS:
-        assert spelling not in output
-    [check_error] = [r for r in app_sinks.sdk_records() if "permit.check(" in r["message"]]
-    assert f"ftp://{REDACTED}@localhost:7766/allowed" in check_error["message"]
+    assert shown_url(url) == url
 
 
 def redirect_to_a_url_with_credentials(_: Request) -> Response:

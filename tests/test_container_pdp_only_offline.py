@@ -490,9 +490,7 @@ def test_the_error_message_leaves_out_the_pdp_urls_user_and_password(
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_the_warning_leaves_out_the_pdp_urls_user_and_password(
-    config: PermitConfig, flavour: str
-) -> None:
+def test_the_warning_hides_a_pdp_url_with_credentials(config: PermitConfig, flavour: str) -> None:
     config.pdp = CLOUD_PDP_URL.replace("://", "://proxy-user:proxy-password@")
     config.proxy_facts_via_pdp = True
 
@@ -501,7 +499,9 @@ def test_the_warning_leaves_out_the_pdp_urls_user_and_password(
         client = create(config, flavour)
     close(client)
 
-    assert [str(w.message) for w in caught] == [facts_proxied_to_the_cloud_pdp(CLOUD_PDP_URL)]
+    assert [str(w.message) for w in caught] == [
+        facts_proxied_to_the_cloud_pdp("<url with credentials hidden>")
+    ]
 
 
 # --- docstrings -----------------------------------------------------------------------

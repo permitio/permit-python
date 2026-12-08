@@ -19,7 +19,7 @@ from permit.pdp_api.pdp_api_client import PermitPdpApiClient
 from permit.utils.cloud_pdp import facts_proxied_to_the_cloud_pdp, is_cloud_pdp
 from permit.utils.context import Context
 from permit.utils.http_sessions import LoopSessions
-from permit.utils.sdk_logger import sdk_logger, without_userinfo
+from permit.utils.sdk_logger import sdk_logger, shown_url
 from permit.utils.sync import creation_site
 
 
@@ -84,8 +84,8 @@ class Permit:
         self._pdp_api = PermitPdpApiClient(self._config)
         self._share_sessions()
         sdk_logger.debug(
-            f"Permit SDK initialized: api_url={without_userinfo(self._config.api_url)}, "
-            f"pdp={without_userinfo(self._config.pdp)}"
+            f"Permit SDK initialized: api_url={shown_url(self._config.api_url)}, "
+            f"pdp={shown_url(self._config.pdp)}"
         )
 
     def _share_sessions(self) -> None:

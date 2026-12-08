@@ -16,7 +16,7 @@ from http import HTTPStatus
 import aiohttp
 from yarl import URL
 
-from permit.utils.sdk_logger import without_userinfo
+from permit.utils.sdk_logger import shown_url, without_userinfo
 
 CLOUD_PDP_HOST = "cloudpdp.api.permit.io"
 """The host of the hosted cloud PDP."""
@@ -92,16 +92,16 @@ def container_pdp_only_message(
     Returns:
         The message, which names the route and says that it needs the container PDP.
     """
-    shown_url = without_userinfo(pdp_url)
+    pdp_shown = without_userinfo(pdp_url)
     if is_cloud_pdp(pdp_url):
         found = (
-            f"{caller} got status code 404 from the PDP at {shown_url}: only the container PDP "
+            f"{caller} got status code 404 from the PDP at {pdp_shown}: only the container PDP "
             f"serves {route}, and the cloud PDP does not."
         )
     else:
         found = (
-            f"{caller} got status code 404 from the PDP at {shown_url} for {route}, which only "
-            f"the container PDP serves; the cloud PDP answers 404 for it. If {shown_url} is a "
+            f"{caller} got status code 404 from the PDP at {pdp_shown} for {route}, which only "
+            f"the container PDP serves; the cloud PDP answers 404 for it. If {pdp_shown} is a "
             f"container PDP, check that no proxy or gateway in front of it drops {route}. "
             f"Otherwise:"
         )
@@ -113,14 +113,15 @@ def facts_proxied_to_the_cloud_pdp(pdp_url: str) -> str:
 
     Args:
         pdp_url: The cloud PDP's address, as the SDK's ``pdp`` setting gives it. The warning
-            shows it without a user name or password.
+            shows it as ``shown_url`` does: ``<url with credentials hidden>`` in place of a
+            URL that may hold a user name or password.
 
     Returns:
         The warning's text.
     """
     return (
         f"proxy_facts_via_pdp is on, so the facts methods of permit.api send their requests to "
-        f"the PDP's /facts routes, but pdp is the cloud PDP ({without_userinfo(pdp_url)}), "
+        f"the PDP's /facts routes, but pdp is the cloud PDP ({shown_url(pdp_url)}), "
         f"which does not serve them: each of those requests will fail with status code 404.\n"
         f"{USE_A_CONTAINER_PDP_FOR_FACTS}\n"
         f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"

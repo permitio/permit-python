@@ -33,7 +33,7 @@ from permit.utils.context import Context, ContextStore
 from permit.utils.dicts import deep_merge
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import sdk_logger, without_userinfo
+from permit.utils.sdk_logger import refuse_url_credentials, sdk_logger
 from permit.utils.sync import SyncClass
 
 if TYPE_CHECKING:
@@ -183,9 +183,9 @@ class Enforcer:
             "Content-Type": "application/json",
             "Authorization": f"Bearer {self._config.token}",
         }
+        # Every query refuses a pdp that may hold a user name or password before it is sent
+        # (`_send_query`), so the messages written after one can show this URL as it is.
         self._base_url = self._config.pdp
-        # The PDP URL as error messages show it: a proxy URL's user and password left out.
-        self._shown_pdp_url = without_userinfo(self._config.pdp)
         self._sessions = LoopSessions(ssl_context=self._config.ssl_context)
 
     def _use_sessions(self, sessions: LoopSessions) -> None:
@@ -220,7 +220,12 @@ class Enforcer:
 
         Returns:
             The PDP's response, its body not read yet: use it as an async context manager.
+
+        Raises:
+            ValueError: If ``pdp`` may hold a user name or password (see
+                ``refuse_url_credentials``). Nothing is sent.
         """
+        refuse_url_credentials("pdp", self._base_url)
         timeout = self._timeout_config.get("timeout", session.timeout)
         started = time.monotonic()
         try:
@@ -233,7 +238,7 @@ class Enforcer:
             if isinstance(error, aiohttp.ClientConnectorError) or time_left is None:
                 raise
             sdk_logger.debug(
-                f"The connection closed before the PDP answered POST {without_userinfo(url)} "
+                f"The connection closed before the PDP answered POST {url} "
                 f"({type(error).__name__}): sending the query again."
             )
         # Sent after the `except` block, so the first failure is not the context of a second.
@@ -293,7 +298,7 @@ class Enforcer:
         """
         body = _shown_answer(await _read_body_text(response))
         msg = (
-            f"{method} got status 200 from the PDP at {self._shown_pdp_url}, but {problem}, "
+            f"{method} got status 200 from the PDP at {self._base_url}, but {problem}, "
             f"so the SDK cannot read an answer from it.\n"
             f"Response body: {body}\n"
             f"{hint}\n"
@@ -327,8 +332,8 @@ class Enforcer:
         timed_out = _timed_out_after(self._timeout_config.get("timeout"), session.timeout)
         msg = (
             f"{method} {timed_out} waiting for the PDP to answer POST "
-            f"{self._shown_pdp_url}{path}.\n"
-            f"Check that the PDP is running at {self._shown_pdp_url} and accepting requests, "
+            f"{self._base_url}{path}.\n"
+            f"Check that the PDP is running at {self._base_url} and accepting requests, "
             f"or give it longer with pdp_timeout.\n"
             f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
         )
@@ -417,7 +422,7 @@ class Enforcer:
                             f"as the cloud PDP is not compatible with these kinds "
                             f"of policies.\n"
                             f"Also, please check your configuration and "
-                            f"make sure it's running at {self._shown_pdp_url} "
+                            f"make sure it's running at {self._base_url} "
                             f"and accepting requests.\n"
                             f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
                         )
@@ -434,7 +439,7 @@ class Enforcer:
                     )
                     msg = (
                         f"Permit SDK got unexpected status code: {response.status} "
-                        f"from the PDP at {self._shown_pdp_url}.\nResponse body: {error_body}\n"
+                        f"from the PDP at {self._base_url}.\nResponse body: {error_body}\n"
                         f"The PDP is reachable, so this is a rejected request rather than a "
                         f"connectivity problem -- a 401/403 usually means the PDP was started "
                         f"with a different API key than the SDK is using.\n"
@@ -467,7 +472,7 @@ class Enforcer:
             msg = (
                 f"Permit SDK got error: {err}, and cannot connect to the PDP container.\n"
                 f"Please check your configuration and make sure it's running at "
-                f"{self._shown_pdp_url} and accepting requests.\n "
+                f"{self._base_url} and accepting requests.\n "
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
@@ -693,7 +698,7 @@ class Enforcer:
                             f"as the cloud PDP is not compatible with these kinds "
                             f"of policies.\n"
                             f"Also, please check your configuration and make sure it's running "
-                            f"at {self._shown_pdp_url} and accepting requests.\n"
+                            f"at {self._base_url} and accepting requests.\n"
                             f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
                         )
                         raise PermitConnectionError(msg)
@@ -710,7 +715,7 @@ class Enforcer:
                     )
                     msg = (
                         f"Permit SDK got unexpected status code: {response.status} "
-                        f"from the PDP at {self._shown_pdp_url}.\nResponse body: {error_body}\n"
+                        f"from the PDP at {self._base_url}.\nResponse body: {error_body}\n"
                         f"The PDP is reachable, so this is a rejected request rather than a "
                         f"connectivity problem -- a 401/403 usually means the PDP was started "
                         f"with a different API key than the SDK is using.\n"
@@ -743,7 +748,7 @@ class Enforcer:
                 f"Permit SDK got error: {err}, \n"
                 f"and cannot connect to the PDP container, please check your configuration "
                 f"and make sure it's "
-                f"running at {self._shown_pdp_url} and accepting requests. \n"
+                f"running at {self._base_url} and accepting requests. \n"
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
@@ -813,14 +818,14 @@ class Enforcer:
             ) as response:
                 if response.status == HTTPStatus.NOT_FOUND:
                     msg = container_pdp_only_message(
-                        "permit.check_url()", "/allowed_url", self._shown_pdp_url
+                        "permit.check_url()", "/allowed_url", self._base_url
                     )
                     raise PermitConnectionError(msg)
                 if response.status != HTTPStatus.OK:
                     error_body = await read_error_body(response)
                     msg = (
                         f"permit.check_url() got status code {response.status} from the PDP "
-                        f"at {self._shown_pdp_url}.\n"
+                        f"at {self._base_url}.\n"
                         f"Response body: {error_body}\n"
                         f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
                     )
@@ -846,7 +851,7 @@ class Enforcer:
             msg = (
                 f"Permit SDK got error: {err}, \n"
                 f"and cannot connect to the PDP container, please check your configuration "
-                f"and make sure it's running at {self._shown_pdp_url} and accepting requests. \n"
+                f"and make sure it's running at {self._base_url} and accepting requests. \n"
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
@@ -938,7 +943,7 @@ class Enforcer:
                 f"Permit SDK got error: {err}, \n"
                 f"and cannot connect to the PDP container, please check your configuration "
                 f"and make sure it's "
-                f"running at {self._shown_pdp_url} and accepting requests. \n"
+                f"running at {self._base_url} and accepting requests. \n"
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
@@ -997,7 +1002,7 @@ class Enforcer:
                     error_body = await read_error_body(response)
                     msg = (
                         f"permit.get_user_tenants() got an unexpected status code: "
-                        f"{response.status} from the PDP at {self._shown_pdp_url}.\n"
+                        f"{response.status} from the PDP at {self._base_url}.\n"
                         f"Response body: {error_body}\n"
                         f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
                     )
@@ -1026,7 +1031,7 @@ class Enforcer:
                 f"Permit SDK got error: {err}, \n"
                 f"and cannot connect to the PDP container, please check your configuration "
                 f"and make sure it's "
-                f"running at {self._shown_pdp_url} and accepting requests. \n"
+                f"running at {self._base_url} and accepting requests. \n"
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)

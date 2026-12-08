@@ -39,4 +39,5 @@ class BasePdpPermitApi:
             timeout=self.config.pdp_timeout,
             sessions=self._sessions,
             container_pdp_advice=USE_A_CONTAINER_PDP,
+            url_setting="pdp",
         )
