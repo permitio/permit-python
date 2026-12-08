@@ -42,7 +42,8 @@ the site to the user with the recommendation, and apply what they choose).
 
 permit 3.0.0 declares `python_requires>=3.10`. It can't support less: aiohttp 3.14.3, the first
 release that fixes CVE-2026-69244, requires Python 3.10. On 3.8 or 3.9, `pip install -U permit`
-quietly keeps 2.x.
+quietly keeps 2.x. permit 3.1.0 requires Python 3.11, so on 3.10 pip quietly keeps 3.0.1, which
+the scanner does not report: a project on 3.10 can run permit 3.
 
 - Detect: `requires-python`, Poetry `python`, `python_requires`, classifiers, `.python-version`,
   `runtime.txt`, `.tool-versions`, `Dockerfile` `FROM python:3.x`, CI matrices (GitHub Actions,

@@ -12,7 +12,7 @@ name = "permit"
 version = "3.1.0"
 description = "Permit.io python sdk"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Permit.io", email = "support@permit.io" }]
@@ -20,7 +20,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -107,7 +106,7 @@ Repository = "https://github.com/permitio/permit-python"
 # asserts on real request bodies.
 dev = [
     # Also what tests/test_typing_surface.py runs on tests/type_check/consumer.py;
-    # the pinned version passes it on Python 3.10-3.14 with either pydantic major.
+    # the pinned version passes it on Python 3.11-3.14 with either pydantic major.
     "mypy==2.4.1",
     # Imported directly by the offline tests, which evaluate the version markers
     # in [project].dependencies the way an installer does.
@@ -116,10 +115,6 @@ dev = [
     # it, and so do its tests in tests/test_docs_griffe_extension.py, which run with the
     # offline suite; mypy checks both. Pinned in the docs group too, at the same version,
     # which uv lock enforces: two different exact pins of one package do not resolve.
-    # griffelib 2.3.2 and later need Python 3.11, and this group installs on 3.10, so
-    # neither pin can pass 2.3.1 while permit supports 3.10. That also holds the docs
-    # group's mkdocstrings-python at 2.0.10 or lower: 2.0.11 and later need griffelib 2.4.
-    # Dependabot ignores the releases of both that cannot lock (.github/dependabot.yml).
     "griffelib==2.3.0",
     "prek==0.5.3",
     # 9.x rather than 8.x: the old 8.3.0 floor is affected by CVE-2025-71176
@@ -129,11 +124,6 @@ dev = [
     "pytest-asyncio==1.5.0",
     "pytest-httpserver==1.2.0",
     "ruff==0.17.6",
-    # The offline tests and the migration skill's tests read [project].dependencies
-    # from this file, and tomllib is in the standard library only from Python 3.11.
-    # The marker says == "3.10" rather than < "3.11", which is the same under
-    # requires-python, because Dependabot skips a requirement whose marker has `<`.
-    'tomli==2.5.0; python_version == "3.10"',
     # Imported directly by tests/test_tls_trust_store_offline.py, which serves HTTPS with a
     # certificate signed by a throwaway CA that trustme makes in memory, so no private key
     # is committed. It brings cryptography, which only the tests use.
@@ -194,11 +184,6 @@ required-version = ">=0.13.4"
 # CONTRIBUTING.md, "Dependencies").
 exclude-newer = "7 days"
 conflicts = [[{ group = "pydantic-v1" }, { group = "pydantic-v2" }]]
-
-[tool.uv.dependency-groups]
-# Zensical 0.0.68 and later need Python 3.11. The site is built on 3.11 (test.yml's docs
-# job and docs-deploy.yml), and the dependency audit resolves the docs tree there.
-docs = { requires-python = ">=3.11" }
 
 [tool.uv.build-backend]
 # Flat layout: the package lives at ./permit, not ./src/permit.
@@ -389,7 +374,7 @@ extend-exclude = ["permit/api/models.py"]
 certifi = "certifi"
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 files = ["permit", "tests", ".github/scripts", "scripts", "skills"]
 # The sample apps are the migration scanner's test input (see [tool.ruff]).
 exclude = ["^skills/tests/fixtures/"]
@@ -431,12 +416,6 @@ module = ["permit.api.models"]
 ignore_errors = true
 
 [[tool.mypy.overrides]]
-# Installed only on Python 3.10 (see the dev group), where the standard library has
-# no tomllib. mypy reads that branch for python_version 3.10 on any interpreter.
-module = ["tomli"]
-ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
 # tests/test_typing_surface.py type-checks tests/type_check/consumer.py the way a user's
 # project sees permit: with its own mypy.ini, no pydantic plugin, and warn_unused_ignores
 # on, so each `# type: ignore[...]` line in it must stay an error there. This run reads the
@@ -456,7 +435,7 @@ disable_error_code = ["comparison-overlap", "unused-coroutine"]
 # ty runs alongside mypy (PER-19237), as the ty hook in .pre-commit-config.yaml, with its
 # default rules. Both must pass.
 [tool.ty.environment]
-python-version = "3.10"
+python-version = "3.11"
 
 [tool.ty.src]
 # The directories mypy checks (see [tool.mypy]).
@@ -478,7 +457,3 @@ error-on-warning = true
 # Only `# ty: ignore[rule]` silences ty, so a `# type: ignore` written for mypy cannot hide
 # a ty diagnostic as well.
 respect-type-ignore-comments = false
-# Installed only on Python 3.10 (see the dev group and mypy's tomli override). ty reads the
-# 3.10 branch that imports it on any interpreter. Not an inline ignore: on Python 3.10, where
-# tomli resolves, ty would report the ignore as unused.
-allowed-unresolved-imports = ["tomli"]

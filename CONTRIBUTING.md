@@ -20,8 +20,9 @@ which comes from the `dev` group. If `.git/hooks/pre-commit` was installed by pr
 `pre-commit.legacy` and runs it as well, and it fails because pre-commit is not in `.venv`.
 
 `uv sync` installs the SDK from this checkout in editable mode, so the tests and scripts
-import the working tree's `permit`. `.python-version` selects Python 3.11, the version the
-end-to-end CI jobs run on. The SDK itself supports Python 3.10 and later.
+import the working tree's `permit`. `.python-version` selects Python 3.14, the version CI's
+single-Python jobs run on, the end-to-end tests, lint, type checks and docs build among them.
+The SDK itself supports Python 3.11 and later.
 
 The ruff, mypy, ty and typos hooks run through `uv run --locked`, which syncs `.venv` to `uv.lock`
 before running the tool, so the versions in `uv.lock` are the only ones in play; the hooks fail
@@ -71,15 +72,15 @@ uv run --group pydantic-v1 ty check
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
 - The dependency audit (`.github/scripts/audit-deps.sh`) resolves six trees: the runtime
   dependencies at their current resolution and at their floors under each pydantic major, and
-  the runtime plus `dev` dependencies, all on Python 3.10, the runtime dependencies on
-  Python 3.14, and the runtime plus `docs` dependencies on Python 3.11 at the versions
+  the runtime plus `dev` dependencies, all on Python 3.11, the runtime dependencies on
+  Python 3.14, and the runtime plus `docs` dependencies on Python 3.14 at the versions
   `uv.lock` pins, which build the API reference site. A fixable HIGH or CRITICAL advisory
   in any tree fails the pull request and weekly audits; the release gate reads the runtime
   trees only, so an advisory in a tool of the `dev` or `docs` group does not hold up a
   release. When the fixed version of an advisory cannot be installed on a supported Python,
   `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
   (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
-  version), `python` (the Python of the trees it applies to: `3.10`, `3.11` or `3.14`),
+  version), `python` (the Python of the trees it applies to: `3.11` or `3.14`),
   `reason` (why the advisory cannot be fixed there, and why it does not reach permit),
   `ticket` and `expires` (`YYYY-MM-DD`, the last day it applies). It matches a finding only
   when all of `id`, `package`, `installed` and `python` match, so another version, another
@@ -134,13 +135,13 @@ group every time: a plain `uv run` switches back to the default resolution (pyda
 ### Other Python versions
 
 ```sh
-uv run --python 3.14 --group pydantic-v2 pytest -m "not e2e"
+uv run --python 3.11 --group pydantic-v2 pytest -m "not e2e"
 ```
 
 `--python` rebuilds `.venv` with that interpreter, and the next `uv run` without it
 rebuilds `.venv` with the `.python-version` one.
 
-CI's `compatibility` job runs the offline tests on Python 3.10 to 3.14, both at the lowest
+CI's `compatibility` job runs the offline tests on Python 3.11 to 3.14, both at the lowest
 versions the runtime requirements allow and at the newest.
 
 ### Type checking
@@ -620,9 +621,7 @@ Commit the snapshot together with the allowlist entries for whatever it adds.
 <https://permitio.github.io/permit-python/> is the SDK's API reference, generated from its
 docstrings and type annotations by [Zensical](https://zensical.org/) and mkdocstrings.
 `mkdocs.yml` configures it, the pages are under `docs/`, and the tools are exact pins in the
-`docs` dependency group, which installs on Python 3.11 and later only (Zensical needs 3.11;
-`[tool.uv.dependency-groups]` in `pyproject.toml`). Guides stay on docs.permit.io, which every
-page links to.
+`docs` dependency group. Guides stay on docs.permit.io, which every page links to.
 
 Zensical also writes [`llms.txt`](https://llmstxt.org) at the root of the site: a list of the
 pages, each linked to a Markdown copy of the page that it writes beside the page's HTML, such

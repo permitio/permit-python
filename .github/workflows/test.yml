@@ -21,7 +21,7 @@ permissions:
 
 env:
   # The Python the dependency audit and its scripts' tests run on.
-  PYTHON_VERSION: "3.11"
+  PYTHON_VERSION: "3.14"
   PROJECT_ID: 7f55831d77c642739bc17733ab0af138 #github actions project id (under 'Permit.io Tests' workspace)
   ENV_NAME: python-sdk-ci
   # The PDP the `pytest` jobs run against, pinned by version and by the digest
@@ -71,7 +71,7 @@ jobs:
           version-file: "uv.lock"
           # Sets UV_PYTHON, so every uv command below runs on exactly this
           # interpreter (downloaded by uv if the runner does not have it).
-          python-version: "3.11.8"
+          python-version: "3.14.10"
           enable-cache: true
           # The two lanes share uv.lock but install different pydantic
           # majors, so they need separate cache entries.
@@ -327,7 +327,7 @@ jobs:
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version-file: "uv.lock"
-          python-version: "3.11.8"
+          python-version: "3.14.10"
           enable-cache: true
           # The entry the pydantic 2 lane of `pytest` saves: the same lock,
           # group and Python, so the same packages.
@@ -527,7 +527,7 @@ jobs:
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version-file: "uv.lock"
-          python-version: "3.11.8"
+          python-version: "3.14.10"
           enable-cache: true
           # The entry the pydantic 2 lane of `pytest` saves.
           cache-suffix: pydantic-v2
@@ -609,7 +609,7 @@ jobs:
         # pydantic-v2: what a fresh install gets.
         # Python 3.14 also runs the newest pydantic 1, because it has its own
         # pydantic requirement and pydantic calls v1's 3.14 support minimal.
-        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
+        python-version: ['3.11', '3.12', '3.13', '3.14']
         deps: [floor, pydantic-v2-floor, pydantic-v2]
         include:
           - python-version: '3.14'
@@ -723,7 +723,7 @@ jobs:
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version-file: "uv.lock"
-          python-version: '3.12'
+          python-version: '3.14'
           enable-cache: true
           # The two lanes share uv.lock but install different pydantic
           # majors, so they need separate cache entries.
@@ -789,7 +789,7 @@ jobs:
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version-file: "uv.lock"
-          python-version: "3.11.8"
+          python-version: "3.14.10"
           enable-cache: true
           # The docs group's tools are in no other job's environment.
           cache-suffix: docs
@@ -847,7 +847,7 @@ jobs:
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version-file: "uv.lock"
-          python-version: "3.11"
+          python-version: "3.14"
           enable-cache: true
 
       # Hook environments, keyed on the Python they were built with, since a

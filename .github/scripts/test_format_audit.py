@@ -677,12 +677,15 @@ def test_mixed_fixable_and_unfixable_reports_both_counts() -> None:
 
 # --- the exception list -------------------------------------------------------
 
+# The Python of the floor trees, which the sample entry below applies to.
+FLOOR_PYTHON = TREE_PYTHONS["runtime-floor"]
+
 DNS_ENTRY = {
     "id": "CVE-2026-114605",
     "package": "dnspython",
     "installed": "2.8.0",
-    "python": "3.10",
-    "reason": "dnspython 2.9 and later need Python 3.11.",
+    "python": FLOOR_PYTHON,
+    "reason": "The fixed release does not install on this Python.",
     "ticket": "PER-18024",
     "expires": "2999-12-31",
 }
@@ -711,9 +714,9 @@ def tree_reports(tmp_path: Path, trees: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def every_tree(**overrides: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """A report for every tree audit-deps.sh writes: dnspython 2.8.0 on Python 3.10."""
+    """A report for every tree audit-deps.sh writes: dnspython 2.8.0 on the floor Python."""
     trees = {
-        tree: trivy_report(dns_vuln()) if python == "3.10" else clean_report()
+        tree: trivy_report(dns_vuln()) if python == FLOOR_PYTHON else clean_report()
         for tree, python in TREE_PYTHONS.items()
     }
     trees.update(overrides)
@@ -729,7 +732,9 @@ def test_an_accepted_finding_does_not_block_and_is_listed(tmp_path: Path) -> Non
 
     gate = run(*specs, "--gate", exceptions=entries())
     assert gate.returncode == 0, gate.stderr
-    assert "accepted: HIGH CVE-2026-114605 in dnspython 2.8.0 on Python 3.10" in gate.stderr
+    assert f"accepted: HIGH CVE-2026-114605 in dnspython 2.8.0 on Python {FLOOR_PYTHON}" in (
+        gate.stderr
+    )
 
     report = run(*specs, "--blocking", exceptions=entries())
     assert report.returncode == 0
@@ -739,7 +744,7 @@ def test_an_accepted_finding_does_not_block_and_is_listed(tmp_path: Path) -> Non
     accepted = report.stdout.split("### Accepted advisories", 1)[1]
     assert "CVE-2026-114605" in accepted
     assert "accepted until 2999-12-31 (PER-18024)" in accepted
-    assert "Reason: dnspython 2.9 and later need Python 3.11." in accepted
+    assert "Reason: The fixed release does not install on this Python." in accepted
     assert "trivy:runtime-floor" in accepted
     assert "| :red_circle: HIGH | `dnspython`" not in report.stdout
 
@@ -772,7 +777,7 @@ def test_the_same_advisory_at_another_version_blocks_and_the_entry_is_stale(
     tmp_path: Path,
 ) -> None:
     other = trivy_report(dns_vuln(InstalledVersion="2.7.0"))
-    trees = {tree: other for tree, python in TREE_PYTHONS.items() if python == "3.10"}
+    trees = {tree: other for tree, python in TREE_PYTHONS.items() if python == FLOOR_PYTHON}
     specs = tree_reports(tmp_path, every_tree(**trees))
 
     gate = run(*specs, "--gate", exceptions=entries())
@@ -795,15 +800,16 @@ def test_an_entry_does_not_accept_the_advisory_on_another_python(tmp_path: Path)
     assert "HIGH CVE-2026-114605 dnspython 2.8.0 -> 2.9.0" in gate.stderr
 
 
-def on_every_310_tree(*vulns: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """Every tree audit-deps.sh writes, each 3.10 tree reporting `vulns` and no other."""
+def on_every_floor_python_tree(*vulns: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Every tree audit-deps.sh writes, each floor-Python tree reporting `vulns` and no other."""
     report = trivy_report(*vulns)
-    return every_tree(**{tree: report for tree, python in TREE_PYTHONS.items() if python == "3.10"})
+    trees = TREE_PYTHONS.items()
+    return every_tree(**{tree: report for tree, python in trees if python == FLOOR_PYTHON})
 
 
 def test_an_entry_does_not_accept_another_advisory_in_the_same_version(tmp_path: Path) -> None:
     other = dns_vuln(VulnerabilityID="CVE-2026-128089", FixedVersion="2.9.2")
-    specs = tree_reports(tmp_path, on_every_310_tree(dns_vuln(), other))
+    specs = tree_reports(tmp_path, on_every_floor_python_tree(dns_vuln(), other))
 
     gate = run(*specs, "--gate", exceptions=entries())
 
@@ -814,7 +820,7 @@ def test_an_entry_does_not_accept_another_advisory_in_the_same_version(tmp_path:
 
 def test_an_entry_does_not_accept_the_advisory_in_another_package(tmp_path: Path) -> None:
     fork = dns_vuln(PkgName="dnspython-fork")
-    specs = tree_reports(tmp_path, on_every_310_tree(dns_vuln(), fork))
+    specs = tree_reports(tmp_path, on_every_floor_python_tree(dns_vuln(), fork))
 
     gate = run(*specs, "--gate", exceptions=entries())
 
@@ -871,7 +877,7 @@ def test_an_expired_entry_beside_a_medium_advisory_does_not_read_as_harmless(
     medium = vuln(
         VulnerabilityID="CVE-2026-2", PkgName="idna", Severity="MEDIUM", FixedVersion="3.12"
     )
-    specs = tree_reports(tmp_path, on_every_310_tree(dns_vuln(), medium))
+    specs = tree_reports(tmp_path, on_every_floor_python_tree(dns_vuln(), medium))
     expired = entries({"expires": "2000-01-01"})
 
     report = run(*specs, "--blocking", exceptions=expired)
@@ -889,7 +895,7 @@ def test_a_stale_entry_beside_a_medium_advisory_does_not_read_as_harmless(
     medium = vuln(
         VulnerabilityID="CVE-2026-2", PkgName="idna", Severity="MEDIUM", FixedVersion="3.12"
     )
-    specs = tree_reports(tmp_path, on_every_310_tree(medium))
+    specs = tree_reports(tmp_path, on_every_floor_python_tree(medium))
 
     assert run(*specs, "--gate", exceptions=entries()).returncode == 1
     report = run(*specs, "--blocking", exceptions=entries())
@@ -1029,9 +1035,8 @@ def test_a_missing_exception_list_exits_2(tmp_path: Path) -> None:
 
 
 def test_the_committed_exception_list_is_usable_and_read_by_default(tmp_path: Path) -> None:
-    committed, error = load_exceptions(EXCEPTIONS_FILE)
+    _, error = load_exceptions(EXCEPTIONS_FILE)
     assert error is None
-    assert committed, "the committed list holds entries"
 
     report = tmp_path / "trivy.json"
     report.write_text(json.dumps(clean_report()))
@@ -1060,12 +1065,6 @@ def test_the_tree_pythons_are_the_ones_audit_deps_resolves_on() -> None:
     assert floor is not None
     assert floor.group(1) == pythons["OLDEST_PYTHON"]
     assert max(classifiers, key=lambda v: int(v.split(".")[1])) == pythons["NEWEST_PYTHON"]
-    # The oldest Python the docs group installs on ([tool.uv.dependency-groups]).
-    docs_floor = re.search(
-        r'^docs = \{ requires-python = ">=(3\.\d+)" \}$', pyproject, re.MULTILINE
-    )
-    assert docs_floor is not None
-    assert docs_floor.group(1) == pythons["DOCS_PYTHON"]
 
 
 def format_audit_calls() -> list[tuple[str, list[str]]]:

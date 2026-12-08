@@ -6,9 +6,7 @@ loguru's default format, read through capsys, and a serialized (JSON) sink. Ever
 served by a local pytest_httpserver.
 """
 
-import builtins
 import dataclasses
-import importlib
 import inspect
 import json
 import os
@@ -2126,13 +2124,6 @@ def key_held_under_an_application_error() -> BaseException:
     return cast("BaseException", middle)
 
 
-# A builtin from Python 3.11; on Python 3.10, the backport that pytest depends on there.
-EXCEPTION_GROUP: Any = (
-    getattr(builtins, "ExceptionGroup", None)
-    or importlib.import_module("exceptiongroup").ExceptionGroup
-)
-
-
 class _EchoClientError(aiohttp.ClientError):
     """An aiohttp error with text in an attribute of its own, which its repr doesn't show."""
 
@@ -2167,12 +2158,12 @@ def key_only_in_the_args_of_an_application_error() -> BaseException:
 def key_held_under_a_member_of_a_group() -> BaseException:
     # The group is raised within the request, its member by the application.
     member = key_held_under_an_application_error()
-    return cast("BaseException", aiohttp_double.raised(EXCEPTION_GROUP("group", [member])))
+    return cast("BaseException", aiohttp_double.raised(ExceptionGroup("group", [member])))
 
 
 def key_held_in_a_member_of_an_application_group() -> BaseException:
     member = aiohttp_double.raised(_EchoClientError(f"Bearer {SENTINEL}"))
-    group = EXCEPTION_GROUP("the application's", [member])
+    group = ExceptionGroup("the application's", [member])
     return cast("BaseException", aiohttp_double.calling(lambda: raise_(group)))
 
 
@@ -2209,7 +2200,7 @@ def test_the_members_of_an_exception_group_under_an_aiohttp_error_are_scrubbed(
     member = aiohttp_double.raised(_EchoClientError(f"Bearer {SENTINEL}"))
     member.__cause__ = aiohttp_double.raised(ValueError(f"under the member {SENTINEL}"))
     outer = aiohttp_double.raised(aiohttp.ClientError("outer"))
-    outer.__cause__ = aiohttp_double.raised(EXCEPTION_GROUP("group", [member]))
+    outer.__cause__ = aiohttp_double.raised(ExceptionGroup("group", [member]))
 
     error = PermitConnectionError("the request failed", error=outer)
 

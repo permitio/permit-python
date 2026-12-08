@@ -1,11 +1,10 @@
 """Offline tests that the SDK's email fields never reach dnspython (PER-18024).
 
-pydantic validates an EmailStr with email-validator, which installs dnspython. On Python 3.10
-dnspython stays at 2.8.0, which has two advisories in its DNS message and zone parsers, and the
-dependency audit accepts them there (.github/scripts/audit_exceptions.json) because permit does
-not call dnspython: pydantic checks the address with check_deliverability=False, so no DNS
-query is made. These tests keep that reason true on both pydantic majors, for a model built
-directly and for one the SDK builds from a request.
+pydantic validates an EmailStr with email-validator, which installs dnspython. pydantic checks
+the address with check_deliverability=False, so building a model makes no DNS query: it neither
+waits on the network nor depends on it, and an advisory in dnspython's resolver or DNS message
+parsers does not reach permit. These tests keep that true on both pydantic majors, for a model
+built directly and for one the SDK builds from a request.
 """
 
 from datetime import datetime, timezone

@@ -22,12 +22,8 @@ from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 # The same pattern as the publish workflow's own check of the tag, matched against the
 # whole string. [0-9] rather than \d, which also matches the digits of other scripts.

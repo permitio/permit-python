@@ -7,10 +7,10 @@ minimum_prek_version: "0.5.3"
 
 # The Python that `language: python` hook environments are built with: the one
 # in .python-version. Without it prek builds them with whichever Python uv picks
-# first, which can be newer than 3.11 or free-threaded, and check-json and
+# first, which can be another version or free-threaded, and check-json and
 # check-toml then parse with that version's json and tomllib.
 default_language_version:
-  python: "3.11"
+  python: "3.14"
 
 repos:
   # Pinned to a commit rather than a tag, which can be moved; the `# frozen:`

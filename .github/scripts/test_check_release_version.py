@@ -19,6 +19,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +33,6 @@ CHECK_STEP = "Check the release tag against pyproject.toml"
 sys.path.insert(0, str(Path(__file__).parent))
 
 import check_release_version  # noqa: E402 - importable only once sys.path has its directory
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 MISMATCH = "::error title=Release tag does not match pyproject.toml::"
 INVALID_TAG = "::error title=Invalid release tag::"

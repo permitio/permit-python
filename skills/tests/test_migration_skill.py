@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import tomllib
 import warnings
 from pathlib import Path
 from types import ModuleType
@@ -54,11 +55,6 @@ from permit.api.models import (
 )
 from permit.sync import Permit as SyncPermit
 from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / "skills" / "permit-python-3-migration"

@@ -58,6 +58,9 @@ jobs:
         with:
           persist-credentials: false
 
+      # 3.11 rather than 3.14, the Python the other single-Python jobs run on: the
+      # script runs the model generator on GENERATOR_PYTHON (3.11), whose frozen
+      # dependencies have no Python 3.14 wheels (see check_schema_drift.py).
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

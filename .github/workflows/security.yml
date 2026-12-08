@@ -20,7 +20,7 @@ concurrency:
   group: security-${{ github.ref }}
 
 env:
-  PYTHON_VERSION: "3.11"
+  PYTHON_VERSION: "3.14"
 
 jobs:
   audit:

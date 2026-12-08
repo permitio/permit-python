@@ -28,7 +28,8 @@ which can do the upgrade for you with an AI agent: see
 Everyone who upgrades needs:
 
 - **Python 3.10 or later** (C1). On Python 3.8 or 3.9, `pip install -U permit` keeps 2.x without
-  an error. See [Staying on 2.x for now](#staying-on-2x-for-now).
+  an error. See [Staying on 2.x for now](#staying-on-2x-for-now). permit 3.1.0 and later need
+  Python 3.11; on 3.10, pip installs 3.0.1.
 - **The new dependency floors** (C3):
 
     | Package | permit 2.8.3 | permit 3.0.0 |
@@ -88,6 +89,10 @@ it, so declare the ones your code imports first (C2).
 - **What changed:** permit 3.0.0 requires Python 3.10 (`python_requires>=3.10`). This can't be
   avoided: aiohttp 3.14.3, the first release that fixes CVE-2026-69244, requires 3.10.
   Python 3.8 was already unsupported in practice, since the old aiohttp floor needed 3.9.
+  permit 3.1.0 requires Python 3.11: Python 3.10 reached its end of life in October 2026, and
+  the fixes for two dnspython advisories (CVE-2026-114605 and CVE-2026-128089) need 3.11.
+  email-validator, which pydantic uses for email fields, installs dnspython. On 3.10, pip
+  quietly keeps 3.0.1.
 - **Who is affected:** projects on Python 3.8 or 3.9. pip on those versions quietly keeps the
   old, vulnerable permit.
 - **What to do:** move to Python 3.10 or later, or see

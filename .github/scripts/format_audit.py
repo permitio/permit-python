@@ -51,12 +51,12 @@ EXCEPTIONS_FILE = Path(__file__).with_name("audit_exceptions.json")
 # matches a finding only in a tree listed here at that Python; a report under any other label
 # matches no exception.
 TREE_PYTHONS = {
-    "runtime-ceiling": "3.10",
-    "runtime-floor": "3.10",
-    "runtime-floor-pydantic-v2": "3.10",
-    "dev-ceiling": "3.10",
+    "runtime-ceiling": "3.11",
+    "runtime-floor": "3.11",
+    "runtime-floor-pydantic-v2": "3.11",
+    "dev-ceiling": "3.11",
     "runtime-ceiling-newest-python": "3.14",
-    "docs-locked": "3.11",
+    "docs-locked": "3.14",
 }
 
 EXCEPTION_FIELDS = ("id", "package", "installed", "python", "reason", "ticket", "expires")

@@ -9,9 +9,8 @@ tests build a one-page site with the installed Zensical and mkdocs.yml's theme, 
 extensions, plugins and link validation, and check that the gate passes it as it is and fails
 it on each planted problem.
 
-They need the docs group, which installs on Python 3.11 and later, and yq (mikefarah v4),
-which reads mkdocs.yml. Without zensical they fail rather than skip. test.yml's docs job runs
-them after it builds the site:
+They need the docs group and yq (mikefarah v4), which reads mkdocs.yml. Without zensical they
+fail rather than skip. test.yml's docs job runs them after it builds the site:
 
 uv run --locked --group docs pytest -c .github/scripts/pytest.ini \
     .github/scripts/test_check_docs_build_with_zensical.py

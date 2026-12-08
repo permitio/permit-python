@@ -39,6 +39,9 @@ on 3.8/3.9 quietly keeps 2.x. Edit nothing. List the C1 sites, explain
 only when the user confirms that every place the project runs is on Python 3.10 or later and
 that the C1 pins may be raised.
 
+On Python 3.10, pip installs permit 3.0.1: 3.1.0 and later require Python 3.11. Tell the user,
+and continue.
+
 If permit is already 3.x, skip to step 4 to clear what the scan still reports (usually D1 and D2).
 
 ## 2. Read the scan

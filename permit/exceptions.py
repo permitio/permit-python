@@ -404,8 +404,7 @@ def _chained(error: BaseException) -> list[BaseException | None]:
     """The exceptions right under `error`: its cause and context, and a group's members.
 
     A traceback shows every member of an exception group, and what is chained under each.
-    The members are read from `exceptions`, which the exception groups of the backport for
-    Python 3.10 have too.
+    The members are read from `exceptions`, the attribute every exception group has.
     """
     chained: list[BaseException | None] = [error.__cause__, error.__context__]
     members = getattr(error, "exceptions", None)

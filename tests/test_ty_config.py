@@ -3,7 +3,7 @@
 The ty hook in .pre-commit-config.yaml passing shows only that ty reported nothing. These
 tests copy pyproject.toml into a scratch project, plant files in it and run ty there as the
 hook runs it, ``ty check`` with no file names, to show that the settings make ty check every
-directory they name, skip the paths they exclude, fail on a warning, check for Python 3.10
+directory they name, skip the paths they exclude, fail on a warning, check for Python 3.11
 and leave a ``# type: ignore`` comment to mypy.
 """
 
@@ -11,15 +11,11 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -140,14 +136,14 @@ def test_a_warning_fails_the_run(project: Path) -> None:
     assert "warning[unused-ignore-comment]" in result.stdout
 
 
-def test_ty_checks_for_python_3_10(project: Path) -> None:
-    # A match statement needs Python 3.10, and the standard library has tomllib from 3.11.
-    plant(project / "permit" / "since_3_10.py", "match 1:\n    case _:\n        pass\n")
+def test_ty_checks_for_python_3_11(project: Path) -> None:
+    # The standard library has tomllib from Python 3.11, and typing.override from 3.12.
     plant(project / "permit" / "since_3_11.py", "import tomllib\n")
+    plant(project / "permit" / "since_3_12.py", "from typing import override\n")
 
     result = run_ty(project)
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "since_3_10.py" not in result.stdout
-    assert "permit/since_3_11.py:1:" in result.stdout
-    assert "`tomllib`" in result.stdout
+    assert "since_3_11.py" not in result.stdout
+    assert "permit/since_3_12.py:1:" in result.stdout
+    assert "`override`" in result.stdout

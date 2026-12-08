@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -693,33 +692,3 @@ def test_ci_checks_the_gate_against_real_zensical_builds() -> None:
     run = str(step["run"]).split()
     assert run[:4] == ["uv", "run", "--no-sync", "pytest"]
     assert ".github/scripts/test_check_docs_build_with_zensical.py" in run
-
-
-# --- the docs tools that Python 3.10 support holds back ------------------------------------
-
-# griffelib is pinned in the dev group, which installs on Python 3.10, and in the docs group,
-# at the same version. These releases need Python 3.11, or a griffelib that does.
-HELD_BACK_BY_PYTHON_3_10 = {"griffelib": [">=2.3.2"], "mkdocstrings-python": [">=2.0.11"]}
-
-
-def test_dependabot_skips_the_docs_tool_releases_that_python_3_10_cannot_lock() -> None:
-    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    floor = re.search(r'^requires-python = ">=(3\.\d+)"$', pyproject, re.MULTILINE)
-    assert floor is not None
-    (uv,) = [
-        update
-        for update in read_yaml(REPO_ROOT / ".github" / "dependabot.yml")["updates"]
-        if update["package-ecosystem"] == "uv"
-    ]
-    ignored = {entry["dependency-name"]: entry.get("versions") for entry in uv["ignore"]}
-
-    if floor[1] == "3.10":
-        assert {name: ignored.get(name) for name in HELD_BACK_BY_PYTHON_3_10} == (
-            HELD_BACK_BY_PYTHON_3_10
-        )
-    else:
-        stale = sorted(set(HELD_BACK_BY_PYTHON_3_10) & set(ignored))
-        assert not stale, (
-            f"permit no longer supports Python 3.10: remove the ignore entries for {stale} from "
-            ".github/dependabot.yml and the note on the griffelib pin from pyproject.toml"
-        )

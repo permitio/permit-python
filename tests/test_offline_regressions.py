@@ -8,7 +8,7 @@ issued.
 
 import ast
 import inspect
-import sys
+import tomllib
 import warnings
 from collections.abc import AsyncIterator, Sequence
 from datetime import datetime, timezone
@@ -62,11 +62,6 @@ from permit.utils import pydantic_version
 from permit.utils.context import ContextStore
 from permit.utils.deprecation import deprecated
 from tests.utils import FACTS, Call, call
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 
 def role_assignment_read_payload() -> dict[str, Any]:
@@ -617,7 +612,7 @@ def pydantic_release_candidates() -> list[str]:
 PYDANTIC_CANDIDATES = pydantic_release_candidates()
 
 
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12", "3.13", "3.14"])
+@pytest.mark.parametrize("python_version", ["3.11", "3.12", "3.13", "3.14"])
 def test_pydantic_requirement_allows_no_release_affected_by_cve_2024_3772(
     python_version: str,
 ) -> None:
@@ -638,7 +633,6 @@ def test_pydantic_requirement_allows_no_release_affected_by_cve_2024_3772(
 @pytest.mark.parametrize(
     ("python_version", "pydantic_1_floor", "pydantic_2_floor"),
     [
-        ("3.10", "1.10.18", "2.4.2"),
         ("3.11", "1.10.18", "2.4.2"),
         ("3.12", "1.10.18", "2.4.2"),
         # pydantic 2.4.2-2.7.x need a pydantic-core with no Python 3.13 wheels.
@@ -660,7 +654,7 @@ def test_pydantic_requirement_allows_each_major_from_its_floor_up(
         assert [version for version in allowed if version.major == major] == expected
 
 
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12", "3.13"])
+@pytest.mark.parametrize("python_version", ["3.11", "3.12", "3.13"])
 @pytest.mark.parametrize("version", ["1.10.13", "1.10.17"])
 def test_pydantic_requirement_before_py314_rejects_1_10_17_and_older(
     python_version: str, version: str
@@ -671,7 +665,7 @@ def test_pydantic_requirement_before_py314_rejects_1_10_17_and_older(
     assert not runtime_requirement("pydantic", python_version).specifier.contains(version)
 
 
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12", "3.13", "3.14"])
+@pytest.mark.parametrize("python_version", ["3.11", "3.12", "3.13", "3.14"])
 def test_pydantic_requirement_rejects_2_0(python_version: str) -> None:
     # pydantic 2.0's pydantic.v1.parse_obj_as builds a pydantic 2 model, so every
     # API call that parses a response raises TypeError.
@@ -708,7 +702,7 @@ def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
     # multidict 6.7.0 to 6.9.0 leak references in the items-view union and subtraction
     # (CVE-2026-104874, GHSA-54p9-h82j-f925), fixed in 6.9.1. The dependency audit scans
     # the floor, so it cannot see an advisory that affects only releases above it.
-    specifier = runtime_requirement("multidict", "3.10").specifier
+    specifier = runtime_requirement("multidict", "3.11").specifier
 
     for affected in ("6.7.0", "6.8.0", "6.9.0"):
         assert not specifier.contains(affected), affected

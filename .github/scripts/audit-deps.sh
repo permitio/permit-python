@@ -28,10 +28,9 @@
 #       resolution. Test tooling only; never ships to a user.
 #   runtime-ceiling-newest-python/  + trivy-runtime-ceiling-newest-python.json
 #       pyproject.toml [project].dependencies alone, current resolution, on the
-#       newest supported Python. The other trees resolve on the oldest, and a
-#       dependency can resolve to another release there: dnspython 2.9 and later
-#       need Python 3.11, so the trees above hold 2.8.0 and this one what a
-#       Python 3.11+ install gets.
+#       newest supported Python. The trees above resolve on the oldest, and a
+#       dependency resolves to another release on a newer Python when its newer
+#       releases need that Python or its requirement has a version marker.
 #   docs-locked/      + trivy-docs-locked.json
 #       [project].dependencies + the `docs` dependency group at the versions
 #       uv.lock pins, on the Python the API reference site is built on: what
@@ -74,19 +73,18 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # The declared minimum. Resolving at the floor of supported Python is the
 # worst case a consumer can legitimately be in.
 #
-# The floor trees resolve on Python 3.10 only, on purpose. On 3.13 and 3.14 the
+# The floor trees resolve on Python 3.11 only, on purpose. On 3.13 and 3.14 the
 # pydantic floors are higher (1.10.18/2.8.0 and 1.10.25/2.13), so those exact
 # versions are never resolved here. An advisory that affects everything below its
-# fixed version, which is almost every advisory, affects the lower 3.10 floor
+# fixed version, which is almost every advisory, affects the lower 3.11 floor
 # whenever it affects a higher one, so it still fails this gate. What is missed is
-# an advisory confined to a later range that leaves the 3.10 floor out; the
+# an advisory confined to a later range that leaves the 3.11 floor out; the
 # ceiling trees still cover the newest releases.
-OLDEST_PYTHON="3.10"
+OLDEST_PYTHON="3.11"
 # The newest Python in pyproject.toml's classifiers.
 NEWEST_PYTHON="3.14"
-# The Python test.yml's docs job and docs-deploy.yml build the site on, which is also the
-# oldest the docs group installs on (requires-python in [tool.uv.dependency-groups]).
-DOCS_PYTHON="3.11"
+# The Python test.yml's docs job and docs-deploy.yml build the site on.
+DOCS_PYTHON="3.14"
 TREES=(
   runtime-ceiling
   runtime-floor
