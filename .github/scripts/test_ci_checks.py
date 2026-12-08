@@ -9,8 +9,9 @@ The CI job, the job-list check and the local actions' shellcheck are bash in a w
 block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` step,
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
-The last test reads every workflow and checks that each Slack post fails its job
-when Slack rejects it.
+The last tests read every workflow: each Slack post must fail its job when Slack
+rejects it, and the workflows, the local actions and dependabot.yml must read no
+secret but those CONTRIBUTING.md lists under "Repository secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -21,6 +22,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -662,3 +664,267 @@ def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
                     posts.append(where)
     # security.yml, api-coverage.yml and schema-drift.yml each post their scheduled runs.
     assert len(posts) >= 3, f"expected at least 3 Slack posts in the workflows, found {posts}"
+
+
+# --- secrets in every workflow, local action and dependabot.yml ---------------
+
+# The repository secrets the workflows may read. CONTRIBUTING.md ("Repository secrets")
+# lists them with the jobs that read them; change both together.
+REPOSITORY_SECRETS = {"PROJECT_API_KEY", "SLACK_WEBHOOK_URL"}
+# Plus the token GitHub makes for each run, which nobody stores.
+READABLE_SECRETS = REPOSITORY_SECRETS | {"GITHUB_TOKEN"}
+# A string literal of an expression (a quote inside one is doubled), or the expression's end.
+LITERAL_OR_END = re.compile(r"'(?:[^']|'')*'|\}\}")
+# `secrets` as a context, not a property (`inputs.secrets`) or part of a longer name.
+# GitHub reads context and secret names in any case, and allows spaces around `.` and `[`.
+SECRETS_CONTEXT = re.compile(r"(?<![\w.-])secrets(?![\w-])", re.IGNORECASE)
+SECRET_NAME = re.compile(r"\s*(?:\.\s*([A-Za-z_]\w*)|\[\s*'([^']*)'\s*\])")
+
+
+def expressions(text: str) -> list[str]:
+    """The text of each `${{ }}` expression in `text`.
+
+    An expression ends at the first `}}` outside its string literals, so that
+    `format('{0}}}', secrets.X)` is read whole; an unclosed one runs to the end.
+    """
+    found: list[str] = []
+    start = text.find("${{")
+    while start != -1:
+        end = len(text)
+        for token in LITERAL_OR_END.finditer(text, start + 3):
+            if token[0] == "}}":
+                end = token.start()
+                break
+        found.append(text[start + 3 : end])
+        start = text.find("${{", end)
+    return found
+
+
+def secret_reads(node: object, where: str) -> list[tuple[str, str | None]]:
+    """Every read of the secrets context under `node`, as (where, secret name).
+
+    The name is None for a read that names no single secret: `toJSON(secrets)`, a
+    computed `secrets[...]` index, or `secrets: inherit`, which hands a called
+    workflow every secret the caller can read.
+    """
+    reads: list[tuple[str, str | None]] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            path = f"{where}.{key}" if where else str(key)
+            if key == "secrets" and value == "inherit":
+                reads.append((path, None))
+            reads.extend(secret_reads(value, path))
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            reads.extend(secret_reads(item, f"{where}[{index}]"))
+    elif isinstance(node, str):
+        for expression in expressions(node):
+            for context in SECRETS_CONTEXT.finditer(expression):
+                named = SECRET_NAME.match(expression, context.end())
+                name = None if named is None else (named[1] or named[2]).upper()
+                reads.append((where, name))
+    return reads
+
+
+def secret_problems(github: Path) -> list[str]:
+    """What is wrong with the secrets the files under a `.github` directory read."""
+    workflows = sorted(github.glob("workflows/*.y*ml"))
+    if not workflows:
+        return [f"found no workflow in {github / 'workflows'}"]
+    actions = sorted(github.glob("actions/**/action.y*ml"))
+    files = [*workflows, *actions, *sorted(github.glob("dependabot.y*ml"))]
+    reads = [
+        (f"{path.relative_to(github)}: {where}", name)
+        for path in files
+        for where, name in secret_reads(read_workflow(path), "")
+    ]
+    # Every listed secret is read today, so finding no read means the scan read nothing.
+    if not reads:
+        return [f"found no read of a secret in the {len(files)} files under {github}"]
+    problems: list[str] = []
+    for where, name in reads:
+        if name is None:
+            problems.append(f"{where} reads secrets without naming one; use secrets.NAME")
+        elif name not in READABLE_SECRETS:
+            problems.append(f"{where} reads secrets.{name}, which REPOSITORY_SECRETS does not list")
+    read_names = {name for _, name in reads}
+    problems.extend(
+        f"nothing reads {name}; take it out of REPOSITORY_SECRETS and CONTRIBUTING.md"
+        for name in sorted(REPOSITORY_SECRETS - read_names)
+    )
+    return problems
+
+
+def test_workflows_read_only_the_repository_secrets() -> None:
+    assert secret_problems(REPO_ROOT / ".github") == []
+
+
+def plant_github(tmp_path: Path, steps: list[dict[str, Any]] | None = None) -> Path:
+    """A `.github` with one workflow that reads both listed secrets, plus `steps` (JSON is YAML)."""
+    github = tmp_path / ".github"
+    (github / "workflows").mkdir(parents=True)
+    job = {
+        "runs-on": "ubuntu-24.04",
+        "env": {"PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}"},
+        "steps": [
+            {"run": 'echo "$WEBHOOK"', "env": {"WEBHOOK": "${{ secrets.SLACK_WEBHOOK_URL }}"}},
+            *(steps or []),
+        ],
+    }
+    workflow = {"on": "push", "jobs": {"test": job}}
+    (github / "workflows" / "planted.yml").write_text(json.dumps(workflow), encoding="utf-8")
+    return github
+
+
+def test_secret_check_passes_on_a_workflow_that_reads_the_listed_secrets(tmp_path: Path) -> None:
+    assert secret_problems(plant_github(tmp_path)) == []
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"run": 'echo "secrets stay out of logs"'},
+        {"run": "echo", "env": {"VALUE": "${{ inputs.secrets }}"}},
+        {"run": "echo", "env": {"VALUE": "${{ steps.read.outputs.secrets-file }}"}},
+        {"run": "echo", "env": {"TOKEN": "${{ secrets.GITHUB_TOKEN }}"}},
+        {"run": "echo", "env": {"HOOK": "${{ Secrets . slack_webhook_url }}"}},
+    ],
+    ids=[
+        "word in a script",
+        "inputs property",
+        "output property",
+        "run token",
+        "listed name in another case",
+    ],
+)
+def test_secret_check_passes_on_what_reads_no_repository_secret(
+    tmp_path: Path, step: dict[str, Any]
+) -> None:
+    assert secret_problems(plant_github(tmp_path, [step])) == []
+
+
+@pytest.mark.parametrize(
+    ("step", "problem"),
+    [
+        (
+            {
+                "uses": "pypa/gh-action-pypi-publish@v1",
+                "with": {"password": "${{secrets.PYPI_TOKEN}}"},
+            },
+            "jobs.test.steps[1].with.password reads secrets.PYPI_TOKEN, which",
+        ),
+        (
+            {"run": "echo", "env": {"TOKEN": "${{ secrets['DEPLOY_TOKEN'] }}"}},
+            "jobs.test.steps[1].env.TOKEN reads secrets.DEPLOY_TOKEN, which",
+        ),
+        (
+            {"run": "echo", "env": {"TOKEN": "${{ SECRETS.pypi_token }}"}},
+            "jobs.test.steps[1].env.TOKEN reads secrets.PYPI_TOKEN, which",
+        ),
+        (
+            {"run": "echo", "env": {"TOKEN": "${{ secrets [ 'DEPLOY_TOKEN' ] }}"}},
+            "jobs.test.steps[1].env.TOKEN reads secrets.DEPLOY_TOKEN, which",
+        ),
+        (
+            {"run": "echo", "env": {"TOKEN": "${{ github.event_name == 'push'\n&& secrets.X }}"}},
+            "jobs.test.steps[1].env.TOKEN reads secrets.X, which",
+        ),
+        (
+            {"run": "echo", "env": {"TOKEN": "${{ format('{0}}}', secrets.PYPI_TOKEN) }}"}},
+            "jobs.test.steps[1].env.TOKEN reads secrets.PYPI_TOKEN, which",
+        ),
+        (
+            {"run": "echo '${{ toJSON(secrets) }}'"},
+            "jobs.test.steps[1].run reads secrets without naming one",
+        ),
+        (
+            {"run": "echo", "env": {"TOKEN": "${{ secrets[format('{0}_TOKEN', 'PYPI')] }}"}},
+            "jobs.test.steps[1].env.TOKEN reads secrets without naming one",
+        ),
+    ],
+    ids=[
+        "unlisted name",
+        "unlisted index",
+        "context in capitals",
+        "spaced index",
+        "expression on two lines",
+        "braces in a literal",
+        "whole context",
+        "computed index",
+    ],
+)
+def test_secret_check_fails_on_a_secret_it_does_not_list(
+    tmp_path: Path, step: dict[str, Any], problem: str
+) -> None:
+    problems = secret_problems(plant_github(tmp_path, [step]))
+    assert len(problems) == 1, problems
+    assert problems[0].startswith(f"workflows/planted.yml: {problem}")
+
+
+def test_secret_check_fails_on_a_reusable_workflow_call_that_inherits_every_secret(
+    tmp_path: Path,
+) -> None:
+    github = plant_github(tmp_path)
+    caller = {
+        "on": "push",
+        "jobs": {"call": {"uses": "./.github/workflows/planted.yml", "secrets": "inherit"}},
+    }
+    (github / "workflows" / "caller.yml").write_text(json.dumps(caller), encoding="utf-8")
+    assert secret_problems(github) == [
+        "workflows/caller.yml: jobs.call.secrets reads secrets without naming one; use secrets.NAME"
+    ]
+
+
+def test_secret_check_reads_the_local_actions_and_dependabot_yml(tmp_path: Path) -> None:
+    github = plant_github(tmp_path)
+    (github / "actions" / "audit" / "nested").mkdir(parents=True)
+    action = {
+        "runs": {
+            "using": "composite",
+            "steps": [
+                {"run": "echo", "shell": "bash", "env": {"T": "${{ secrets.COVERAGE_TOKEN }}"}}
+            ],
+        }
+    }
+    action_file = github / "actions" / "audit" / "nested" / "action.yml"
+    action_file.write_text(json.dumps(action), encoding="utf-8")
+    registry = {
+        "version": 2,
+        "registries": {"index": {"type": "python-index", "password": "${{secrets.INDEX_TOKEN}}"}},
+    }
+    (github / "dependabot.yml").write_text(json.dumps(registry), encoding="utf-8")
+    problems = secret_problems(github)
+    assert len(problems) == 2, problems
+    assert problems[0].startswith(
+        "actions/audit/nested/action.yml: runs.steps[0].env.T reads secrets.COVERAGE_TOKEN,"
+    )
+    assert problems[1].startswith(
+        "dependabot.yml: registries.index.password reads secrets.INDEX_TOKEN,"
+    )
+
+
+def test_secret_check_fails_when_a_listed_secret_is_no_longer_read(tmp_path: Path) -> None:
+    github = plant_github(tmp_path)
+    workflow = read_workflow(github / "workflows" / "planted.yml")
+    del workflow["jobs"]["test"]["steps"][0]["env"]
+    (github / "workflows" / "planted.yml").write_text(json.dumps(workflow), encoding="utf-8")
+    assert secret_problems(github) == [
+        "nothing reads SLACK_WEBHOOK_URL; take it out of REPOSITORY_SECRETS and CONTRIBUTING.md"
+    ]
+
+
+def test_secret_check_fails_when_it_reads_no_secret(tmp_path: Path) -> None:
+    github = tmp_path / ".github"
+    (github / "workflows").mkdir(parents=True)
+    workflow = {
+        "on": "push",
+        "jobs": {"test": {"runs-on": "ubuntu-24.04", "steps": [{"run": "true"}]}},
+    }
+    (github / "workflows" / "quiet.yml").write_text(json.dumps(workflow), encoding="utf-8")
+    assert secret_problems(github) == [f"found no read of a secret in the 1 files under {github}"]
+
+
+def test_secret_check_fails_when_there_is_no_workflow(tmp_path: Path) -> None:
+    github = tmp_path / ".github"
+    github.mkdir()
+    assert secret_problems(github) == [f"found no workflow in {github / 'workflows'}"]

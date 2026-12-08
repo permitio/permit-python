@@ -182,8 +182,9 @@ the job-list check and the local actions' shellcheck (see [CI](#ci)). They need 
 and the standard library, and run with their own pytest config, which turns every warning
 into an error. `test_ci_checks.py` also runs the bash of those three steps, read from
 `test.yml`, so it needs bash, jq, [yq](https://github.com/mikefarah/yq) v4 and shellcheck on
-`PATH`, as GitHub's runners have them, and also checks that every Slack post in the
-workflows fails its job when Slack rejects it; `test_check_docs_build.py` reads both
+`PATH`, as GitHub's runners have them. Its last tests check that every Slack post in the
+workflows fails its job when Slack rejects it, and that the workflows read no secret but
+those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
 workflows with yq, and `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq. `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
@@ -332,6 +333,30 @@ run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
 actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
 that, with the options actionlint uses.
+
+### Repository secrets
+
+The workflows read two repository secrets and no other:
+
+- `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
+  and `e2e` jobs of `test.yml` create their scratch environment with it, read that
+  environment's API key, and delete the environment when they end. The runs of a pull
+  request that Dependabot opened get Dependabot secrets only, so the key must also be a
+  Dependabot secret (Settings, Secrets and variables, Dependabot), or those jobs fail on
+  Dependabot's pull requests.
+- `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
+  `security.yml`, `schema-drift.yml` and `api-coverage.yml` post to. Without it they post
+  nothing and log a warning.
+
+`GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. Releases read
+no secret (see [Releasing](#releasing)). Keep no other secret in the repository: delete any
+secret that no workflow reads, and revoke the credential behind it where it was issued.
+
+`test_ci_checks.py` reads every workflow, every local action and `.github/dependabot.yml`.
+It fails when they read a secret this list leaves out, when nothing reads a secret the list
+names, or when they read secrets without naming one: `toJSON(secrets)`, a computed
+`secrets[...]` index, or `secrets: inherit`. To add a secret, add it to this list and to
+`REPOSITORY_SECRETS` in that test in the same change.
 
 ## Regenerating the sync stubs
 
@@ -721,5 +746,12 @@ The workflow has three jobs, each of which runs only if the one before it passed
    can stop it. Set them before the trusted publisher is registered on pypi.org: a
    deployment rule that allows tags matching `v*` only, and a required reviewer. Add a tag
    ruleset as well, so that only maintainers can create `v*` tags.
+
+Releases read no secret, and the publish job has no token to fall back on: if PyPI does not
+accept the job as a trusted publisher, the upload fails and nothing is published. To
+recover, fix the trusted publisher on pypi.org and re-run the failed job within 7 days,
+while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a PyPI API
+token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
+publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
 None of the jobs uses the Actions cache, and each has a timeout.
