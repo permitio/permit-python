@@ -138,11 +138,11 @@ dev = [
     "uv==0.13.10",
     # Imported directly by the offline tests (Request/Response are used to assert
     # on what the SDK actually put on the wire), as well as backing
-    # pytest-httpserver. Keep it at 3.1.6 or later, the highest fixed version
-    # across the six advisories that affected the old >=2.3.8 floor
+    # pytest-httpserver. Keep it at 3.1.9 or later: 3.1.6 is the highest fixed
+    # version across the six advisories that affected the old >=2.3.8 floor
     # (CVE-2024-34069, CVE-2024-49766, CVE-2024-49767, CVE-2025-66221,
-    # CVE-2026-21860, CVE-2026-27199).
-    "werkzeug==3.1.8",
+    # CVE-2026-21860, CVE-2026-27199), and 3.1.9 fixes CVE-2026-102598.
+    "werkzeug==3.1.9",
 ]
 # The API reference site (mkdocs.yml; CONTRIBUTING.md, "The API reference site"), built
 # through the docs build gate:
