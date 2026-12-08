@@ -867,8 +867,10 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             permit>=3.0.0,<4
             aiohttp==3.14.4
             aiohttp==3.14.5
+            loguru>=0.7.3,<0.8
+            loguru>=0.7.3,<1
             """,
-            [(2, "C3", SAFE)],
+            [(2, "C3", SAFE), (4, "C3", SAFE)],
             id="below-a-floor-raised-after-3.0.0",
         ),
         pytest.param(
@@ -888,7 +890,13 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             [dependency-groups]
             dev = ["pydantic==1.10.13"]
             """,
-            [(4, "P1", SAFE), (10, "C3", SAFE), (13, "C3", SAFE), (13, "D1", REVIEW)],
+            [
+                (4, "P1", SAFE),
+                (5, "C3", SAFE),
+                (10, "C3", SAFE),
+                (13, "C3", SAFE),
+                (13, "D1", REVIEW),
+            ],
             id="pep621",
         ),
         pytest.param(
@@ -1553,10 +1561,10 @@ def test_the_removed_name_tables_match_the_scanner() -> None:
 
 # What permit 3.0.0 declared. The floor tables in MIGRATION.md and references/changes.md
 # describe the upgrade to 3.0.0 and stay at it. A later 3.x release may raise one of these
-# floors (3.1.0 raises aiohttp's to 3.14.5 for advisories fixed in 3.14.4), but never lowers
-# one or moves a ceiling. The scanner checks pins against the current floors in pyproject.toml,
-# so a pin it accepts lets the newest 3.x release install, and section C3 of both documents
-# names each floor raised since 3.0.0.
+# floors (3.1.0 raises aiohttp's to 3.14.5 for advisories fixed in 3.14.4, and loguru's to
+# 0.8.0, the release uv.lock pins), but never lowers one or moves a ceiling. The scanner checks
+# pins against the current floors in pyproject.toml, so a pin it accepts lets the newest 3.x
+# release install, and section C3 of both documents names each floor raised since 3.0.0.
 PERMIT_3_0_0_REQUIREMENTS = {
     "aiohttp": ">=3.14.3,<4",
     "loguru": ">=0.7.3,<1",

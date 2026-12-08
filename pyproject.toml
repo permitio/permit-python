@@ -40,9 +40,11 @@ dependencies = [
     # 6.7.0 to 6.9.0 are affected by CVE-2026-104874, a reference leak in the items-view
     # union and subtraction, and 6.9.1 has wheels for every supported Python.
     "multidict>=6.9.1,<7",
-    # 0.7.3 is the first loguru release that imports without a DeprecationWarning on
-    # Python 3.14: earlier ones call asyncio.iscoroutinefunction, which 3.16 removes.
-    "loguru>=0.7.3,<1",
+    # The floor is the release uv.lock pins, which CI tests, raised by hand with each update
+    # (CONTRIBUTING.md, "Dependencies"). 0.8.0 adds the UTC offset to the time in loguru's
+    # default format (MIGRATION.md, C3). Releases before 0.7.3 also warn on `import loguru`
+    # under Python 3.14: they call asyncio.iscoroutinefunction, which 3.16 removes.
+    "loguru>=0.8.0,<1",
     # pydantic has one line per Python range, updated by hand: Dependabot ignores
     # pydantic (see .github/dependabot.yml). Why each version is excluded:
     # - CVE-2024-3772 (ReDoS in email validation) affects pydantic 1.x before

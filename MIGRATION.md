@@ -138,6 +138,13 @@ it, so declare the ones your code imports first (C2).
     - permit 3.1.0 raises the aiohttp floor again, to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 has
       advisories that 3.14.4 fixes. A project whose aiohttp pin allows nothing from 3.14.5 up
       does not get permit 3.1.0.
+    - permit 3.1.0 also raises the loguru floor, to `loguru>=0.8.0,<1`, the release it is tested
+      on. A project whose loguru pin allows nothing from 0.8.0 up does not get permit 3.1.0.
+      loguru 0.8.0 adds the UTC offset to the time in its default format
+      (`2026-12-09 10:15:00.123 +02:00 | INFO | ...`). Its default stderr sink leaves out colour
+      when `NO_COLOR` is set or `TERM` is `dumb`, and colours a stderr that is not a terminal
+      when `FORCE_COLOR` is set. The lines the SDK and your application write there change
+      with it.
 - **Who is affected:** projects that pin one of these packages below its floor.
 - **What to do:** raise the pin.
 
