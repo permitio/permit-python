@@ -181,6 +181,8 @@ jobs:
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
+          # A post Slack rejects fails this job; the default only logs a warning.
+          errors: true
           # toJSON quotes and escapes the rendered text for the payload.
           payload: |
             text: ${{ toJSON(steps.slack.outputs.text) }}

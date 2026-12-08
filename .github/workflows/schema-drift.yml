@@ -12,7 +12,8 @@ name: Schema Drift
 #
 # A scheduled run that finds new drift, or that cannot run, posts the counts and
 # a link to Slack, and so does every manual run; the differences themselves are
-# in the job summary.
+# in the job summary. The SDK maintainers own a red scheduled run and fix it
+# before the next one (CONTRIBUTING.md, "When the schema drift job fails").
 #
 # NOT a required status check, on purpose. The pull_request trigger below is
 # path-filtered, and GitHub leaves a required check that never runs pending
@@ -94,8 +95,10 @@ jobs:
   # A scheduled run has no PR to report on, so Slack is the only channel that
   # reaches a person; it posts only when the run did not pass. A manual run
   # always posts, pass or fail, so the Slack path can be tried on demand. The
-  # message carries counts and a link; the differences themselves are in the
-  # job summary.
+  # message carries counts and links; the differences themselves are in the
+  # job summary. It tells drift found (the check ran and failed) apart from a
+  # run that did not complete (no result); test_check_schema_drift.py runs the
+  # render step for each.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
@@ -130,24 +133,33 @@ jobs:
         if: steps.check.outputs.configured == 'true'
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GUIDE_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails
           REPO: ${{ github.repository }}
+          DRIFT_RESULT: ${{ needs.drift.result }}
           CHECK_EXIT: ${{ needs.drift.outputs.exit }}
           FAILING: ${{ needs.drift.outputs.failing }}
           INFORMATIONAL: ${{ needs.drift.outputs.informational }}
           STALE: ${{ needs.drift.outputs.stale }}
+        # Passed needs both a successful job and exit 0: a job that failed or
+        # was cancelled after the check wrote its exit code has no clean result.
+        # Drift found needs exit 1 and the counts the script writes before it
+        # exits 1; exit 1 without them is a crash, not a comparison.
         run: |
           set -uo pipefail
           {
             echo "text<<SLACK_EOF"
-            if [ "${CHECK_EXIT:-}" = "0" ]; then
+            if [ "${DRIFT_RESULT:-}" = "success" ] && [ "${CHECK_EXIT:-}" = "0" ]; then
               echo ":white_check_mark: *${REPO} - API schema drift check passed*"
               echo ">permit/api/models.py matches the API schema apart from allowlisted differences. ${INFORMATIONAL:-0} new informational."
-            elif [ "${CHECK_EXIT:-}" = "1" ]; then
-              echo ":warning: *${REPO} - API schema drift*"
-              echo ">permit/api/models.py differs from the API schema: ${FAILING:-0} new failing difference(s), ${STALE:-0} stale allowlist entry(ies), ${INFORMATIONAL:-0} new informational."
             else
-              echo ":warning: *${REPO} - API schema drift check did not complete*"
-              echo ">The comparison did not run, so there is no result."
+              if [ "${CHECK_EXIT:-}" = "1" ] && [ -n "${FAILING:-}" ]; then
+                echo ":x: *${REPO} - API schema drift found*"
+                echo ">permit/api/models.py differs from the API schema: ${FAILING:-0} new failing difference(s), ${STALE:-0} stale allowlist entry(ies), ${INFORMATIONAL:-0} new informational. The job summary lists them."
+              else
+                echo ":warning: *${REPO} - API schema drift check did not complete*"
+                echo ">The comparison did not run (job result: ${DRIFT_RESULT:-unknown}), so there is no result, which is not a clean one. Read the log and run the workflow again."
+              fi
+              echo ">The SDK maintainers own this run and fix it before the next scheduled run: ${GUIDE_URL}"
             fi
             echo ">${RUN_URL}"
             echo "SLACK_EOF"
@@ -159,6 +171,8 @@ jobs:
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
+          # A post Slack rejects fails this job; the default only logs a warning.
+          errors: true
           # toJSON quotes and escapes the rendered text for the payload.
           payload: |
             text: ${{ toJSON(steps.slack.outputs.text) }}

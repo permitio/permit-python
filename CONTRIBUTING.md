@@ -178,12 +178,14 @@ the job-list check and the local actions' shellcheck (see [CI](#ci)). They need 
 and the standard library, and run with their own pytest config, which turns every warning
 into an error. `test_ci_checks.py` also runs the bash of those three steps, read from
 `test.yml`, so it needs bash, jq, [yq](https://github.com/mikefarah/yq) v4 and shellcheck on
-`PATH`, as GitHub's runners have them; `test_check_docs_build.py` reads both workflows with
-yq. `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with `uv` replaced by a
-stand-in that writes fixed trees, and checks that no planted `trivy.yaml`, `.trivyignore` or
-`TRIVY_*` variable hides a HIGH advisory from the gate. It needs trivy, jq and yq on `PATH`,
-and network access when Trivy's vulnerability database is missing or out of date. The
-command is the one the `Audit Script Tests` job runs:
+`PATH`, as GitHub's runners have them, and also checks that every Slack post in the
+workflows fails its job when Slack rejects it; `test_check_docs_build.py` reads both
+workflows with yq, and `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
+step, read with yq. `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
+`uv` replaced by a stand-in that writes fixed trees, and checks that no planted
+`trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
+needs trivy, jq and yq on `PATH`, and network access when Trivy's vulnerability database is
+missing or out of date. The command is the one the `Audit Script Tests` job runs:
 
 ```sh
 uv run --only-dev pytest -c .github/scripts/pytest.ini \
@@ -426,6 +428,27 @@ or 2 (the comparison did not run). `.github/workflows/schema-drift.yml` runs it 
 manual dispatch and on pull requests that change `permit/api/models.py`,
 `.github/scripts/check_schema_drift.py`, `.github/scripts/schema_drift_allowlist.json` or the
 workflow itself.
+
+#### When the schema drift job fails
+
+The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
+the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
+the `SLACK_WEBHOOK_URL` secret points to. It posts every scheduled run that did not pass and
+every manual run, so Run workflow tries the Slack path on demand. A post that Slack rejects
+fails `Notify Slack`, instead of passing with a warning.
+
+The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
+days later. The Slack message says which of two things happened:
+
+- **API schema drift found** (exit 1): the check ran and found new failing drift or a stale
+  allowlist entry; the job summary lists each one. Regenerate the models (above), or, for a
+  difference the SDK keeps on purpose, add an allowlist entry whose reason says why and
+  names the ticket that decided it. When the API returns something other than its schema,
+  follow the API and name the ticket that fixes the schema. Delete each stale entry.
+- **API schema drift check did not complete** (exit 2, or the job failed or was cancelled
+  before the check finished): there is no result, which is not a clean one. Read the log and
+  run the workflow again. If it fails the same way, the job itself is broken, and fixing it
+  has the same deadline.
 
 ## API coverage report
 

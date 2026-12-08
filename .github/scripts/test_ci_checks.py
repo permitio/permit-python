@@ -9,6 +9,8 @@ The CI job, the job-list check and the local actions' shellcheck are bash in a w
 block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` step,
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
+The last test reads every workflow and checks that each Slack post fails its job
+when Slack rejects it.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -638,3 +640,25 @@ def test_shellcheck_step_exits_2_when_no_bash_step_is_read(
     completed = run_shellcheck_step(workflow, tmp_path, actions)
     assert completed.returncode == 2
     assert f"title=Shellcheck::{error}" in completed.stdout
+
+
+# --- Slack posts in every workflow --------------------------------------------
+
+SLACK_ACTION = "slackapi/slack-github-action@"
+
+
+def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
+    # The action's `errors` input defaults to false: a post Slack rejects (a revoked
+    # webhook, a deleted channel) only logs a warning, and the job stays green.
+    posts: list[str] = []
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        for job_id, job in read_workflow(path)["jobs"].items():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith(SLACK_ACTION):
+                    where = f"{path.name}: {job_id}: {step.get('name', step['uses'])}"
+                    assert step.get("with", {}).get("errors") in (True, "true"), (
+                        f"{where} does not set `errors: true`"
+                    )
+                    posts.append(where)
+    # security.yml, api-coverage.yml and schema-drift.yml each post their scheduled runs.
+    assert len(posts) >= 3, f"expected at least 3 Slack posts in the workflows, found {posts}"
