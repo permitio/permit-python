@@ -177,19 +177,42 @@ async def test_get_user_tenants_merges_the_query_context_over_the_context_store(
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
+def test_an_empty_404_raises_a_connection_error_that_asks_for_a_container_pdp(
+    httpserver: HTTPServer, config: PermitConfig, flavour: str
+) -> None:
+    """The cloud PDP does not serve /user-tenants and answers 404 with no body for it."""
+    httpserver.expect_request(USER_TENANTS, method="POST").respond_with_data("", status=404)
+
+    with pytest.raises(PermitConnectionError) as raised:
+        invoke(config, flavour, call("get_user_tenants", "alice"))
+
+    message = str(raised.value)
+    assert "got status code 404 from the PDP" in message
+    assert "for /user-tenants, which only the container PDP serves" in message
+    assert "check that no proxy or gateway in front of it drops /user-tenants" in message
+    assert raised.value.original_error is None
+    assert len(httpserver.log) == 1
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize(
-    ("body", "content_type"),
-    [("", None), ('{"detail": "Not Found"}', "application/json")],
-    ids=["empty", "json"],
+    ("body", "content_type", "shown_body"),
+    [
+        ('{"detail": "Not Found"}', "application/json", "{'detail': 'Not Found'}"),
+        (" \n", "text/plain", "<empty error body>"),
+    ],
+    ids=["json", "whitespace"],
 )
-def test_a_pdp_answering_404_raises_a_connection_error_that_asks_for_a_container_pdp(
+def test_a_404_with_a_body_away_from_the_cloud_pdp_raises_its_status_and_body(
+    *,
     httpserver: HTTPServer,
     config: PermitConfig,
     body: str,
-    content_type: str | None,
+    content_type: str,
+    shown_body: str,
     flavour: str,
 ) -> None:
-    """The cloud PDP does not serve /user-tenants and answers 404 for it."""
+    """A container PDP without the route, such as one older than 0.3.0, is not the cloud PDP."""
     httpserver.expect_request(USER_TENANTS, method="POST").respond_with_data(
         body, status=404, content_type=content_type
     )
@@ -198,8 +221,9 @@ def test_a_pdp_answering_404_raises_a_connection_error_that_asks_for_a_container
         invoke(config, flavour, call("get_user_tenants", "alice"))
 
     message = str(raised.value)
-    assert "got status code 404 from the PDP" in message
-    assert "only the container PDP serves /user-tenants, and the cloud PDP does not" in message
+    assert f"got an unexpected status code: 404 from the PDP at {config.pdp}" in message
+    assert f"Response body: {shown_body}\n" in message
+    assert "container PDP serves" not in message
     assert raised.value.original_error is None
     assert len(httpserver.log) == 1
 

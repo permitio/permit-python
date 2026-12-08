@@ -115,12 +115,38 @@ class PermitConfig(BaseModel):
     )
     proxy_facts_via_pdp: bool = Field(
         default=False,
-        description="Create facts via the PDP API instead of using the default Permit REST API.",
+        description="Send the facts requests of permit.api, those of its users, tenants, "
+        "role_assignments, resource_instances and relationship_tuples APIs, to the PDP, which "
+        "forwards them to the Permit REST API. Only the container PDP serves them: the cloud "
+        "PDP answers 404, which the SDK raises as a PermitApiError that says so, and a client "
+        "created with pdp set to the cloud PDP's address issues a UserWarning. The PDP waits "
+        "until it has the change before it answers on the writes of users.create(), "
+        "users.update(), users.sync(), users.assign_role(), users.unassign_role(), "
+        "tenants.create(), role_assignments.assign(), role_assignments.unassign(), "
+        "resource_instances.create(), resource_instances.update() and "
+        "relationship_tuples.create() only, for up to facts_sync_timeout seconds, or its own "
+        "default when that is None. A PDP older than 0.9.1 does not wait on "
+        "users.unassign_role() or role_assignments.unassign(). The PDP forwards every other "
+        "facts request without waiting, such as users.delete(), tenants.update() and the bulk "
+        "methods. tenants.create_user() always goes to the API.",
     )
     facts_sync_timeout: float | None = Field(
         default=None,
-        description="The amount of time in seconds to wait for facts to be available "
-        "in the PDP cache before returning the response.",
+        description="With proxy_facts_via_pdp on, how many seconds the PDP waits for a facts "
+        "write to reach its own data before it answers, sent as the X-Wait-Timeout header. With "
+        "0 the PDP does not wait: once it has handed the change on to its data updater, it "
+        "answers with the write's own response, whatever the policy, so a check sent next may "
+        "still see the old data. A negative value makes the PDP wait without a limit, until "
+        "api_timeout ends the request, though the write is done by then. None sends no header, "
+        "so the PDP waits its own default: 10 seconds, unless the PDP's "
+        "PDP_LOCAL_FACTS_WAIT_TIMEOUT sets another. The "
+        "PDP waits on the writes of users.create(), users.update(), users.sync(), "
+        "users.assign_role(), users.unassign_role(), tenants.create(), "
+        "role_assignments.assign(), role_assignments.unassign(), resource_instances.create(), "
+        "resource_instances.update() and relationship_tuples.create() only. A PDP older than "
+        "0.9.1 does not wait on users.unassign_role() or role_assignments.unassign(). The PDP "
+        "forwards every other facts request without waiting, such as users.delete(), "
+        "tenants.update() and the bulk methods.",
     )
     facts_sync_timeout_policy: Literal["ignore", "fail"] | None = Field(
         default=None,

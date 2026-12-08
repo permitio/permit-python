@@ -17,6 +17,10 @@ from permit.enforcement.interfaces import (
     UserInput,
 )
 from permit.exceptions import PermitConnectionError
+
+# Re-exported: this module defined the link before the module that now does.
+from permit.utils.cloud_pdp import SETUP_PDP_DOCS_LINK as SETUP_PDP_DOCS_LINK
+from permit.utils.cloud_pdp import container_pdp_only_message, is_cloud_pdp_route_not_found
 from permit.utils.context import Context, ContextStore
 from permit.utils.dicts import deep_merge
 from permit.utils.http_sessions import LoopSessions
@@ -90,9 +94,6 @@ class CheckQuery(TypedDict):
     action: Action
     resource: Resource
     context: NotRequired[Context | None]
-
-
-SETUP_PDP_DOCS_LINK = "https://docs.permit.io/sdk/python/quickstart-python/#2-setup-your-pdp-policy-decision-point-container"
 
 
 class _TimeoutConfig(TypedDict, total=False):
@@ -649,8 +650,8 @@ class Enforcer:
         The PDP answers from the data it has synced, so a change made through the API shows
         up once the PDP has it.
 
-        Only the container PDP serves this query. The cloud PDP does not, and answers 404,
-        which this method raises as a ``PermitConnectionError`` that says so.
+        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
+        this method raises as a ``PermitConnectionError`` that says so.
 
         Args:
             user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
@@ -679,13 +680,9 @@ class Enforcer:
         url = f"{self._base_url}/user-tenants"
         try:
             async with await self._send_query(session, url, json.dumps(body)) as response:
-                if response.status == HTTPStatus.NOT_FOUND:
-                    msg = (
-                        f"permit.get_user_tenants() got status code 404 from the PDP at "
-                        f"{self._shown_pdp_url}: only the container PDP serves "
-                        f"/user-tenants, and the cloud PDP does not.\n"
-                        f"Point the SDK's `pdp` setting at a container PDP to use it.\n"
-                        f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+                if await is_cloud_pdp_route_not_found(response, self._base_url):
+                    msg = container_pdp_only_message(
+                        "permit.get_user_tenants()", "/user-tenants", self._shown_pdp_url
                     )
                     raise PermitConnectionError(msg)
                 if response.status != HTTPStatus.OK:
