@@ -27,8 +27,9 @@
 # listed in .github/scripts/schema_drift_allowlist.json with a one-line reason each,
 # and an entry that no longer matches fails the check until it is removed. The
 # entries whose reason says "by hand" are hand fixes to re-apply after regenerating,
-# and so is the block of old class names at the end of permit/api/models.py, which the
-# check does not see (CONTRIBUTING.md, "Regenerating the API models").
+# and so are the block of old class names at the end of permit/api/models.py and the
+# _missing_ method of ErrorCode, which the check does not see (CONTRIBUTING.md,
+# "Regenerating the API models").
 # Run it after regenerating; it exits 0 (no new failing drift and no stale entry),
 # 1 (new failing drift or a stale entry) or 2 (the comparison did not run):
 #   python .github/scripts/check_schema_drift.py --models permit/api/models.py \

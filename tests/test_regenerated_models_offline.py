@@ -254,3 +254,43 @@ def test_the_access_request_page_the_spec_renamed_stays_importable() -> None:
     assert page.data == []
     assert "PaginatedResultAccessRequestRead" in permit.__all__
     assert models.PaginatedResultAccessRequestRead is permit.PaginatedResultAccessRequestRead
+
+
+def test_error_code_takes_a_code_the_models_do_not_declare() -> None:
+    """Hand fix (PER-18041): ``ErrorCode`` is open, so a code the API adds later still parses."""
+    declared = list(models.ErrorCode)
+
+    code = models.ErrorCode("__not_a_code__")
+
+    assert isinstance(code, models.ErrorCode)
+    assert code.value == "__not_a_code__"
+    assert code.name == "__not_a_code__"
+    assert code == "__not_a_code__"
+    # Not kept: each parse builds its own member, and the declared members stay as they were,
+    # so codes the API sends cannot grow the class.
+    assert models.ErrorCode("__not_a_code__") is not code
+    assert list(models.ErrorCode) == declared
+    assert "__not_a_code__" not in models.ErrorCode.__members__
+
+
+def test_error_code_keeps_returning_the_declared_member_for_a_declared_code() -> None:
+    assert models.ErrorCode("NOT_FOUND") is models.ErrorCode.NOT_FOUND
+
+
+# tests/test_unknown_error_code_offline.py sends null, numbers, booleans, lists and objects
+# over the wire. A number would read as a code if `_missing_` turned values into strings,
+# and bytes if it decoded them.
+@pytest.mark.parametrize("value", [404, b"NOT_FOUND"])
+def test_error_code_still_rejects_a_value_that_is_not_a_string(value: object) -> None:
+    with pytest.raises(ValueError, match="is not a valid ErrorCode"):
+        models.ErrorCode(value)
+
+
+def test_error_details_parses_an_unknown_code_into_its_error_code_field() -> None:
+    details = models.ErrorDetails.parse_obj(
+        {"id": "request-1", "title": "Something new", "error_code": "SOME_CODE_ADDED_LATER"}
+    )
+
+    assert details.error_code.value == "SOME_CODE_ADDED_LATER"
+    assert models.ErrorDetails.__fields__["error_code"].type_ is models.ErrorCode
+    assert models.ErrorDetails.__fields__["error_code"].required

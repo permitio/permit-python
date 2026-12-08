@@ -29,7 +29,7 @@ import pytest
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
-from permit import ErrorCode, Permit, PermitConnectionError
+from permit import Permit, PermitConnectionError
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError, PermitNotFoundError
 from permit.sync import Permit as SyncPermit
@@ -243,7 +243,7 @@ def test_the_apis_404_through_a_container_pdp_keeps_its_not_found_error(
 
     assert type(raised.value) is PermitNotFoundError
     assert str(raised.value) == (
-        f"The requested data was not found ({ErrorCode.NOT_FOUND})\n"
+        "The requested data was not found (NOT_FOUND)\n"
         "Tenant with key 'acme' was not found.\n"
         "For more information: https://permit-io.slack.com/ssb/redirect (Request ID: request-1)"
     )

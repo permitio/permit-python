@@ -247,7 +247,8 @@ class PermitApiDetailedError(PermitApiError):
         super().__init__(response, body)
 
     def _get_message(self) -> str:
-        message = f"{self.content.title} ({self.content.error_code})\n"
+        # The code's string: formatting the member shows "ErrorCode.<code>" from Python 3.11 on.
+        message = f"{self.content.title} ({self.code})\n"
         if self.content.message:
             split_message = self.content.message.replace(". ", ".\n")
             message += f"{split_message}\n"
@@ -266,7 +267,12 @@ class PermitApiDetailedError(PermitApiError):
 
     @property
     def code(self) -> str:
-        """The machine-readable error code."""
+        """The machine-readable error code, as the API sent it.
+
+        It may be a code newer than this SDK, which `ErrorCode` does not declare. To tell
+        whether it is declared, test `error.code in {code.value for code in ErrorCode}`:
+        `in ErrorCode` gives different answers on different Python versions.
+        """
         return self.content.error_code.value
 
     @property

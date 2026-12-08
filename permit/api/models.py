@@ -753,6 +753,20 @@ class ErrorCode(str, Enum):
     NOT_PROVISIONED = 'NOT_PROVISIONED'
     POLICY_BUILD_NOT_RECORDED = 'POLICY_BUILD_NOT_RECORDED'
 
+    # Hand fix (PER-18041), re-applied after every regeneration: a code the API added after
+    # these models were generated parses to an ErrorCode whose name and value are that string,
+    # so its error still raises the SDK's typed exception. Such a member is built for each parse
+    # and never stored, so the codes the API sends cannot grow the class and list(ErrorCode)
+    # stays the declared codes. A value that is not a string is still rejected.
+    @classmethod
+    def _missing_(cls, value: object) -> Optional[ErrorCode]:
+        if not isinstance(value, str):
+            return None
+        member = str.__new__(cls, value)
+        member._name_ = value
+        member._value_ = value
+        return member
+
 
 class ErrorDetails(BaseModel):
     class Config:
