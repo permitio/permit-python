@@ -17,7 +17,14 @@ from permit.enforcement.interfaces import (
     TenantDetails,
     UserInput,
 )
-from permit.exceptions import PermitConnectionError, _request_timed_out, _timed_out_after
+from permit.exceptions import (
+    _UNDECODABLE_JSON,
+    PermitConnectionError,
+    _request_timed_out,
+    _scrubbed_text,
+    _shown_answer,
+    _timed_out_after,
+)
 
 # Re-exported: this module defined the link before the module that now does.
 from permit.utils.cloud_pdp import SETUP_PDP_DOCS_LINK as SETUP_PDP_DOCS_LINK
@@ -56,8 +63,6 @@ Action = str
 # A resource string is "type" or "type:key".
 _MAX_RESOURCE_STRING_PARTS = 2
 
-# How much of a PDP answer the SDK cannot read its log record and its error show.
-_SHOWN_ANSWER_LIMIT = 1000
 _DECISION = 'a JSON object whose "allow" is true or false'
 
 # Where the error for a 200 answer the SDK cannot read sends the operator to look.
@@ -93,26 +98,15 @@ async def read_error_body(response: aiohttp.ClientResponse) -> str:
 async def _read_body_text(response: aiohttp.ClientResponse) -> str:
     try:
         return repr(await response.json())
-    except (aiohttp.ClientError, ValueError):
+    except (aiohttp.ClientError, *_UNDECODABLE_JSON):
         pass
     try:
-        # errors="replace": a body that isn't valid in its charset must not escape as a
-        # UnicodeDecodeError, which isn't a PermitError and keeps the raw, unscrubbed bytes.
-        text = (await response.text(errors="replace")).strip()
+        # As text, with bytes not valid in its charset replaced: a UnicodeDecodeError isn't
+        # a PermitError, and keeps the raw, unscrubbed bytes.
+        text = (await _scrubbed_text(response)).strip()
     except aiohttp.ClientError:
         return "<error body could not be read>"
     return text or "<empty error body>"
-
-
-def _shown_answer(text: str) -> str:
-    """``text`` with every API key replaced, then cut to ``_SHOWN_ANSWER_LIMIT`` characters.
-
-    Replaced before it is cut, so a key the cut would split is not shown in part.
-    """
-    text = sdk_logger.scrub(text)
-    if len(text) <= _SHOWN_ANSWER_LIMIT:
-        return text
-    return f"{text[:_SHOWN_ANSWER_LIMIT]}... ({len(text) - _SHOWN_ANSWER_LIMIT} more characters)"
 
 
 def _read_decision(answer: object) -> bool | None:
@@ -351,10 +345,11 @@ class Enforcer:
         except aiohttp.ContentTypeError:
             # The media type alone: a parameter of the header may echo the API key.
             problem = f"the answer is labelled {response.content_type}, not JSON"
-        except ValueError:
+        except _UNDECODABLE_JSON:
             problem = "the answer is not valid JSON"
         # Raised after the `except` block: aiohttp's error keeps the request's headers, the
-        # API key among them, so it must not become this error's context.
+        # API key among them, and a decode error the raw body, so neither may become this
+        # error's context.
         raise await self._unreadable_answer(method, problem, response)
 
     async def authorized_users(

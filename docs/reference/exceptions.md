@@ -1,10 +1,12 @@
 # Exceptions
 
 The SDK's exceptions are `PermitError` subclasses. A call to the Permit REST API that the API
-answers with an error status raises a `PermitApiError` or one of its subclasses. A request to
-the API or the PDP that cannot reach it, or that takes longer than `api_timeout` or
-`pdp_timeout`, raises a `PermitConnectionError`, and so does an authorization query that the
-PDP answers with an error status or with a body the SDK cannot read.
+answers with an error status raises a `PermitApiError` or one of its subclasses, and so does a
+2xx answer labelled JSON whose body is not JSON the SDK can decode. A request to the API or the
+PDP that cannot reach it, or that takes longer than `api_timeout` or `pdp_timeout`, raises a
+`PermitConnectionError`, and so does an authorization query that the PDP answers with an error
+status or with a body the SDK cannot read. A 2xx answer from the API that is not labelled JSON,
+such as a proxy's `text/html` page, raises a `PermitConnectionError` too, as it did before 3.1.0.
 
 ::: permit.exceptions.PermitError
 

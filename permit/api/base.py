@@ -29,9 +29,12 @@ from permit.api.context import API_ACCESS_LEVELS, ApiContextLevel, ApiKeyAccessL
 from permit.api.models import APIKeyScopeRead
 from permit.config import PermitConfig
 from permit.exceptions import (
+    _UNDECODABLE_JSON,
     PermitApiError,
     PermitContextError,
     _request_timed_out,
+    _scrubbed_text,
+    _shown_answer,
     _timed_out_after,
     handle_api_error,
     handle_client_error,
@@ -172,9 +175,40 @@ class SimpleHttpClient:
                 str(self._server_url),
                 self._container_pdp_advice,
             )
-            text = sdk_logger.scrub(await response.text(errors="replace"))
+            text = await _scrubbed_text(response)
             raise PermitApiError(response, {"details": text, "message": message}, message=message)
         await handle_api_error(response)
+
+    async def _read_answer(self, method: str, target: URL, response: ClientResponse) -> object:
+        """The decoded JSON body of ``response``, a 2xx answer to ``method`` ``target``.
+
+        Raises:
+            PermitApiError: If the body is labelled JSON but is not JSON the SDK can decode,
+                with the answer's status. Its message, which the SDK logs at ERROR, and its
+                ``details`` show the body as text, every registered API key replaced, cut to
+                1,000 characters.
+            aiohttp.ContentTypeError: If the body is not labelled JSON, which
+                ``handle_client_error`` raises as a ``PermitConnectionError``.
+        """
+        # Read first, so that an error reading the body is raised as it was.
+        await response.read()
+        try:
+            return await response.json()
+        except _UNDECODABLE_JSON:
+            pass
+        # Raised after the `except` block: the decode error keeps the raw body, so it must be
+        # neither this error's cause nor its context.
+        body = _shown_answer(await _scrubbed_text(response))
+        message = sdk_logger.scrub(
+            f"{method} {without_userinfo(str(target))} got status {response.status}, but its "
+            f"body, labelled {response.content_type}, is not JSON the SDK can decode.\n"
+            f"Response body: {body}\n"
+            f"Check that the SDK's api_url, or its pdp for the PDP's routes, points at the "
+            f"Permit API or a Permit PDP, and that nothing in between, such as a proxy, "
+            f"rewrites its answers."
+        )
+        sdk_logger.error(message)
+        raise PermitApiError(response, {"details": body}, message=message)
 
     def _request_url(self, url: str) -> URL:
         """``url`` resolved against the client's ``base_url``, as an aiohttp session does it.
@@ -254,7 +288,8 @@ class SimpleHttpClient:
 
         Raises:
             PermitConnectionError: If the request takes longer than its total timeout.
-            PermitApiError: If the answer has an error status.
+            PermitApiError: If the answer has an error status, or its body is labelled JSON
+                but is not JSON the SDK can decode (see ``_read_answer``).
             aiohttp.ClientError: If the request fails otherwise, which ``handle_client_error``
                 raises as a ``PermitConnectionError``.
         """
@@ -270,7 +305,7 @@ class SimpleHttpClient:
             async with client.request(method, target, **request_options) as response:
                 await self._raise_for_status(response)
                 self._log_response(url, method, response.status)
-                return await response.json() if read_answer else None
+                return await self._read_answer(method, target, response) if read_answer else None
         except aiohttp.ClientError:
             # Before the timeout below: aiohttp's own timeout errors, such as a
             # ConnectionTimeoutError, are asyncio.TimeoutErrors too.

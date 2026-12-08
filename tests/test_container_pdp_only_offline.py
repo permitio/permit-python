@@ -406,6 +406,28 @@ def test_any_404_from_the_cloud_pdps_host_asks_for_a_container_pdp(
     assert len(pdp_server.log) == 1
 
 
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_the_cloud_pdps_404_in_a_charset_that_is_not_a_text_encoding_asks_for_a_container_pdp(
+    pdp_server: HTTPServer, split_config: PermitConfig, cloud_pdp_url: str, flavour: str
+) -> None:
+    """Its body is read as UTF-8, rather than raise Python's LookupError (PER-18023)."""
+    split_config.pdp = cloud_pdp_url
+    pdp_server.expect_request(LOCAL_ROLE_ASSIGNMENTS).respond_with_data(
+        '{"detail": "Not Found"}', status=404, content_type="application/json; charset=base64"
+    )
+
+    with pytest.raises(PermitApiError) as raised:
+        invoke(split_config, flavour, call("pdp_api.role_assignments.list"))
+
+    message = container_pdp_only(
+        f"GET {LOCAL_ROLE_ASSIGNMENTS}", cloud_pdp_url, USE_A_CONTAINER_PDP
+    )
+    assert type(raised.value) is PermitApiError
+    assert str(raised.value) == message
+    assert raised.value.details == {"details": '{"detail": "Not Found"}', "message": message}
+    assert len(pdp_server.log) == 1
+
+
 # --- redaction ------------------------------------------------------------------------
 
 

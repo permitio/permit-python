@@ -155,12 +155,18 @@ class PermitContextChangeError(PermitError):
 class PermitApiError(PermitError):
     """Wraps an error HTTP Response that occurred during a Permit REST API request.
 
+    A 2xx response whose body is labelled JSON but is not JSON the SDK can decode, such as a
+    proxy's page or a truncated body, raises it too, with the response's status. A 2xx response
+    with another content type, such as a proxy's `text/html` page, raises a
+    `PermitConnectionError` instead.
+
     Args:
         response: The error response.
         body: The response's JSON body, or for a body that is not JSON,
-            ``{"details": <the body's text>}``. For the cloud PDP's 404 on a route only the
-            container PDP serves, ``{"details": <the body's text>, "message": <message>}``,
-            whatever the body.
+            ``{"details": <the body's text>}``. For a 2xx response, that text is cut to
+            1,000 characters. For the cloud PDP's 404 on a route only the container PDP
+            serves, ``{"details": <the body's text>, "message": <message>}``, whatever the
+            body.
         message: The error's message, in place of the one it builds from the status code
             and the body.
     """
@@ -598,9 +604,47 @@ def _scrubbed_loads(text: str) -> Any:  # noqa: ANN401 - any JSON value
     return json_module.loads(sdk_logger.scrub(text))
 
 
+# What `aiohttp.ClientResponse.json()` raises for a body labelled JSON that it cannot decode:
+# a JSONDecodeError, or a UnicodeDecodeError for bytes not valid in the body's charset (both
+# ValueErrors); a LookupError for a charset that is not a text encoding, such as base64; and
+# a RecursionError for arrays or objects nested deeper than Python's JSON parser goes. Each
+# keeps the raw body, in its arguments or in its frames' locals, so the SDK raises its own
+# error after the `except` block, chained to none of them.
+_UNDECODABLE_JSON = (ValueError, LookupError, RecursionError)
+
+# How much of a body the SDK cannot read its log records and its errors show.
+_SHOWN_ANSWER_LIMIT = 1000
+
+
+def _shown_answer(text: str) -> str:
+    """``text`` with every API key replaced, then cut to ``_SHOWN_ANSWER_LIMIT`` characters.
+
+    Replaced before it is cut, so a key the cut would split is not shown in part.
+    """
+    text = sdk_logger.scrub(text)
+    if len(text) <= _SHOWN_ANSWER_LIMIT:
+        return text
+    return f"{text[:_SHOWN_ANSWER_LIMIT]}... ({len(text) - _SHOWN_ANSWER_LIMIT} more characters)"
+
+
 async def _scrubbed_text(response: aiohttp.ClientResponse) -> str:
-    """The body of `response` as text, every registered API key replaced."""
-    return sdk_logger.scrub(await response.text(errors="replace"))
+    """The body of `response` as text, every registered API key replaced.
+
+    Bytes not valid in the body's charset are replaced. A body whose charset is not a text
+    encoding, such as base64, cannot replace those bytes, such as idna, or decodes the body
+    to nothing, as punycode can from Python 3.13, is read as UTF-8.
+    """
+    # Read first, so that an error reading the body is raised as it was.
+    body = await response.read()
+    try:
+        text = await response.text(errors="replace")
+    except (LookupError, ValueError):
+        text = ""
+    # After the `except` block, so nothing raised here has the decode error, which keeps the
+    # raw body, as its context.
+    if body and not text:
+        text = body.decode("utf-8", errors="replace")
+    return sdk_logger.scrub(text)
 
 
 async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 - any JSON value
@@ -619,7 +663,7 @@ async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 
         # Not chained to an error the key could not be removed from.
         if scrub_request_info(e, handled=handled):
             cause = e
-    except ValueError:
+    except _UNDECODABLE_JSON:
         # Labelled JSON but not JSON, such as a proxy's error page or a truncated body.
         # A UnicodeDecodeError keeps the raw bytes, so the decode error isn't chained.
         pass
