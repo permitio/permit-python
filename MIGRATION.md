@@ -6,8 +6,9 @@ methods that could never have worked. Most projects need only the dependency cha
 lists every breaking change, who it affects, and what to do.
 
 Each change has an ID (C1, A2, ...). The same IDs are used by the
-[migration skill](skills/permit-python-3-migration/), which can do the upgrade for you with an AI
-agent: see [Migrate with an AI agent](#migrate-with-an-ai-agent).
+[migration skill](https://github.com/permitio/permit-python/tree/main/skills/permit-python-3-migration),
+which can do the upgrade for you with an AI agent: see
+[Migrate with an AI agent](#migrate-with-an-ai-agent).
 
 ## Contents
 
@@ -30,14 +31,14 @@ Everyone who upgrades needs:
   an error. See [Staying on 2.x for now](#staying-on-2x-for-now).
 - **The new dependency floors** (C3):
 
-  | Package | permit 2.8.3 | permit 3.0.0 |
-  | --- | --- | --- |
-  | `aiohttp` | `>=3.12.14,<4` | `>=3.14.3,<4` |
-  | `pydantic` | `>=1.10.7` | `>=1.10.18,<2` or `>=2.4.2` on Python 3.10-3.12; `>=1.10.18,<2` or `>=2.8.0` on 3.13; `>=1.10.25,<2` or `>=2.13` on 3.14 |
-  | `typing-extensions` | `>=4.5.0,<5` | `>=4.14.0,<5` |
-  | `loguru` | `>=0.7.0,<1` | `>=0.7.3,<1` |
-  | `httpx` | `>=0.24.1,<1` | not required (C2) |
-  | `zipp` | `>=3.19.1` | not required |
+    | Package | permit 2.8.3 | permit 3.0.0 |
+    | --- | --- | --- |
+    | `aiohttp` | `>=3.12.14,<4` | `>=3.14.3,<4` |
+    | `pydantic` | `>=1.10.7` | `>=1.10.18,<2` or `>=2.4.2` on Python 3.10-3.12; `>=1.10.18,<2` or `>=2.8.0` on 3.13; `>=1.10.25,<2` or `>=2.13` on 3.14 |
+    | `typing-extensions` | `>=4.5.0,<5` | `>=4.14.0,<5` |
+    | `loguru` | `>=0.7.0,<1` | `>=0.7.3,<1` |
+    | `httpx` | `>=0.24.1,<1` | not required (C2) |
+    | `zipp` | `>=3.19.1` | not required |
 
 Code changes are needed only if you:
 
@@ -120,15 +121,15 @@ it, so declare the ones your code imports first (C2).
 - **What changed:** the floors in the table under [Who must act](#who-must-act). The old floors
   either no longer install or import cleanly on the Pythons the SDK supports, or carry known
   advisories:
-  - pydantic 2.0 to 2.4.1 are excluded on every Python. Under pydantic 2 the SDK validates emails
-    with the `pydantic.v1` copy bundled in pydantic, and only 2.4.2 and later bundle one fixed
-    for CVE-2024-3772. pydantic 1.10.18 is the first 1.10 release without about 2,400
-    import-time warnings on Python 3.13.
-  - On Python 3.13, pydantic 2.4.2 to 2.7.x have no `pydantic-core` wheels; on 3.14, earlier
-    releases crash on `import permit`.
-  - typing-extensions releases before 4.6 break `import permit` on Python 3.12 and later, releases
-    before 4.12 break it on 3.13 and later, and 4.12-4.13 lose `TypedDict` keys on 3.14.
-  - loguru releases before 0.7.3 warn on 3.14 about an asyncio API that Python 3.16 removes.
+    - pydantic 2.0 to 2.4.1 are excluded on every Python. Under pydantic 2 the SDK validates emails
+      with the `pydantic.v1` copy bundled in pydantic, and only 2.4.2 and later bundle one fixed
+      for CVE-2024-3772. pydantic 1.10.18 is the first 1.10 release without about 2,400
+      import-time warnings on Python 3.13.
+    - On Python 3.13, pydantic 2.4.2 to 2.7.x have no `pydantic-core` wheels; on 3.14, earlier
+      releases crash on `import permit`.
+    - typing-extensions releases before 4.6 break `import permit` on Python 3.12 and later, releases
+      before 4.12 break it on 3.13 and later, and 4.12-4.13 lose `TypedDict` keys on 3.14.
+    - loguru releases before 0.7.3 warn on 3.14 about an asyncio API that Python 3.16 removes.
 - **Who is affected:** projects that pin one of these packages below its floor.
 - **What to do:** raise the pin.
 
@@ -172,12 +173,12 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 - **Who is affected:** code that calls these three methods on `permit.sync.Permit`, and tests
   that replace them with `AsyncMock`.
 - **What to do:**
-  - In synchronous code, call the method directly, without `await` or `asyncio.run()`.
-  - In `async` code, prefer the async `permit.Permit` and keep the `await`. Dropping the `await`
-    works too, but the blocking call then blocks the event loop while it waits.
-  - In tests, replace `AsyncMock` doubles of these methods on the blocking client with `Mock`
-    (or `MagicMock`), keeping their `return_value`. An `AsyncMock` now hands your code a
-    coroutine.
+    - In synchronous code, call the method directly, without `await` or `asyncio.run()`.
+    - In `async` code, prefer the async `permit.Permit` and keep the `await`. Dropping the `await`
+      works too, but the blocking call then blocks the event loop while it waits.
+    - In tests, replace `AsyncMock` doubles of these methods on the blocking client with `Mock`
+      (or `MagicMock`), keeping their `return_value`. An `AsyncMock` now hands your code a
+      coroutine.
 
 ```diff
   from permit.sync import Permit
@@ -190,22 +191,22 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 ### A3. Removed symbols
 
 - **What changed:** these names are removed:
-  - `ContextStore.register_transform()`, `ContextStore.transform()` and `ContextTransform`.
-    The SDK never called `transform()`, so a registered transform never affected a check.
-    `transform()` applied the registered functions only when your own code called it.
-  - `ApiKeyLevel`, a deprecated alias of `ApiKeyAccessLevel`.
-  - `LoginAsErrorMessages`, `OpaResult` and the `JWT` alias. None of them had a caller.
+    - `ContextStore.register_transform()`, `ContextStore.transform()` and `ContextTransform`.
+      The SDK never called `transform()`, so a registered transform never affected a check.
+      `transform()` applied the registered functions only when your own code called it.
+    - `ApiKeyLevel`, a deprecated alias of `ApiKeyAccessLevel`.
+    - `LoginAsErrorMessages`, `OpaResult` and the `JWT` alias. None of them had a caller.
 - **Who is affected:** code that imports them.
 - **What to do:**
-  - `ApiKeyLevel`: use `ApiKeyAccessLevel` from `permit.api.context`. It has the same members.
-  - `JWT`: use `str`.
-  - `register_transform()`: delete the call; no check ever ran the transform, so deleting it
-    changes no decision. If you want its effect, apply it to the context you pass to `check()`,
-    and expect decisions to change.
-  - `transform()`: call the functions you registered on the context yourself.
-  - `LoginAsErrorMessages` and `OpaResult`: define what you need in your own code. The messages
-    were `"User not found"`, `"Tenant not found"`, `"Invalid user permission level"` and
-    `"Forbidden access"`; `OpaResult` was a model with one field, `allow: bool`.
+    - `ApiKeyLevel`: use `ApiKeyAccessLevel` from `permit.api.context`. It has the same members.
+    - `JWT`: use `str`.
+    - `register_transform()`: delete the call; no check ever ran the transform, so deleting it
+      changes no decision. If you want its effect, apply it to the context you pass to `check()`,
+      and expect decisions to change.
+    - `transform()`: call the functions you registered on the context yourself.
+    - `LoginAsErrorMessages` and `OpaResult`: define what you need in your own code. The messages
+      were `"User not found"`, `"Tenant not found"`, `"Invalid user permission level"` and
+      `"Forbidden access"`; `OpaResult` was a model with one field, `allow: bool`.
 
 ```diff
 - from permit.api.context import ApiKeyLevel
@@ -261,15 +262,15 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 - **Who is affected:** code that imports one of them.
 - **What to do:**
 
-  | Name | Use instead |
-  | --- | --- |
-  | `PYDANTIC_VERSION` from `permit`, `permit.api.models` or `permit.pdp_api.base` | `permit.utils.pydantic_version.PYDANTIC_VERSION` |
-  | `permit.enforcement.enforcer.set_if_not_none` | a copy of the helper in your code |
-  | `T`, `TModel`, `TData`, `BaseModel`, `Extra`, `Field`, `Callable`, `TypeVar` from `permit.pdp_api.base` | your own `TypeVar`; `pydantic.v1`; `typing` |
-  | `Callable`, `List` from `permit.utils.context`; `List` from `permit.api.resource_relations` | `typing` |
-  | `Enum` from `permit.api.elements` | `enum` |
-  | `RoleAssignmentsApi` from `permit.api.deprecated` | `permit.api.role_assignments` |
-  | `iscoroutinefunction` from `permit.utils.sync` | `inspect` |
+    | Name | Use instead |
+    | --- | --- |
+    | `PYDANTIC_VERSION` from `permit`, `permit.api.models` or `permit.pdp_api.base` | `permit.utils.pydantic_version.PYDANTIC_VERSION` |
+    | `permit.enforcement.enforcer.set_if_not_none` | a copy of the helper in your code |
+    | `T`, `TModel`, `TData`, `BaseModel`, `Extra`, `Field`, `Callable`, `TypeVar` from `permit.pdp_api.base` | your own `TypeVar`; `pydantic.v1`; `typing` |
+    | `Callable`, `List` from `permit.utils.context`; `List` from `permit.api.resource_relations` | `typing` |
+    | `Enum` from `permit.api.elements` | `enum` |
+    | `RoleAssignmentsApi` from `permit.api.deprecated` | `permit.api.role_assignments` |
+    | `iscoroutinefunction` from `permit.utils.sync` | `inspect` |
 
 ```diff
 - from permit import PYDANTIC_VERSION
@@ -466,30 +467,34 @@ summary.
 - **To fail on them**, which finds every deprecated call your tests reach, and raises before the
   request is sent:
 
-  ```bash
-  python -m pytest -W error::DeprecationWarning
-  ```
+    ```bash
+    python -m pytest -W error::DeprecationWarning
+    ```
 
-  It also fails on each line that imports `PermitException`, or reads `permit.PermitException`
-  or `permit.exceptions.PermitException`, as that line runs (an `except` clause reads it only
-  when an exception reaches it). A star import of `permit` or `permit.exceptions` binds
-  `PermitException`, so it fails too, even where the code never uses the name: import the names
-  the code uses instead. permit 4.0 removes `PermitException`: catch `PermitConnectionError`
-  instead. permit 2.7.0 to 3.0.0 warn on `import permit` itself ("Use PermitError instead"),
-  from inside the SDK; on those, add `-W "ignore:Use PermitError instead:DeprecationWarning"`.
-  To fail on permit's flat methods only, use `-W "error:permit.api.:DeprecationWarning"`.
+    It also fails on each line that imports `PermitException`, or reads `permit.PermitException`
+    or `permit.exceptions.PermitException`, as that line runs (an `except` clause reads it only
+    when an exception reaches it). So does pickling or unpickling an instance of
+    `PermitException` itself, not of `PermitConnectionError`; before Python 3.14, `pickle.dumps`
+    reports it as a `PicklingError` ("attribute lookup PermitException on permit.exceptions
+    failed"). A star import of `permit` or `permit.exceptions` binds
+    `PermitException`, so it fails too, even where the code never uses the name: import the names
+    the code uses instead. permit 4.0 removes `PermitException`: catch `PermitConnectionError`
+    instead. permit 2.7.0 to 3.0.0 warn on `import permit` itself ("Use PermitError instead"),
+    from inside the SDK; on those, add `-W "ignore:Use PermitError instead:DeprecationWarning"`.
+    To fail on permit's flat methods only, use `-W "error:permit.api.:DeprecationWarning"`.
+
 - **To silence them** while you migrate, add filters for the messages:
 
-  ```ini
-  # pytest.ini
-  [pytest]
-  filterwarnings =
-      ignore:permit\.api\.\w+\(\) is deprecated:DeprecationWarning
-      ignore:Support for pydantic 1:DeprecationWarning
-      ignore:PermitException is deprecated:DeprecationWarning
-  ```
+    ```ini
+    # pytest.ini
+    [pytest]
+    filterwarnings =
+        ignore:permit\.api\.\w+\(\) is deprecated:DeprecationWarning
+        ignore:Support for pydantic 1:DeprecationWarning
+        ignore:PermitException is deprecated:DeprecationWarning
+    ```
 
-  In code: `warnings.filterwarnings("ignore", message=r"permit\.api\.\w+\(\) is deprecated", category=DeprecationWarning)`.
+    In code: `warnings.filterwarnings("ignore", message=r"permit\.api\.\w+\(\) is deprecated", category=DeprecationWarning)`.
 
 ## Other fixes you may notice
 
@@ -546,11 +551,12 @@ needs Python 3.9, because its aiohttp floor does; on 3.8, pip installs an older 
 
 ## Migrate with an AI agent
 
-The [`permit-python-3-migration`](skills/permit-python-3-migration/) skill walks an AI agent, such
-as Claude Code, through this guide: it checks your Python version and stops before editing
-anything if the project still allows or runs on 3.8 or 3.9, scans the project, updates the
-dependencies, applies the mechanical edits, brings every judgement call to you, and runs your
-tests, type checker and linter.
+The
+[`permit-python-3-migration`](https://github.com/permitio/permit-python/tree/main/skills/permit-python-3-migration)
+skill walks an AI agent, such as Claude Code, through this guide: it checks your Python version
+and stops before editing anything if the project still allows or runs on 3.8 or 3.9, scans the
+project, updates the dependencies, applies the mechanical edits, brings every judgement call to
+you, and runs your tests, type checker and linter.
 
 To install it:
 

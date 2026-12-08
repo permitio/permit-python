@@ -13,6 +13,9 @@ pip install permit
 
 [Read the documentation at Permit.io website](https://docs.permit.io/sdk/python/quickstart-python)
 
+The [API reference](https://permitio.github.io/permit-python/) documents every public class
+and method of the SDK, and the models they take and return.
+
 ## Upgrading from 2.x
 
 permit 3.0.0 requires Python 3.10 or later and raises the minimum versions of its dependencies.
@@ -319,35 +322,36 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
   client of the same class, but keeps the process's log settings as they are.
 - The SDK replaces the API key of every client in the process, as given and in lower case,
   with `[REDACTED]` in:
-  - the messages it logs;
-  - the messages of the exceptions it raises, and the error bodies in them
-    (`PermitApiError.details`);
-  - the aiohttp response or error those exceptions carry (`original_error`, `response`,
-    the cause), and the exceptions chained under that error (as a cause or a context, or
-    as a member of an exception group) that aiohttp and the libraries it uses raised
-    during the request: the request headers they keep, the request headers of the
-    redirect responses in their `history`, and each error's arguments and attributes
-    that are strings or bytes (such as its message), the response headers it keeps, and
-    the URL of an invalid-URL error (`InvalidURL.url`, which then becomes a string).
+    - the messages it logs;
+    - the messages of the exceptions it raises, and the error bodies in them
+      (`PermitApiError.details`);
+    - the aiohttp response or error those exceptions carry (`original_error`, `response`,
+      the cause), and the exceptions chained under that error (as a cause or a context, or
+      as a member of an exception group) that aiohttp and the libraries it uses raised
+      during the request: the request headers they keep, the request headers of the
+      redirect responses in their `history`, and each error's arguments and attributes
+      that are strings or bytes (such as its message), the response headers it keeps, and
+      the URL of an invalid-URL error (`InvalidURL.url`, which then becomes a string).
 
-  The SDK never changes an exception it did not raise during the request, such as one
-  your application was handling when it called the SDK, which aiohttp keeps in its
-  error's chain. If the key cannot be removed from the aiohttp error or an exception
-  under it, or is still in one under it that the SDK leaves as it is (other than the one
-  your application was handling), a `PermitConnectionError` carries a plain
-  `aiohttp.ClientError` that says so in its place, as `original_error` and as the cause,
-  and a `PermitApiError` for an error body that isn't JSON has no cause.
+    The SDK never changes an exception it did not raise during the request, such as one
+    your application was handling when it called the SDK, which aiohttp keeps in its
+    error's chain. If the key cannot be removed from the aiohttp error or an exception
+    under it, or is still in one under it that the SDK leaves as it is (other than the one
+    your application was handling), a `PermitConnectionError` carries a plain
+    `aiohttp.ClientError` that says so in its place, as `original_error` and as the cause,
+    and a `PermitApiError` for an error body that isn't JSON has no cause.
 
-  It does not replace the key elsewhere: not in values that are neither text nor a URL,
-  such as a parsed HTTP message; not in request URLs (`PermitApiError.request_url`, the
-  `url` and `real_url` of a response or its `request_info`, the `url=` part of an aiohttp
-  error's text); not in the headers or raw body of a response itself
-  (`PermitApiError.response.headers`, a redirect response's `Location`,
-  `await PermitApiError.response.text()`); and not in the values a traceback shows for
-  each frame (loguru's `diagnose=True`, error trackers that record local variables), where
-  the key is in the client's options and its request headers. A key shorter than 12
-  characters is not replaced. The client's start-up line shows `api_url` and `pdp` without
-  any user name or password in them.
+    It does not replace the key elsewhere: not in values that are neither text nor a URL,
+    such as a parsed HTTP message; not in request URLs (`PermitApiError.request_url`, the
+    `url` and `real_url` of a response or its `request_info`, the `url=` part of an aiohttp
+    error's text); not in the headers or raw body of a response itself
+    (`PermitApiError.response.headers`, a redirect response's `Location`,
+    `await PermitApiError.response.text()`); and not in the values a traceback shows for
+    each frame (loguru's `diagnose=True`, error trackers that record local variables), where
+    the key is in the client's options and its request headers. A key shorter than 12
+    characters is not replaced. The client's start-up line shows `api_url` and `pdp` without
+    any user name or password in them.
+
 - `level` also takes a loguru severity number, such as `10` for DEBUG. An unknown name is
   warned about once per process.
 
