@@ -383,16 +383,22 @@ has to be restored by hand.
    imported under the private `_PYDANTIC_VERSION` alias.
 
 3. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
-   whose reason says "by hand".
+   whose reason says "by hand", and the block of old class names at the end of the file. The
+   schema drift check does not see that block, but
+   `tests/test_fix_permit_exception_deprecation.py` fails while `__all__` lists a name the
+   models no longer define.
 
 4. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
    in `pyproject.toml` and keeps the generator's formatting, so the diff shows only API changes.
 
-5. Add each new model to `__all__` in `permit/__init__.py`, and remove each deleted one:
-   `from permit import *` binds only the names `__all__` lists, and type checkers treat only
-   those as exported. `tests/test_fix_permit_exception_deprecation.py` fails until the list
-   matches. A name the models import for their own use, such as one from `typing`, goes in that
-   test's `NOT_EXPORTED` instead.
+5. Add each new model to `__all__` in `permit/__init__.py`: `from permit import *` binds only
+   the names `__all__` lists, and type checkers treat only those as exported.
+   `tests/test_fix_permit_exception_deprecation.py` fails until the list matches. A name the
+   models import for their own use, such as one from `typing`, goes in that test's
+   `NOT_EXPORTED` instead. Keep every name a release exported until the next major: when the
+   schema renames a class, add the old name to the block at the end of the file as an alias of
+   the new class; when it drops one, keep the class by hand with an allowlist entry. Add
+   either to the README's Deprecations list.
 
 6. Run the schema drift check, the offline tests under both pydantic majors (see above) and
    `uv run prek run --all-files`.

@@ -1008,15 +1008,6 @@
         ]
       }
     },
-    "/v2/internal/opal_data/{org_id}/{proj_id}/{env_id}/optimized": {
-      "get": {
-        "operationId": "get_all_data_optimized",
-        "summary": "Get All Data Optimized",
-        "tags": [
-          "OPAL Data ( EAP )"
-        ]
-      }
-    },
     "/v2/internal/opal_data/{org_id}/{proj_id}/{env_id}/relationships": {
       "get": {
         "operationId": "get_all_relationships_data",
@@ -1196,6 +1187,15 @@
         "summary": "Stats Organization",
         "tags": [
           "Organizations"
+        ]
+      }
+    },
+    "/v2/pdps/edge-key/{proj_id}/{env_id}": {
+      "get": {
+        "operationId": "get_edge_pdp_key",
+        "summary": "Get an environment's edge PDP key",
+        "tags": [
+          "Policy Decision Points"
         ]
       }
     },

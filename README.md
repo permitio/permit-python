@@ -373,7 +373,8 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 ## Deprecations
 
 A future major release, permit 4.0, will remove the following. They still work in 3.x, and
-each one but Python 3.10 support issues a `DeprecationWarning` that says what to do instead.
+each one but Python 3.10 support and the old model names issues a `DeprecationWarning` that
+says what to do instead.
 
 - **Python 3.10 support.** Python 3.10 reached its end of life in October 2026, and permit
   4.0 will require Python 3.11 or later. permit issues no warning for it. On Python 3.10,
@@ -410,6 +411,15 @@ each one but Python 3.10 support issues a `DeprecationWarning` that says what to
   Until you change the code, the warning filter
   `ignore:PermitException is deprecated:DeprecationWarning` silences it. Filters for the
   message of earlier releases, "Use PermitError instead", do not match it.
+- **Model names the API schema replaced.** The schema now names five OPAL data models
+  `ConditionSetData`, `ResourceInstanceAttributeData`, `RoleData`, `TenantData` and
+  `UserData`. Each replaces two old names, one with the prefix
+  `DataGeneratorLibSchemasSchemaOpalData` and one with `PermitBackendSchemasSchemaOpalData`,
+  such as `PermitBackendSchemasSchemaOpalDataRoleData`. The old names refer to the new
+  classes, so `isinstance` checks keep matching. `PaginatedResultAccessRequestRead` stays as
+  it was; the schema replaced it with `PaginatedResultAccessRequestList`, whose items are
+  `AccessRequestList`. Import the new names instead. permit issues no warning for the old
+  names.
 
 By default, Python shows these warnings only when the code that triggers them is in
 `__main__`, such as the script you run. pytest shows them in its warnings summary. To see

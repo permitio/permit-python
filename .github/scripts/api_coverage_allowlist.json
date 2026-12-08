@@ -562,14 +562,6 @@
     },
     {
       "api": "control-plane",
-      "operation": "GET /v2/internal/opal_data/{org_id}/{proj_id}/{env_id}/optimized",
-      "stage": "EAP",
-      "status": "excluded",
-      "ticket": "PER-16337",
-      "reason": "EAP data routes the PDP reads its data from; not an application API."
-    },
-    {
-      "api": "control-plane",
       "operation": "GET /v2/internal/opal_data/{org_id}/{proj_id}/{env_id}/relationships",
       "stage": "EAP",
       "status": "excluded",
@@ -743,6 +735,14 @@
       "status": "excluded",
       "ticket": "PER-16337",
       "reason": "Account administration (organizations), which the dashboard and the CLI cover."
+    },
+    {
+      "api": "control-plane",
+      "operation": "GET /v2/pdps/edge-key/{proj_id}/{env_id}",
+      "stage": "GA",
+      "status": "excluded",
+      "ticket": "PER-20583",
+      "reason": "PDP operator route: an edge PDP exchanges an organization or project key for its environment's key at boot; it returns a key secret."
     },
     {
       "api": "control-plane",

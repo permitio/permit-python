@@ -5,7 +5,7 @@ fields. The package exports each one at the top level too: `from permit import U
 A method that takes a model also takes a dict with its fields; see
 [Reading the signatures](index.md#reading-the-signatures).
 
-The rest of `permit.api.models`, about 240 more models and enums generated from the Permit
+The rest of `permit.api.models`, about 250 more models and enums generated from the Permit
 REST API's OpenAPI document, are the types of these models' fields or belong to endpoints the
 SDK has no method for. The [REST API reference](https://api.permit.io/scalar) documents every
 one of them, with each field's constraints.
