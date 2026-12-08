@@ -5,7 +5,9 @@ subclasses of the async classes whose ``SyncClass`` metaclass swaps every public
 coroutine method for a blocking wrapper when the class is created. Type checkers cannot
 follow that and would type every blocking call as returning a coroutine. The stub
 declares each converted method as a plain ``def`` with the async method's signature and
-docstring, and the runtime modules import it under ``TYPE_CHECKING``.
+docstring, and the runtime modules import it under ``TYPE_CHECKING``. The docstrings'
+```python examples lose the ``await`` before each call of a blocking method, since the
+blocking client returns the result itself.
 
 A stub class subclasses the async class's bases rather than the async class itself,
 because a ``def`` overriding an ``async def`` is an incompatible override.
@@ -210,10 +212,105 @@ def signature_lines(head: str, params: list[str], tail: str, indent: str) -> lis
     return [f"{indent}{head}(", *(f"{inner}{param}," for param in params), f"{indent}){tail}"]
 
 
+def called_name(node: ast.expr) -> str | None:
+    """The last name of what a call expression calls (``check`` in ``permit.check(...)``)."""
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    return None
+
+
+def unawaited(lines: list[str], blocking: set[str], owner: str) -> list[str]:
+    """An example's lines with ``await`` dropped before each call of a ``blocking`` method.
+
+    Raises:
+        StubError: If the example is not valid Python, uses async syntax, or awaits
+            anything but a call of a ``blocking`` method: dropping ``await`` would not make
+            those blocking code.
+    """
+    margin = min((len(line) - len(line.lstrip()) for line in lines if line.strip()), default=0)
+    # ast reports columns in UTF-8 bytes, so the lines are edited as bytes.
+    code = [line[margin:].encode() for line in lines]
+    try:
+        tree = ast.parse(b"\n".join(code))
+    except SyntaxError as error:
+        msg = (
+            f"docstring of {owner}: an example is not valid Python "
+            f"({error.msg}, line {error.lineno} of the example)"
+        )
+        raise StubError(msg) from error
+    awaits: list[ast.Await] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.AsyncFunctionDef, ast.AsyncFor, ast.AsyncWith)) or (
+            isinstance(node, ast.comprehension) and node.is_async
+        ):
+            msg = (
+                f"docstring of {owner}: an example uses async syntax, which the blocking "
+                "class has no form of; write the example without it"
+            )
+            raise StubError(msg)
+        if isinstance(node, ast.Await):
+            if called_name(node.value) not in blocking:
+                msg = (
+                    f"docstring of {owner}: an example awaits `{ast.unparse(node.value)}`, "
+                    "which is not a call of a method the class makes blocking; dropping "
+                    "`await` would not make it blocking code"
+                )
+                raise StubError(msg)
+            awaits.append(node)
+    edited = list(lines)
+    # Right to left, so dropping one await leaves the columns of the others on its line valid.
+    for node in sorted(awaits, key=lambda n: (n.lineno, n.col_offset), reverse=True):
+        row = node.lineno - 1
+        before, after = code[row][: node.col_offset], code[row][node.col_offset + len("await") :]
+        code[row] = before + after.lstrip(b" \t")
+        edited[row] = lines[row][:margin] + code[row].decode()
+    return edited
+
+
+def blocking_examples(docstring: str, blocking: set[str], owner: str) -> str:
+    """``docstring`` with ``await`` dropped from the blocking calls in its ```python examples.
+
+    A blocking class's methods return their results, so an example copied from the async
+    method would otherwise await a plain value. ``owner`` names the docstring in errors.
+
+    Raises:
+        StubError: If a ```python example has no closing fence, or ``unawaited`` cannot
+            make it blocking code.
+    """
+    converted: list[str] = []
+    example: list[str] | None = None
+    for line in docstring.split("\n"):
+        if example is None:
+            converted.append(line)
+            if line.strip() == "```python":
+                example = []
+        elif line.strip() == "```":
+            converted.extend(unawaited(example, blocking, owner))
+            converted.append(line)
+            example = None
+        else:
+            example.append(line)
+    if example is not None:
+        msg = f"docstring of {owner}: a ```python example has no closing fence"
+        raise StubError(msg)
+    return "\n".join(converted)
+
+
 def docstring_lines(
-    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, source: str, indent: str
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+    source: str,
+    indent: str,
+    blocking: set[str],
 ) -> list[str]:
-    """``node``'s docstring as its source spells it, re-indented for the stub, if it has one."""
+    """``node``'s docstring as its source spells it, re-indented for the stub, if it has one.
+
+    Its ```python examples are made blocking code for a class whose ``blocking`` methods
+    return their results (see ``blocking_examples``).
+    """
     if ast.get_docstring(node, clean=False) is None:
         return []
     expr = node.body[0]
@@ -228,7 +325,7 @@ def docstring_lines(
     last_line = source.splitlines()[expr.end_lineno - 1].encode()
     trailing = last_line[expr.end_col_offset :].decode().strip()
     comment = f"  {trailing}" if trailing.startswith("#") else ""
-    return [indent + segment + comment]
+    return [indent + blocking_examples(segment, blocking, node.name) + comment]
 
 
 def decorator_name(node: ast.expr) -> str:
@@ -237,7 +334,9 @@ def decorator_name(node: ast.expr) -> str:
     return ast.unparse(target)
 
 
-def function_lines(node: ast.FunctionDef | ast.AsyncFunctionDef, source: str) -> list[str]:
+def function_lines(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, source: str, blocking: set[str]
+) -> list[str]:
     """A method as a blocking stub ``def``: its typing decorators, signature and docstring."""
     lines = []
     for decorator in node.decorator_list:
@@ -249,7 +348,7 @@ def function_lines(node: ast.FunctionDef | ast.AsyncFunctionDef, source: str) ->
             raise StubError(msg)
     tail = f" -> {ast.unparse(node.returns)}:" if node.returns is not None else ":"
     body_indent = INDENT * 2
-    docstring = docstring_lines(node, source, body_indent)
+    docstring = docstring_lines(node, source, body_indent, blocking)
     if not docstring:
         tail += " ..."
     lines.extend(signature_lines(f"def {node.name}", parameters(node.args), tail, INDENT))
@@ -399,13 +498,13 @@ def class_lines(sync_cls: type, imports: dict[str, set[str | None]]) -> list[str
     node = class_node(tree, async_cls.__name__)
     converted = converted_names(sync_cls)
     emitted: set[str] = set()
-    body: list[str] = docstring_lines(node, source, INDENT)
+    body: list[str] = docstring_lines(node, source, INDENT, converted)
     annotations: list[ast.expr] = []
     for member in node.body:
         if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
             if member.name.startswith("_") and member.name != "__init__":
                 continue
-            body.extend(function_lines(member, source))
+            body.extend(function_lines(member, source, converted))
             annotations.extend(annotation_nodes(member))
             emitted.add(member.name)
         elif isinstance(member, (ast.Assign, ast.AnnAssign)):

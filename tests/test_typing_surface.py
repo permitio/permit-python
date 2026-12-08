@@ -10,10 +10,13 @@ import difflib
 import importlib
 import importlib.util
 import pkgutil
+import re
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 import permit
 from permit.utils.sync import SYNC_WRAPPER_MARKER, SyncClass, iscoroutine_func
@@ -21,6 +24,10 @@ from permit.utils.sync import SYNC_WRAPPER_MARKER, SyncClass, iscoroutine_func
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TYPE_CHECK_DIR = REPO_ROOT / "tests" / "type_check"
 STUB = REPO_ROOT / "permit" / "_sync_types.pyi"
+# A call such as ``permit.api.users.get(`` and the dotted name it calls.
+CALL = re.compile(r"([\w.]+)\s*\(")
+# The same, awaited: ``await permit.check(`` or ``await(permit.check(``.
+AWAITED_CALL = re.compile(r"\bawait\b\s*\(?\s*([\w.]+)\s*\(")
 
 
 def load_stub_generator() -> ModuleType:
@@ -141,3 +148,116 @@ def test_sync_stub_declares_exactly_the_methods_sync_class_makes_blocking() -> N
             method = getattr(sync_cls, name)
             assert getattr(method, SYNC_WRAPPER_MARKER, False), f"{sync_cls.__name__}.{name}"
             assert not iscoroutine_func(method), f"{sync_cls.__name__}.{name}"
+
+
+def test_sync_stub_examples_do_not_await_blocking_methods() -> None:
+    """The stub's docstrings are what an editor shows for the blocking client."""
+    plain_methods = stub_plain_methods()
+    awaited: list[str] = []
+    calls_shown: set[tuple[str, str]] = set()
+    for node in ast.parse(STUB.read_text()).body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        blocking = plain_methods[node.name]
+        documented: list[ast.ClassDef | ast.FunctionDef] = [
+            node,
+            *(member for member in node.body if isinstance(member, ast.FunctionDef)),
+        ]
+        for owner in documented:
+            label = node.name if owner is node else f"{node.name}.{owner.name}"
+            for line in (ast.get_docstring(owner) or "").splitlines():
+                if any(m[1].rpartition(".")[2] in blocking for m in CALL.finditer(line)):
+                    calls_shown.add((node.name, owner.name))
+                if any(m[1].rpartition(".")[2] in blocking for m in AWAITED_CALL.finditer(line)):
+                    awaited.append(f"{label}: {line.strip()}")
+
+    assert ("SyncEnforcer", "check") in calls_shown, "no example shows SyncEnforcer.check"
+    assert not awaited, (
+        "permit/_sync_types.pyi has examples that await a blocking method; the generator "
+        "drops `await` only in ```python examples:\n" + "\n".join(awaited)
+    )
+
+
+def test_stub_generator_drops_await_from_blocking_calls_in_python_examples() -> None:
+    generator = load_stub_generator()
+    docstring = '''"""Checks a user.
+
+    Prose such as ``await permit.check(...)`` is left alone.
+
+    Examples:
+        ```python
+        # await in a comment stays
+        await permit.check(user, "read", "doc")
+
+        résultat = await permit.api.users.get("await ")
+        await(permit.check(user, "read", "doc"))
+        both = await permit.check(a, "read", "doc") and await permit.check(b, "read", "doc")
+        ```
+
+        ```sh
+        await permit.check
+        ```
+    """'''
+
+    expected = '''"""Checks a user.
+
+    Prose such as ``await permit.check(...)`` is left alone.
+
+    Examples:
+        ```python
+        # await in a comment stays
+        permit.check(user, "read", "doc")
+
+        résultat = permit.api.users.get("await ")
+        (permit.check(user, "read", "doc"))
+        both = permit.check(a, "read", "doc") and permit.check(b, "read", "doc")
+        ```
+
+        ```sh
+        await permit.check
+        ```
+    """'''
+
+    converted = generator.blocking_examples(docstring, {"check", "get"}, "check")
+
+    assert converted == expected
+
+
+@pytest.mark.parametrize(
+    ("example", "error"),
+    [
+        ("await asyncio.sleep(1)", r"awaits `asyncio\.sleep\(1\)`"),
+        ("await permit.close()", r"awaits `permit\.close\(\)`"),
+        ("await pending", r"awaits `pending`"),
+        ("async with permit:\n    pass", "async syntax"),
+        ("async for event in events:\n    pass", "async syntax"),
+        ("async def handler():\n    return 1", "async syntax"),
+        ("users = [user async for user in pages]", "async syntax"),
+        ("permit.check(", "not valid Python"),
+    ],
+)
+def test_stub_generator_rejects_examples_it_cannot_make_blocking(example: str, error: str) -> None:
+    generator = load_stub_generator()
+    body = "\n".join(f"        {line}" for line in example.splitlines())
+    docstring = f'''"""Checks a user.
+
+    Examples:
+        ```python
+{body}
+        ```
+    """'''
+
+    with pytest.raises(generator.StubError, match=rf"^docstring of check: .*{error}"):
+        generator.blocking_examples(docstring, {"check"}, "check")
+
+
+def test_stub_generator_rejects_an_unclosed_python_example() -> None:
+    generator = load_stub_generator()
+    docstring = '''"""Checks a user.
+
+    ```python
+    await permit.check()
+    """'''
+
+    with pytest.raises(generator.StubError, match=r"^docstring of check: .*no closing fence"):
+        generator.blocking_examples(docstring, {"check"}, "check")

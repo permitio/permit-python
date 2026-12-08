@@ -334,6 +334,13 @@ and is generated from the async classes. After changing an async API class, rege
 uv run python scripts/generate_sync_stubs.py
 ```
 
+The stub copies each async method's docstring, so an editor shows it for the blocking client
+too. In the docstrings' ```` ```python ```` examples, the generator drops the `await` before
+each call of a method the blocking class makes blocking, and stops with an error when an
+example awaits anything else or uses `async with`, `async for` or `async def`, which have no
+blocking form. Examples in other fences are copied as they are, and
+`tests/test_typing_surface.py` fails if one of them awaits a blocking method.
+
 ## Regenerating the API models
 
 `permit/api/models.py` is generated from the Permit OpenAPI spec, then hand-edited at the top
