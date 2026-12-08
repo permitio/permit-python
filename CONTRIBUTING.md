@@ -90,6 +90,12 @@ uv run --group pydantic-v1 mypy
     weekly audits; the release gate scans the runtime trees only). A value with leading or
     trailing whitespace counts as malformed. A list that cannot be read or repeats a key,
     or an entry with a missing, unknown or malformed field, fails the audit with exit code 2.
+- The audit's Trivy scan reads no `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable: it
+  runs with `--config /dev/null --ignorefile /dev/null`, removes every `TRIVY_*` variable
+  (with a warning naming them) and sets its severities, scanners and exit code on the command
+  line. Committing such a file changes nothing, and `audit_exceptions.json` is the only way
+  to accept an advisory. The scan also fails when Trivy lists a different number of
+  packages than a tree pins, since a pin Trivy skipped would read as clean.
 
 ## Running the tests
 
@@ -173,13 +179,17 @@ and the standard library, and run with their own pytest config, which turns ever
 into an error. `test_ci_checks.py` also runs the bash of those three steps, read from
 `test.yml`, so it needs bash, jq, [yq](https://github.com/mikefarah/yq) v4 and shellcheck on
 `PATH`, as GitHub's runners have them; `test_check_docs_build.py` reads both workflows with
-yq. The command is the one the `Audit Script Tests` job runs:
+yq. `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with `uv` replaced by a
+stand-in that writes fixed trees, and checks that no planted `trivy.yaml`, `.trivyignore` or
+`TRIVY_*` variable hides a HIGH advisory from the gate. It needs trivy, jq and yq on `PATH`,
+and network access when Trivy's vulnerability database is missing or out of date. The
+command is the one the `Audit Script Tests` job runs:
 
 ```sh
 uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py \
   .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py \
-  .github/scripts/test_check_docs_build.py
+  .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
 ```
 
 ### End-to-end tests

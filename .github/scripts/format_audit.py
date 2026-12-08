@@ -874,9 +874,10 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
     out.append("")
     out.append(
         "An advisory with no fix available does not block the build -- it is reported "
-        "here so it can be tracked, but no version bump can resolve it. Suppression "
-        "files are deliberately not honoured: the scan runs with `--ignorefile "
-        "/dev/null` so nothing can disappear from this report silently."
+        "here so it can be tracked, but no version bump can resolve it. Trivy's "
+        "configuration and suppression files are deliberately not read: the scan runs "
+        "with `--config /dev/null --ignorefile /dev/null` and no `TRIVY_*` variable, so "
+        "nothing can disappear from this report silently."
     )
     out.append("")
     out.append(

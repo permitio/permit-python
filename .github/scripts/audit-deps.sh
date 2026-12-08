@@ -4,6 +4,9 @@
 #
 # Usage: audit-deps.sh <output-dir>
 #
+# Needs uv, trivy and jq on PATH. .github/scripts/test_audit_deps.py runs it
+# against a real Trivy.
+#
 # Writes five dependency trees to <output-dir>, each as a directory holding a
 # file literally named requirements.txt, plus one Trivy report per tree:
 #
@@ -85,6 +88,11 @@ TREES=(
 # to false-positive and high enough to catch an empty or truncated compile.
 MIN_PACKAGES=5
 
+# The packages a compiled tree pins: one `name==version` line each.
+count_pins() {
+  grep -c '^[^#[:space:]].*==' "$1" || true
+}
+
 compile_tree() {
   local name="$1" python="$2" resolution="$3"
   shift 3
@@ -108,7 +116,7 @@ compile_tree() {
   # Hard post-condition. Without this, an empty tree flows straight into Trivy,
   # which writes {"Results": null}, exits 0, and reads as a clean scan.
   local count
-  count=$(grep -c '^[^#[:space:]].*==' "${OUT}/${name}/requirements.txt" || true)
+  count=$(count_pins "${OUT}/${name}/requirements.txt")
   if [ "${count:-0}" -lt "${MIN_PACKAGES}" ]; then
     echo "::error title=Dependency resolution failed::Tree '${name}' resolved only ${count:-0} packages (expected at least ${MIN_PACKAGES}). Refusing to scan an empty tree and report it as clean."
     exit 1
@@ -143,25 +151,61 @@ if ! grep -q '^pytest==' "${OUT}/dev-ceiling/requirements.txt"; then
 fi
 echo "::endgroup::"
 
-# Trivy exits non-zero on findings when --exit-code is set. We do not set it:
-# the report must be produced and rendered whatever the outcome, and the
-# pass/fail decision is made once, later, by format_audit.py --gate. One
+# Trivy takes its settings from three places besides its command line: a
+# trivy.yaml and a .trivyignore in the directory it runs in, which in CI is the
+# checkout, and a TRIVY_<FLAG> environment variable for each flag. Each of them
+# can drop an advisory from the JSON before format_audit.py reads it -- a
+# severity list without HIGH, an ignored status, a skipped file, an ignore
+# policy, an ignore file naming the advisory -- and it then vanishes from the
+# gate, the PR comment and the Slack message with no trace that anything was
+# suppressed. A pull request could lower the gate that way without changing a
+# workflow. So the scan reads none of them: --config /dev/null and --ignorefile
+# /dev/null stand in for the two files, every TRIVY_* variable is removed here,
+# and the settings below are given on the command line, which overrides both.
+# Unfixable advisories already fail open (see Finding.blocking), so there is no
+# need for a mute button.
+trivy_variables=()
+for name in $(compgen -e); do
+  case "${name}" in
+    TRIVY_*) trivy_variables+=("${name}") ;;
+  esac
+done
+if [ "${#trivy_variables[@]}" -gt 0 ]; then
+  echo "::warning title=Trivy settings ignored::The environment cannot change the dependency audit's Trivy scan, so it ignored ${trivy_variables[*]}."
+  unset "${trivy_variables[@]}"
+fi
+
+# --exit-code 0: the report must be produced and rendered whatever the outcome,
+# and the pass/fail decision is made once, later, by format_audit.py --gate. One
 # decision point means the PR comment and the check can never disagree.
 #
-# --ignorefile /dev/null is deliberate. Trivy picks up a .trivyignore from the
-# working directory automatically and drops matching advisories from the JSON
-# entirely -- they vanish from the gate, the PR comment and the Slack message
-# with no trace that anything was suppressed. Unfixable advisories already fail
-# open (see Finding.blocking), so there is no need for a silent mute button.
+# --list-all-pkgs puts every package Trivy read in the report, findings or not.
+# A pin Trivy skipped is never checked for advisories, and a report without it
+# reads as clean, so a tree counts as scanned only when Trivy listed as many
+# packages as it pins. That also holds Trivy to the MIN_PACKAGES floor the trees
+# were compiled to.
 for tree in "${TREES[@]}"; do
   echo "::group::Trivy scan (${tree})"
+  report="${OUT}/trivy-${tree}.json"
   trivy fs \
-    --scanners vuln \
-    --format json \
+    --config /dev/null \
     --ignorefile /dev/null \
-    --output "${OUT}/trivy-${tree}.json" \
+    --scanners vuln \
+    --pkg-types library \
+    --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
+    --exit-code 0 \
+    --list-all-pkgs \
+    --format json \
+    --output "${report}" \
     --quiet \
     "${OUT}/${tree}"
+  pinned=$(count_pins "${OUT}/${tree}/requirements.txt")
+  listed=$(jq '[.Results[]?.Packages[]?] | length' "${report}")
+  if [ "${listed}" -ne "${pinned}" ]; then
+    echo "::error title=Trivy scan incomplete::Trivy listed ${listed} packages in tree '${tree}', which pins ${pinned}. Refusing to report the tree as scanned."
+    exit 1
+  fi
+  echo "${tree}: Trivy read ${listed} packages"
   echo "::endgroup::"
 done
 

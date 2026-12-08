@@ -123,9 +123,10 @@ jobs:
           format: table
           exit-code: "0"
           scanners: vuln
-          trivy-config: ""
-          # See the same step in .github/actions/dependency-audit: this only installs Trivy, and
+          # See the same step in .github/actions/dependency-audit: this only installs Trivy,
+          # trivy-config keeps its scan from reading the checkout's trivy.yaml, and
           # hide-progress keeps its empty scan from logging a warning.
+          trivy-config: /dev/null
           hide-progress: true
           # The action's cache is on by default and restores the Trivy binary
           # itself from the Actions cache, with no checksum check, so a cache

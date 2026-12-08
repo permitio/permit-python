@@ -44,7 +44,11 @@ runs:
         format: table
         exit-code: "0"
         scanners: vuln
-        trivy-config: ""
+        # Trivy reads ./trivy.yaml, the checkout's, unless given a config file,
+        # and that file can set where the scan writes, which server it reports
+        # to and which templates and modules it loads. This scan only installs
+        # Trivy, so it reads an empty one (audit-deps.sh reads none either).
+        trivy-config: /dev/null
         hide-progress: true
         # The migration skill's sample apps pin vulnerable versions on
         # purpose and are never installed (skills/tests/README.md).
