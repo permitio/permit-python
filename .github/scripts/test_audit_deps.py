@@ -8,13 +8,15 @@ audit-deps.sh from the planted directory, and runs the gate on its reports: the 
 still fail on the HIGH. It first runs Trivy without audit-deps.sh's settings against the
 same plant and checks that the advisory is hidden there, so it cannot pass because Trivy
 stopped reading the setting it plants. The other tests check the settings each scan is
-given, the check that Trivy read every pinned package, and the workflows' Trivy steps.
+given, the check that Trivy read every pinned package, the docs tree, and the workflows'
+Trivy steps.
 
 Only the resolver is replaced: a stand-in `uv` writes a fixed tree for every `uv pip
-compile`, and fails `uv tool run`, which audit-deps.sh reports as a pip-audit that did not
-run. Trivy and its vulnerability database are real, so these tests need trivy and jq on
-PATH, and network access whenever Trivy's database is missing or out of date. The workflow
-test reads the workflows with yq (mikefarah v4).
+compile`, and another one, as uv.lock's docs group, for `uv export`. A compile with --no-deps
+writes the list of pins it was given, as uv does. It fails `uv tool run`, which audit-deps.sh
+reports as a pip-audit that did not run. Trivy and its vulnerability database are real, so
+these tests need trivy and jq on PATH, and network access whenever Trivy's database is
+missing or out of date. The workflow tests read the workflows with yq (mikefarah v4).
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_audit_deps.py
@@ -46,14 +48,15 @@ from format_audit import TREE_PYTHONS  # noqa: E402 - importable only once sys.p
 TREES = list(TREE_PYTHONS)
 
 # jinja2 2.10 has one HIGH advisory, fixed in 2.10.1, and some MEDIUM ones, which never gate.
-# The other pins have no HIGH or CRITICAL advisory. pytest is there because audit-deps.sh
-# refuses a dev tree without it.
+# The other pins have no HIGH or CRITICAL advisory. pytest and zensical are there because
+# audit-deps.sh refuses a dev tree without pytest and a docs tree without zensical.
 CLEAN_PINS = [
     "iniconfig==2.1.0",
     "packaging==25.0",
     "pluggy==1.6.0",
     "pytest==9.0.3",
     "six==1.17.0",
+    "zensical==0.1.4",
 ]
 HIGH_ID = "CVE-2019-10906"
 HIGH_PINS = [*CLEAN_PINS, "jinja2==2.10"]
@@ -63,20 +66,35 @@ ALL_SEVERITIES = "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
 IGNORE_POLICY = "package trivy\n\ndefault ignore := true\n"
 
 STAND_IN_UV = """#!/usr/bin/env bash
-# Stands in for uv: `uv pip compile` writes the tree in AUDIT_TEST_TREE to its -o file, and
-# `uv tool run` (pip-audit) fails.
+# Stands in for uv, logging the arguments of each call to AUDIT_TEST_UV_LOG. `uv export` writes
+# the tree in AUDIT_TEST_DOCS_TREE to its -o file, as uv.lock's docs group, or fails when
+# AUDIT_TEST_EXPORT_FAILS is set. `uv pip compile` writes the tree in AUDIT_TEST_TREE to its
+# -o file, or with --no-deps the list of pins it compiles. `uv tool run` (pip-audit) fails.
 set -euo pipefail
-case "$1 $2" in
-  "tool run") exit 1 ;;
-  "pip compile") ;;
+case "$1" in
+  tool) exit 1 ;;
+  export | pip) ;;
   *) echo "unexpected uv call: $*" >&2; exit 2 ;;
 esac
+printf '%s\\n' "--- call" "$@" >> "${AUDIT_TEST_UV_LOG}"
+tree="${AUDIT_TEST_TREE}"
+if [ "$1" = export ]; then
+  if [ -n "${AUDIT_TEST_EXPORT_FAILS:-}" ]; then
+    echo "error: The lockfile at uv.lock needs to be updated" >&2
+    exit 2
+  fi
+  tree="${AUDIT_TEST_DOCS_TREE}"
+elif [[ " $* " == *" --no-deps "* ]]; then
+  tree="$3"
+fi
 output=""
 while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-o" ]; then output="$2"; fi
+  case "$1" in
+    -o) output="$2" ;;
+  esac
   shift
 done
-cat "${AUDIT_TEST_TREE}" > "${output}"
+cat "${tree}" > "${output}"
 """
 
 # Records each call's arguments, one per line, and the TRIVY_* variables it was given, then
@@ -173,9 +191,18 @@ def plant_in(checkout: Path, plant: Plant) -> None:
 
 
 def run_audit_deps(
-    tmp_path: Path, pins: list[str], plant: Plant, bin_dir: Path | None = None
+    tmp_path: Path,
+    pins: list[str],
+    plant: Plant,
+    *,
+    bin_dir: Path | None = None,
+    docs_pins: list[str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run audit-deps.sh from a directory holding `plant`, every tree resolving to `pins`."""
+    """Run audit-deps.sh from a directory holding `plant`, every tree resolving to `pins`.
+
+    uv.lock's docs group holds `docs_pins` instead, when given. The stand-in uv logs the
+    arguments of each call to <tmp_path>/uv-calls.log.
+    """
     tool("trivy")
     tool("jq")
     checkout = tmp_path / "checkout"
@@ -186,6 +213,9 @@ def run_audit_deps(
     (stand_in / "uv").write_text(STAND_IN_UV, encoding="utf-8")
     (stand_in / "uv").chmod(0o755)
     tree = write_tree(tmp_path / "planted-tree.txt", pins)
+    docs_tree = write_tree(
+        tmp_path / "planted-docs-tree.txt", pins if docs_pins is None else docs_pins
+    )
     out = tmp_path / "audit"
     path = os.pathsep.join(
         str(directory) for directory in (bin_dir, stand_in) if directory is not None
@@ -194,6 +224,8 @@ def run_audit_deps(
         {
             **plant.env,
             "AUDIT_TEST_TREE": str(tree),
+            "AUDIT_TEST_DOCS_TREE": str(docs_tree),
+            "AUDIT_TEST_UV_LOG": str(tmp_path / "uv-calls.log"),
             "PATH": f"{path}{os.pathsep}{os.environ['PATH']}",
         }
     )
@@ -208,11 +240,13 @@ def run_audit_deps(
     return completed, out
 
 
-def run_gate(tmp_path: Path, out: Path) -> subprocess.CompletedProcess[str]:
-    """Run format_audit.py --gate on every tree's Trivy report, with no accepted advisory."""
+def run_gate(
+    tmp_path: Path, out: Path, trees: list[str] = TREES
+) -> subprocess.CompletedProcess[str]:
+    """Run format_audit.py --gate on the Trivy reports of `trees`, with no accepted advisory."""
     exceptions = tmp_path / "no-exceptions.json"
     exceptions.write_text("[]", encoding="utf-8")
-    reports = [f"{tree}={out / f'trivy-{tree}.json'}" for tree in TREES]
+    reports = [f"{tree}={out / f'trivy-{tree}.json'}" for tree in trees]
     return subprocess.run(  # noqa: S603 - the interpreter runs the gate under test
         [sys.executable, str(FORMAT_AUDIT), *reports, "--exceptions", str(exceptions), "--gate"],
         capture_output=True,
@@ -339,9 +373,113 @@ def test_audit_deps_fails_when_trivy_lists_fewer_packages_than_the_tree_pins(
 
     assert completed.returncode == 1
     assert (
-        "::error title=Trivy scan incomplete::Trivy listed 6 packages in tree "
-        "'runtime-ceiling', which pins 7."
+        "::error title=Trivy scan incomplete::Trivy listed 7 packages in tree "
+        "'runtime-ceiling', which pins 8."
     ) in completed.stdout
+
+
+def uv_calls(log: Path, command: str) -> list[list[str]]:
+    """The arguments of each `uv <command>` the stand-in uv logged."""
+    calls = [chunk.splitlines() for chunk in log.read_text(encoding="utf-8").split("--- call\n")]
+    return [arguments for arguments in calls[1:] if arguments[0] == command]
+
+
+def uv_compiles(log: Path) -> dict[str, list[str]]:
+    """The arguments of each `uv pip compile` the stand-in uv logged, by the tree it wrote."""
+    compiles = {}
+    for arguments in uv_calls(log, "pip"):
+        output = Path(arguments[arguments.index("-o") + 1])
+        compiles[output.parent.name] = arguments
+    return compiles
+
+
+def test_the_docs_tree_is_the_docs_group_as_uv_lock_pins_it(tmp_path: Path) -> None:
+    # Versions a fresh resolution would not pick: only uv.lock holds them.
+    locked = [*CLEAN_PINS, "markdown==3.11"]
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), docs_pins=locked)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    (export,) = uv_calls(tmp_path / "uv-calls.log", "export")
+    assert ("--project", str(REPO_ROOT)) in set(itertools.pairwise(export))
+    assert {"--locked", "--no-default-groups", "--no-emit-project", "--no-hashes"} <= set(export)
+    assert ("--group", "docs") in set(itertools.pairwise(export))
+    lock = export[export.index("-o") + 1]
+
+    compiles = uv_compiles(tmp_path / "uv-calls.log")
+    assert list(compiles) == TREES
+    docs = compiles["docs-locked"]
+    assert docs[:3] == ["pip", "compile", lock]
+    assert "--no-deps" in docs
+    assert ("--python-version", TREE_PYTHONS["docs-locked"]) in set(itertools.pairwise(docs))
+    assert "--group" not in docs
+    tree = (out / "docs-locked" / "requirements.txt").read_text(encoding="utf-8")
+    assert tree.splitlines() == locked
+    assert f"docs-locked (Python {TREE_PYTHONS['docs-locked']}): 7 packages" in completed.stdout
+
+
+def test_audit_deps_stops_when_uv_lock_cannot_give_the_docs_tree(tmp_path: Path) -> None:
+    plant = Plant(env={"AUDIT_TEST_EXPORT_FAILS": "1"})
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, plant)
+
+    assert completed.returncode == 1
+    assert (
+        "::error title=Dependency resolution failed::uv export --locked could not read the docs "
+        "group's versions from uv.lock. Run uv lock and commit uv.lock."
+    ) in completed.stdout
+    assert not (out / "docs-locked").exists()
+    assert not list(out.glob("trivy-*.json")), "it scanned a tree"
+
+
+def test_a_high_only_the_docs_tree_has_blocks_the_gate_but_not_the_release_gate(
+    tmp_path: Path,
+) -> None:
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), docs_pins=HIGH_PINS)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    assert BLOCKER in gate.stderr.splitlines()
+
+    # The trees the release gate in python-sdk-publish.yml reads (test_format_audit.py).
+    runtime = [tree for tree in TREES if tree.startswith("runtime-")]
+    release_gate = run_gate(tmp_path, out, runtime)
+    assert release_gate.returncode == 0, release_gate.stderr
+
+
+@pytest.mark.parametrize(
+    ("pins", "docs_pins", "error"),
+    [
+        (
+            [pin for pin in CLEAN_PINS if not pin.startswith("pytest==")],
+            CLEAN_PINS,
+            "Tree 'dev-ceiling' does not contain pytest, so the 'dev' dependency group",
+        ),
+        (
+            CLEAN_PINS,
+            [pin for pin in CLEAN_PINS if not pin.startswith("zensical==")],
+            "Tree 'docs-locked' does not contain zensical, so the 'docs' dependency group",
+        ),
+    ],
+    ids=["dev", "docs"],
+)
+def test_audit_deps_refuses_a_group_tree_without_the_group(
+    tmp_path: Path, pins: list[str], docs_pins: list[str], error: str
+) -> None:
+    completed, out = run_audit_deps(tmp_path, pins, Plant(), docs_pins=docs_pins)
+
+    assert completed.returncode == 1
+    assert f"::error title=Dependency resolution failed::{error}" in completed.stdout
+    assert not list(out.glob("trivy-*.json")), "it scanned a tree"
+
+
+@pytest.mark.parametrize(("workflow", "job"), [("test.yml", "docs"), ("docs-deploy.yml", "build")])
+def test_the_docs_tree_is_resolved_on_the_python_the_site_is_built_on(
+    workflow: str, job: str
+) -> None:
+    steps = read_yaml(REPO_ROOT / ".github" / "workflows" / workflow)["jobs"][job]["steps"]
+    (install_uv,) = [step for step in steps if step.get("name") == "Install uv"]
+    python = str(install_uv["with"]["python-version"])
+    assert python.startswith(f"{TREE_PYTHONS['docs-locked']}."), python
 
 
 def read_yaml(path: Path) -> dict[str, Any]:

@@ -11,8 +11,8 @@ name: Deploy Docs
 #
 # The build is the docs job's in test.yml, with the same install step and the same
 # gate (.github/scripts/check_docs_build.py; test_check_docs_build.py keeps the
-# two in step), so a release whose site has a broken link or a docstring warning
-# does not deploy. The github-pages environment accepts deploys from main and
+# two in step), so a release whose site has a broken link, a docstring warning or
+# no llms.txt does not deploy. The github-pages environment accepts deploys from main and
 # from v* tags only.
 on:
   release:

@@ -56,6 +56,7 @@ TREE_PYTHONS = {
     "runtime-floor-pydantic-v2": "3.10",
     "dev-ceiling": "3.10",
     "runtime-ceiling-newest-python": "3.14",
+    "docs-locked": "3.11",
 }
 
 EXCEPTION_FIELDS = ("id", "package", "installed", "python", "reason", "ticket", "expires")
@@ -858,8 +859,8 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
     out.append("")
     out.append(
         "Raise the affected lower bound in `pyproject.toml` (`[project].dependencies`, or the "
-        "pin in the `dev` dependency group) to at least the *Fixed in* version above, then "
-        "run `uv lock`. Because this package publishes open "
+        "pin in the `dev` or `docs` dependency group) to at least the *Fixed in* version "
+        "above, then run `uv lock`. Because this package publishes open "
         "`>=` ranges, the floor is what consumers can actually install -- bumping only the "
         "resolved version does not close the hole."
     )

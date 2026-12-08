@@ -124,11 +124,13 @@ jobs:
                 "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
                 "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
                 "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+                "docs-locked=/tmp/audit/trivy-docs-locked.json" \
                 --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
                 --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
                 --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
                 --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
                 --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
+                --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
                 --slack \
                 --repo "${REPO}" \
                 --run-url "${RUN_URL}"

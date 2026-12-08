@@ -67,18 +67,22 @@ uv run --group pydantic-v1 mypy
   `--exclude-newer-package` to `uv lock` on the command line is not enough: `uv.lock`
   records the options it was locked with, so `uv lock --check` and `uv sync --locked` then
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
-- The dependency audit (`.github/scripts/audit-deps.sh`) resolves five trees: the runtime
+- The dependency audit (`.github/scripts/audit-deps.sh`) resolves six trees: the runtime
   dependencies at their current resolution and at their floors under each pydantic major, and
-  the runtime plus `dev` dependencies, all on Python 3.10, and the runtime dependencies on
-  Python 3.14. When the fixed version of an advisory cannot be installed on a supported
-  Python, `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry
-  has `id` (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
-  version), `python` (the Python of the trees it applies to: `3.10` or `3.14`), `reason`
-  (why the advisory cannot be fixed there, and why it does not reach permit), `ticket` and
-  `expires` (`YYYY-MM-DD`, the last day it applies). It matches a finding only when all of
-  `id`, `package`, `installed` and `python` match, so another version, another Python or
-  another advisory still blocks. Every report lists the accepted advisories with their reason,
-  ticket and expiry.
+  the runtime plus `dev` dependencies, all on Python 3.10, the runtime dependencies on
+  Python 3.14, and the runtime plus `docs` dependencies on Python 3.11 at the versions
+  `uv.lock` pins, which build the API reference site. A fixable HIGH or CRITICAL advisory
+  in any tree fails the pull request and weekly audits; the release gate reads the runtime
+  trees only, so an advisory in a tool of the `dev` or `docs` group does not hold up a
+  release. When the fixed version of an advisory cannot be installed on a supported Python,
+  `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
+  (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
+  version), `python` (the Python of the trees it applies to: `3.10`, `3.11` or `3.14`),
+  `reason` (why the advisory cannot be fixed there, and why it does not reach permit),
+  `ticket` and `expires` (`YYYY-MM-DD`, the last day it applies). It matches a finding only
+  when all of `id`, `package`, `installed` and `python` match, so another version, another
+  Python or another advisory still blocks. Every report lists the accepted advisories with
+  their reason, ticket and expiry.
   - **Add** an entry in the pull request that needs it, with the ticket that records the
     decision and a date by which to decide again.
   - **Renew** an entry before it expires by changing `expires` and, when the reason changed,
@@ -185,7 +189,9 @@ step, read with yq. `test_audit_deps.py` runs `audit-deps.sh` against a real Tri
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
 needs trivy, jq and yq on `PATH`, and network access when Trivy's vulnerability database is
-missing or out of date. The command is the one the `Audit Script Tests` job runs:
+missing or out of date. `test_check_docs_build_with_zensical.py` needs the `docs` group, so
+the `docs` job runs it instead (see [The API reference site](#the-api-reference-site)). The
+command is the one the `Audit Script Tests` job runs:
 
 ```sh
 uv run --only-dev pytest -c .github/scripts/pytest.ini \
@@ -564,7 +570,14 @@ Commit the snapshot together with the allowlist entries for whatever it adds.
 <https://permitio.github.io/permit-python/> is the SDK's API reference, generated from its
 docstrings and type annotations by [Zensical](https://zensical.org/) and mkdocstrings.
 `mkdocs.yml` configures it, the pages are under `docs/`, and the tools are exact pins in the
-`docs` dependency group. Guides stay on docs.permit.io, which every page links to.
+`docs` dependency group, which installs on Python 3.11 and later only (Zensical needs 3.11;
+`[tool.uv.dependency-groups]` in `pyproject.toml`). Guides stay on docs.permit.io, which every
+page links to.
+
+Zensical also writes [`llms.txt`](https://llmstxt.org) at the root of the site: a list of the
+pages, each linked to a Markdown copy of the page that it writes beside the page's HTML, such
+as `reference/permit/index.md`. The sections of the `llmstxt` plugin in `mkdocs.yml` say which
+pages it lists, in which order; a page they do not list gets no copy.
 
 Build it the way CI does, into `site/` (gitignored):
 
@@ -594,13 +607,27 @@ on any broken link in the site:
 - `--clean` empties Zensical's page cache (`.cache/`, gitignored). Without it, a build renders
   only the pages whose sources changed, and does not print the warnings of the pages it
   skips.
+- The site must have `llms.txt`, written by this build, and a Markdown copy of every page
+  but `404.html`. The gate lists each one that is missing, such as
+  `reference/new/index.md: the Markdown copy of reference/new/index.html; ...`.
 
-The gate exits 0 when the build passed, 1 when it failed, logged a warning or left a broken
-link (it lists each one at the end), and 2 when the build did not run to the end, so there is
-no result: `zensical` is not installed, a signal stopped the build, or the build wrote no
-`site/index.html`. An error from `uv run` itself, such as an out-of-date `uv.lock`, comes
-before the gate starts, so no verdict follows it; CI installs the docs group in a step of its
-own, which fails instead.
+The gate exits 0 when the build passed, 1 when it failed, logged a warning, left a broken
+link or lacks a file of the `llms.txt` output (it lists each one at the end), and 2 when the
+build did not run to the end, so there is no result: `zensical` is not installed, a signal
+stopped the build, or the build wrote no `site/index.html`. An error from `uv run` itself,
+such as an out-of-date `uv.lock`, comes before the gate starts, so no verdict follows it; CI
+installs the docs group in a step of its own, which fails instead.
+
+The gate reads Zensical's log and the pages it writes, which a Zensical release can change, so
+the `docs` job then runs `.github/scripts/test_check_docs_build_with_zensical.py`. It builds a
+one-page site with the installed Zensical and checks that the gate passes it as it is and
+fails it on a Griffe warning, a missing anchor and a broken link in a docstring. A docs-tools
+update that hid one of them from the gate fails there. Run it with:
+
+```sh
+uv run --locked --group docs pytest -c .github/scripts/pytest.ini \
+  .github/scripts/test_check_docs_build_with_zensical.py
+```
 
 To preview the site while editing, run
 `uv run --locked --group docs zensical serve` and open <http://localhost:8000>. It rebuilds on
@@ -622,15 +649,18 @@ classes come from `permit/_sync_types.pyi`, a method decorated as deprecated get
 becomes its docstring, with each placeholder the API spec writes in it put in backticks.
 `tests/test_docs_griffe_extension.py`, part of the offline suite, checks it.
 
-- **A page.** Write it under `docs/` and add it to `nav` in `mkdocs.yml`. A line
-  `::: permit.module.Name` renders that object. The home page and "Upgrading to 3.0" include
-  `README.md` and `MIGRATION.md`: edit those files, and link from them with absolute URLs,
-  which work on GitHub, PyPI and the site alike. In them, and on any page, indent a list, a
-  table, a code block or a second paragraph that belongs to a list item by 4 spaces, and
-  leave a blank line above the next item after such a block. GitHub nests a block from 2
-  spaces and starts an item without the blank line, but the site's Markdown does neither: it
-  moves the block out of the item, flattens a nested list, or joins the next item to the
-  paragraph above it, and logs no warning.
+- **A page.** Write it under `docs/` and add it to `nav` in `mkdocs.yml`. A page under
+  `docs/reference/` gets into `llms.txt` through the last pattern of the `llmstxt` plugin's
+  Reference section; list it above that pattern to place it in the order of `nav`. Any other
+  page needs an entry in a section of the plugin, or the gate fails for want of its Markdown
+  copy. A line `::: permit.module.Name` renders that object. The home page and
+  "Upgrading to 3.0" include `README.md` and `MIGRATION.md`: edit those files, and link from
+  them with absolute URLs, which work on GitHub, PyPI and the site alike. In them, and on any
+  page, indent a list, a table, a code block or a second paragraph that belongs to a list item
+  by 4 spaces, and leave a blank line above the next item after such a block. GitHub nests a
+  block from 2 spaces and starts an item without the blank line, but the site's Markdown does
+  neither: it moves the block out of the item, flattens a nested list, or joins the next item
+  to the paragraph above it, and logs no warning.
 - **An API class.** Copy a page under `docs/reference/api/`: it documents the async class,
   then its blocking twin from `permit.api.sync_api_client`. Add the page to `nav` and to the
   table in `docs/reference/api/index.md`.

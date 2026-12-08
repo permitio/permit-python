@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the API reference site; fail on any warning in its log or broken link in it.
+"""Build the API reference site; fail on any warning in its log, broken link, or missing llms.txt.
 
 Runs the site build, streams its log, and reads every line of it. Zensical's
 --strict fails the build on Zensical's own diagnostics: a link to a page or an
@@ -16,7 +16,10 @@ them, so it does not see the links that rendering adds: those in docstrings,
 and in README.md and MIGRATION.md, which the home page and the migration guide
 include. After a build that passed, this script reads every page of the built
 site and fails on a relative link that reaches nothing: a page or file that is
-not there, or a #fragment that is no id on the page it reaches.
+not there, or a #fragment that is no id on the page it reaches. It also fails
+when the build wrote no llms.txt, or when a page has no Markdown copy beside it
+(index.md beside index.html), which the llmstxt plugin in mkdocs.yml writes for
+every page its sections list.
 
 Run it in the docs environment, where zensical is installed:
 
@@ -37,8 +40,8 @@ command given after -- runs as given, without the logging handler.
 Contract (test.yml's docs job and docs-deploy.yml depend on it):
 
 * Exit 0: the build exited 0, its log holds no warning, it wrote
-  <site-dir>/index.html, and every relative link in the site reaches its page
-  and anchor.
+  <site-dir>/index.html and <site-dir>/llms.txt, every relative link in the site
+  reaches its page and anchor, and every page has its Markdown copy.
 * Exit 1: the build exited non-zero, or its log holds a warning: a Zensical
   diagnostic (`Warning: ...` or `Error: ...`), a record printed with its level
   (`WARNING:...`, as the default build prints them, or `WARNING -  ...`, as
@@ -47,7 +50,9 @@ Contract (test.yml's docs job and docs-deploy.yml depend on it):
   Python traceback. Or the build passed, but a page of the site it wrote has a
   broken relative link (`href` or `src`). Links with a scheme or host, and
   absolute paths, are not checked, nor is 404.html, which the server returns
-  for any missing URL, so its links are absolute.
+  for any missing URL, so its links are absolute. Or the build passed, but did
+  not write <site-dir>/llms.txt (one that is still the file it was before the
+  build does not count), or a page other than 404.html has no Markdown copy.
 * Exit 2: the build did not run to the end, so there is no result: zensical is
   not installed for this interpreter (default build only), the command could
   not be started, a signal stopped it, or it exited 0 without writing
@@ -58,7 +63,8 @@ Contract (test.yml's docs job and docs-deploy.yml depend on it):
   first, since a crash also leaves knock-on warnings, such as a page that links
   to the page that failed. Then one line per warning, a Zensical diagnostic
   prefixed with the place it points at; or one line per broken link, prefixed
-  with the built page that has it.
+  with the built page that has it, then one per missing file of the llms.txt
+  output.
 
 Stdlib only.
 """
@@ -186,6 +192,9 @@ class PageLinks(HTMLParser):
 
 # The server returns this page for any URL that has no page, so its links are absolute.
 NOT_FOUND_PAGE = "404.html"
+# What the llmstxt plugin in mkdocs.yml writes at the root of the site, besides a Markdown copy
+# of each page it lists.
+LLMS_TXT = "llms.txt"
 
 
 def link_problem(site_dir: Path, pages: dict[str, PageLinks], page: str, link: str) -> str | None:
@@ -245,6 +254,37 @@ def find_broken_links(site_dir: Path) -> list[str]:
     return broken
 
 
+def find_missing_llms_txt_output(
+    site_dir: Path, llms_txt_before: tuple[int, int] | None
+) -> list[str]:
+    """Return a line for each file of the llms.txt output the build did not write.
+
+    Args:
+        site_dir: The built site.
+        llms_txt_before: The version of <site_dir>/llms.txt before the build, from
+            file_version().
+
+    Returns:
+        A line for llms.txt when the build did not write it, then `<copy>: the Markdown copy
+        of <page>; ...` for each page but 404.html with no Markdown copy, in page order.
+    """
+    missing: list[str] = []
+    written = file_version(site_dir / LLMS_TXT)
+    if written is None or written == llms_txt_before:
+        missing.append(
+            f"{LLMS_TXT}: the build did not write it; the llmstxt plugin in mkdocs.yml writes it"
+        )
+    for path in sorted(site_dir.rglob("*.html")):
+        page = path.relative_to(site_dir).as_posix()
+        copy = path.with_suffix(".md")
+        if page != NOT_FOUND_PAGE and not copy.is_file():
+            missing.append(
+                f"{copy.relative_to(site_dir).as_posix()}: the Markdown copy of {page}; list the"
+                " page in a section of the llmstxt plugin in mkdocs.yml"
+            )
+    return missing
+
+
 def file_version(path: Path) -> tuple[int, int] | None:
     """Return the inode and modification time of a file, or None if there is none.
 
@@ -292,6 +332,7 @@ def gate(command: list[str], site_dir: Path) -> int:
     """Run the build, stream its log, print the verdict and return the exit status."""
     index = site_dir / "index.html"
     before = file_version(index)
+    llms_txt_before = file_version(site_dir / LLMS_TXT)
     try:
         process = subprocess.Popen(  # noqa: S603 - runs the build command it was given
             command,
@@ -331,12 +372,20 @@ def gate(command: list[str], site_dir: Path) -> int:
         )
         return 2
     broken = find_broken_links(site_dir)
-    if broken:
-        print_failure(returncode, {"The site has {} broken link(s)": broken})
+    missing = find_missing_llms_txt_output(site_dir, llms_txt_before)
+    if broken or missing:
+        print_failure(
+            returncode,
+            {
+                "The site has {} broken link(s)": broken,
+                "The site is missing {} file(s) of its llms.txt output": missing,
+            },
+        )
         return 1
     print(
         f"{PREFIX} passed. The build wrote {site_dir} and logged no warning, "
-        "and every relative link in it reaches its page and anchor."
+        "and every relative link in it reaches its page and anchor. "
+        f"It has {LLMS_TXT} and a Markdown copy of every page."
     )
     return 0
 

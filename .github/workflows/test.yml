@@ -766,9 +766,12 @@ jobs:
   # warnings about docstrings, which Zensical's --strict does not count, or when a
   # link or anchor is broken: Zensical checks those of docs/, and the gate those of
   # the built site, which has the docstrings' and the included README.md's and
-  # MIGRATION.md's too. docs-deploy.yml builds the site with the same two steps on
-  # release and publishes it to GitHub Pages (test_check_docs_build.py keeps the
-  # steps the same); this job only builds it.
+  # MIGRATION.md's too. It also fails when the build wrote no llms.txt or a page has
+  # no Markdown copy (the llmstxt plugin in mkdocs.yml). docs-deploy.yml builds the
+  # site with the same two steps on release and publishes it to GitHub Pages
+  # (test_check_docs_build.py keeps the steps the same); this job only builds it.
+  # Then it checks that the gate still fails real Zensical builds on what it
+  # reads, so a docs-tools update that hid those problems from it fails here.
   docs:
     name: Docs
     runs-on: ubuntu-24.04
@@ -813,6 +816,17 @@ jobs:
               "the end, so there is no result. See the log."
           fi
           exit "${gate_exit}"
+
+      # The gate reads Griffe's records from the log Zensical prints, Zensical's
+      # diagnostics in their printed format and the links of the pages Zensical
+      # writes. Zensical is alpha, and a release that changed any of these would
+      # leave the gate passing every build. These tests build a one-page site with
+      # the Zensical installed above and check that the gate fails it on a Griffe
+      # warning, a missing anchor and a broken link in a docstring.
+      - name: Check the gate against real builds
+        run: >-
+          uv run --no-sync pytest -c .github/scripts/pytest.ini -q -p no:cacheprovider
+          .github/scripts/test_check_docs_build_with_zensical.py
 
   # prek runs the hooks in .pre-commit-config.yaml. It comes from uv.lock rather
   # than j178/prek-action, so CI runs the version developers run, Dependabot's

@@ -81,6 +81,21 @@ updates:
       # from PyPI instead, around the checksum-verified binary, and nothing
       # would fail.
       - dependency-name: "uv_build"
+      # The docs tools that permit's Python 3.10 support holds back. griffelib is
+      # pinned in the dev group too, which installs on Python 3.10, and uv lock
+      # rejects two different exact pins of one package. griffelib 2.3.2 and
+      # later need Python 3.11, and mkdocstrings-python 2.0.11 and later need
+      # griffelib 2.4, so an update to any of these releases fails `uv lock`.
+      # These entries also stop security updates to them, which could not lock
+      # either; the dependency audit's docs-locked tree still scans the versions
+      # uv.lock holds.
+      #
+      # Removal gate: drop both entries when permit drops Python 3.10.
+      # test_check_docs_build.py fails until they are gone.
+      - dependency-name: "griffelib"
+        versions: [">=2.3.2"]
+      - dependency-name: "mkdocstrings-python"
+        versions: [">=2.0.11"]
     commit-message:
       prefix: "deps"
       prefix-development: "deps-dev"

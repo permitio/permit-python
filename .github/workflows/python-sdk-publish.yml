@@ -156,26 +156,28 @@ jobs:
             "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
             "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
             "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+            "docs-locked=/tmp/audit/trivy-docs-locked.json" \
             --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
             --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
             --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
             --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
             --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
+            --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
             --context "release ${RELEASE_TAG}" \
             --blocking >> "$GITHUB_STEP_SUMMARY"
 
       # NEVER add continue-on-error here. That is the single most common way a
       # release gate becomes decorative.
       #
-      # Gates on the RUNTIME trees only. A HIGH in mypy or pytest is worth
-      # fixing, but it is never installed by anyone who runs `pip install
+      # Gates on the RUNTIME trees only. A HIGH in mypy, pytest or Zensical is
+      # worth fixing, but it is never installed by anyone who runs `pip install
       # permit` -- letting a dev-tool advisory block a security release would
-      # be exactly backwards. The dev tree is still rendered in the summary
-      # above, and the PR gate does block on it.
+      # be exactly backwards. The dev and docs trees are still rendered in the
+      # summary above, and the PR gate does block on them.
       #
       # The advisories .github/scripts/audit_exceptions.json accepts do not block
-      # here either, and an expired entry does. Without the dev tree, an entry
-      # that matches nothing is not reported as stale here; the PR gate does that.
+      # here either, and an expired entry does. Without the dev and docs trees, an
+      # entry that matches nothing is not reported as stale here; the PR gate does that.
       #
       # A maintainer can release past this gate by setting the repository variable
       # RELEASE_SKIP_AUDIT_GATE to that release's exact tag (for example v3.0.1), so a

@@ -7,7 +7,7 @@
 # Needs uv, trivy and jq on PATH. .github/scripts/test_audit_deps.py runs it
 # against a real Trivy.
 #
-# Writes five dependency trees to <output-dir>, each as a directory holding a
+# Writes six dependency trees to <output-dir>, each as a directory holding a
 # file literally named requirements.txt, plus one Trivy report per tree:
 #
 #   runtime-ceiling/  + trivy-runtime-ceiling.json
@@ -32,13 +32,22 @@
 #       dependency can resolve to another release there: dnspython 2.9 and later
 #       need Python 3.11, so the trees above hold 2.8.0 and this one what a
 #       Python 3.11+ install gets.
+#   docs-locked/      + trivy-docs-locked.json
+#       [project].dependencies + the `docs` dependency group at the versions
+#       uv.lock pins, on the Python the API reference site is built on: what
+#       test.yml's docs job and docs-deploy.yml install and run to build the
+#       published site. The site's build tools only; never ships to a user. Like
+#       dev-ceiling, it blocks the pull request and weekly audits but not the
+#       release gate.
 #
-# These are compiled from pyproject.toml, NOT exported from uv.lock: the lock
-# pins one resolution for this repo's own CI, while the audit has to see what a
-# consumer can resolve from the published ranges -- today's ceiling and the
-# floors.
+# The other trees are compiled from pyproject.toml, NOT exported from uv.lock:
+# the lock pins one resolution for this repo's own CI, while the audit has to
+# see what a consumer can resolve from the published ranges -- today's ceiling
+# and the floors. The docs tree is the exception, because no consumer resolves
+# it: a fresh resolution of it is nobody's install, and would hide an advisory
+# in a version the lock still holds.
 #
-# Plus pip-audit-<tree>.json (advisory only) for each of the five trees.
+# Plus pip-audit-<tree>.json (advisory only) for each of the six trees.
 #
 # format_audit.py knows which Python each tree is resolved on (TREE_PYTHONS), since an
 # entry in audit_exceptions.json applies to one Python only. Keep the two in step;
@@ -75,12 +84,16 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OLDEST_PYTHON="3.10"
 # The newest Python in pyproject.toml's classifiers.
 NEWEST_PYTHON="3.14"
+# The Python test.yml's docs job and docs-deploy.yml build the site on, which is also the
+# oldest the docs group installs on (requires-python in [tool.uv.dependency-groups]).
+DOCS_PYTHON="3.11"
 TREES=(
   runtime-ceiling
   runtime-floor
   runtime-floor-pydantic-v2
   dev-ceiling
   runtime-ceiling-newest-python
+  docs-locked
 )
 
 # A resolved tree with almost nothing in it means the compile silently produced
@@ -138,17 +151,36 @@ compile_tree runtime-floor-pydantic-v2 "${OLDEST_PYTHON}" "lowest-direct" \
 compile_tree dev-ceiling "${OLDEST_PYTHON}" "" "${REPO_ROOT}/pyproject.toml" \
   --group "${REPO_ROOT}/pyproject.toml:dev"
 compile_tree runtime-ceiling-newest-python "${NEWEST_PYTHON}" "" "${REPO_ROOT}/pyproject.toml"
-
-# The package-count check above cannot tell a dev tree from a runtime one, so a
-# --group that silently matched nothing would scan the runtime tree twice and
-# report the dev tooling as clean.
-if ! grep -q '^pytest==' "${OUT}/dev-ceiling/requirements.txt"; then
-  message="Tree 'dev-ceiling' does not contain pytest, so the 'dev' dependency group"
-  message+=" was not resolved. Refusing to scan a runtime-only tree and report the dev"
-  message+=" tooling as clean."
+# uv export writes the docs group's tree from uv.lock for every Python and
+# platform, with markers; compiling that list of pins with --no-deps keeps the
+# pins whose markers match DOCS_PYTHON, at the versions the lock holds.
+# --locked refuses a uv.lock that is out of date with pyproject.toml, which
+# `uv sync --locked` in the docs job refuses too.
+DOCS_LOCK="${OUT}/docs-lock-export.txt"
+if ! uv export --project "${REPO_ROOT}" --locked --no-default-groups --group docs \
+  --no-emit-project --no-hashes --quiet -o "${DOCS_LOCK}"; then
+  message="uv export --locked could not read the docs group's versions from uv.lock."
+  message+=" Run uv lock and commit uv.lock."
   echo "::error title=Dependency resolution failed::${message}"
   exit 1
 fi
+compile_tree docs-locked "${DOCS_PYTHON}" "" "${DOCS_LOCK}" --no-deps
+
+# The package-count check above cannot tell a group's tree from a runtime one,
+# so a --group that silently matched nothing would scan the runtime tree twice
+# and report the group's tooling as clean.
+require_group() {
+  local tree="$1" group="$2" package="$3" message
+  if ! grep -q "^${package}==" "${OUT}/${tree}/requirements.txt"; then
+    message="Tree '${tree}' does not contain ${package}, so the '${group}' dependency group"
+    message+=" was not resolved. Refusing to scan a runtime-only tree and report the ${group}"
+    message+=" tooling as clean."
+    echo "::error title=Dependency resolution failed::${message}"
+    exit 1
+  fi
+}
+require_group dev-ceiling dev pytest
+require_group docs-locked docs zensical
 echo "::endgroup::"
 
 # Trivy takes its settings from three places besides its command line: a

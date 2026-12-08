@@ -3,12 +3,14 @@
 These pin what test.yml's docs job and docs-deploy.yml rely on: the gate fails
 on a failed build and on every kind of warning line, Griffe's included, even when
 the build exits 0; it exits 2, never 0 or 1, when the build did not run to the
-end; and it streams the build's log as it arrives. No Zensical: each test runs a
-fake build command that prints a planted log in the format Zensical 0.0.65
-prints, and writes the site or not; the default build's tests put a fake zensical
-package on PYTHONPATH. The last tests read both workflows with yq (mikefarah v4)
+end; it fails a site whose build wrote no llms.txt or left a page without its
+Markdown copy; and it streams the build's log as it arrives. No Zensical: each
+test runs a fake build command that prints a planted log in the format Zensical
+0.1.4 prints, and writes the site or not; the default build's tests put a fake
+zensical package on PYTHONPATH. test_check_docs_build_with_zensical.py runs the
+gate on real builds. The last tests read both workflows with yq (mikefarah v4)
 and check that they build the site the same way, with the same uv and Python,
-through the gate.
+through the gate, and that CI runs the real builds' tests.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_check_docs_build.py
@@ -18,12 +20,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -39,7 +43,7 @@ RESET = "\x1b[0m"
 
 
 def zensical_diagnostic(message: str, where: str) -> str:
-    """A diagnostic as Zensical 0.0.65 prints it: a coloured label, then a box at `where`."""
+    """A diagnostic as Zensical 0.1.4 prints it: a coloured label, then a box at `where`."""
     return (
         f"\x1b[33mWarning:{RESET} {message}\n"
         f"   {GREY}╭{RESET}{GREY}─{RESET}{GREY}[{RESET} {where} {GREY}]{RESET}\n"
@@ -64,7 +68,7 @@ STRICT_ABORT = (
     "    sys.exit(cli())\n"
     "RuntimeError: Aborted because --strict flag is set\n"
 )
-# What Zensical 0.0.65 prints when the Griffe extension raises: its own traceback, which ends
+# What Zensical 0.1.4 prints when the Griffe extension raises: its own traceback, which ends
 # with the extension's exception, then the extension's, which ends at a blank line.
 PLUGIN_ERROR = "RuntimeError: Python error: ValueError: Cannot read the deprecation message 'M'"
 PLUGIN_CRASH = (
@@ -84,6 +88,14 @@ PLUGIN_CRASH = (
     "\n"
 )
 
+# The smallest site that passes: a page with no links, its Markdown copy, and llms.txt.
+MINIMAL_SITE = {"index.html": "<html></html>", "index.md": "# Home\n", "llms.txt": "# Site\n"}
+# The lines of a fake build script that write MINIMAL_SITE to ./site.
+WRITES_MINIMAL_SITE = "Path('site').mkdir()\n" + "".join(
+    f"Path('site', {name!r}).write_text({content!r}, encoding='utf-8')\n"
+    for name, content in MINIMAL_SITE.items()
+)
+
 
 def fake_build(
     tmp_path: Path,
@@ -97,15 +109,15 @@ def fake_build(
     """Return a build command that prints a planted log and exits with `exit_code`.
 
     It prints `out` to stdout and `log` to stderr, as Zensical splits its output,
-    and writes `pages` (path in the site -> content; by default an index.html with
-    no links) under `site`, unless `site` is None.
+    and writes `pages` (path in the site -> content; by default MINIMAL_SITE) under
+    `site`, unless `site` is None.
     """
     script = tmp_path / "fake_build.py"
     writes_site = (
         "".join(
             f"Path({site!r}, {name!r}).parent.mkdir(parents=True, exist_ok=True)\n"
             f"Path({site!r}, {name!r}).write_text({content!r}, encoding='utf-8')\n"
-            for name, content in (pages or {"index.html": "<html></html>"}).items()
+            for name, content in (pages or MINIMAL_SITE).items()
         )
         if site is not None
         else ""
@@ -137,6 +149,15 @@ def run_gate(tmp_path: Path, command: list[str], *options: str) -> subprocess.Co
 def verdict(completed: subprocess.CompletedProcess[str]) -> str:
     """The gate's own output: everything from its first line on."""
     return completed.stdout[completed.stdout.index(check_docs_build.PREFIX) :]
+
+
+def plant_from_an_earlier_build(tmp_path: Path, name: str) -> None:
+    """Leave the file `name` of MINIMAL_SITE in ./site, as an earlier build wrote it an hour ago."""
+    stale = tmp_path / "site" / name
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text(MINIMAL_SITE[name], encoding="utf-8")
+    an_hour_ago = time.time() - 3600
+    os.utime(stale, (an_hour_ago, an_hour_ago))
 
 
 # --- passing ------------------------------------------------------------------
@@ -306,8 +327,7 @@ def test_output_that_is_not_utf8_is_still_read(tmp_path: Path) -> None:
         "import sys\n"
         "from pathlib import Path\n"
         "sys.stderr.buffer.write(b'\\xff\\xfe garbage\\n' + b'griffe: permit/x.py:1: Bad\\n')\n"
-        "Path('site').mkdir()\n"
-        "Path('site', 'index.html').write_text('<html></html>', encoding='utf-8')\n",
+        f"{WRITES_MINIMAL_SITE}",
         encoding="utf-8",
     )
     completed = run_gate(tmp_path, [sys.executable, str(script)])
@@ -317,7 +337,8 @@ def test_output_that_is_not_utf8_is_still_read(tmp_path: Path) -> None:
 
 # --- exit 1: a broken link in the site ------------------------------------------
 
-# A site in which every relative link reaches its page or file and its id.
+# A site in which every relative link reaches its page or file and its id, and every page but
+# 404.html has its Markdown copy.
 LINKED_SITE = {
     "index.html": (
         '<html><head><link rel="stylesheet" href="assets/site.css">'
@@ -334,11 +355,14 @@ LINKED_SITE = {
         ' <a href="..">Home</a> <a href="../#top">Top</a> <a href="#legacy">Legacy</a>'
         ' <script src="../assets/site.js"></script></body></html>'
     ),
+    "index.md": "# Home\n",
+    "guide/index.md": "# Guide\n",
+    "llms.txt": "# Site\n\n- [Guide](https://permitio.github.io/permit-python/guide/index.md)\n",
     "assets/site.css": "",
     "assets/site.js": "",
     "assets/logo.png": "",
     # Not checked: the theme's skip link has no target here, and relative links would
-    # resolve against whatever URL the page is returned for.
+    # resolve against whatever URL the page is returned for. It has no Markdown copy either.
     "404.html": '<html><body><a href="#__skip">Skip</a> <a href="nope/">Nope</a></body></html>',
 }
 
@@ -387,6 +411,66 @@ def test_a_broken_link_is_listed_once_per_page(tmp_path: Path) -> None:
     assert "    guide/index.html: #nope: guide/index.html has no id 'nope'\n" in report
 
 
+# --- exit 1: no llms.txt, or a page without its Markdown copy -----------------------
+
+LLMS_TXT_MISSING = (
+    "    llms.txt: the build did not write it; the llmstxt plugin in mkdocs.yml writes it\n"
+)
+
+
+def test_a_site_without_llms_txt_fails(tmp_path: Path) -> None:
+    pages = {name: content for name, content in LINKED_SITE.items() if name != "llms.txt"}
+    completed = run_gate(tmp_path, fake_build(tmp_path, pages=pages))
+    assert completed.returncode == 1
+    report = verdict(completed)
+    assert f"  The site is missing 1 file(s) of its llms.txt output:\n{LLMS_TXT_MISSING}" in report
+    assert "exited with status" not in report
+
+
+def test_an_llms_txt_left_from_an_earlier_build_fails(tmp_path: Path) -> None:
+    plant_from_an_earlier_build(tmp_path, "llms.txt")
+    pages = {name: content for name, content in MINIMAL_SITE.items() if name != "llms.txt"}
+    completed = run_gate(tmp_path, fake_build(tmp_path, pages=pages))
+    assert completed.returncode == 1
+    assert LLMS_TXT_MISSING in verdict(completed)
+
+
+def test_a_build_that_writes_over_an_earlier_llms_txt_passes(tmp_path: Path) -> None:
+    plant_from_an_earlier_build(tmp_path, "llms.txt")
+    completed = run_gate(tmp_path, fake_build(tmp_path))
+    assert completed.returncode == 0, completed.stdout
+
+
+def test_a_page_without_its_markdown_copy_fails(tmp_path: Path) -> None:
+    pages = {name: content for name, content in LINKED_SITE.items() if name != "guide/index.md"}
+    completed = run_gate(tmp_path, fake_build(tmp_path, pages=pages))
+    assert completed.returncode == 1
+    report = verdict(completed)
+    assert (
+        "  The site is missing 1 file(s) of its llms.txt output:\n"
+        "    guide/index.md: the Markdown copy of guide/index.html; list the page in a section"
+        " of the llmstxt plugin in mkdocs.yml\n"
+    ) in report
+
+
+def test_a_missing_copy_is_listed_with_the_broken_links(tmp_path: Path) -> None:
+    pages = {
+        name: content
+        for name, content in {
+            **LINKED_SITE,
+            "index.html": '<body id="top"><a href="#nope">x</a></body>',
+        }.items()
+        if name not in {"index.md", "llms.txt"}
+    }
+    completed = run_gate(tmp_path, fake_build(tmp_path, pages=pages))
+    assert completed.returncode == 1
+    report = verdict(completed)
+    assert "  The site has 1 broken link(s):\n    index.html: #nope: index.html has no id" in report
+    assert "  The site is missing 2 file(s) of its llms.txt output:\n" in report
+    assert LLMS_TXT_MISSING in report
+    assert "    index.md: the Markdown copy of index.html;" in report
+
+
 # --- exit 2: the build did not run to the end -----------------------------------
 
 
@@ -396,24 +480,15 @@ def test_exit_2_when_the_build_writes_no_site(tmp_path: Path) -> None:
     assert "did not write site/index.html" in verdict(completed)
 
 
-def plant_index_html(tmp_path: Path) -> None:
-    """Leave an index.html from an earlier build, last written an hour ago."""
-    stale = tmp_path / "site" / "index.html"
-    stale.parent.mkdir()
-    stale.write_text("<html></html>", encoding="utf-8")
-    an_hour_ago = time.time() - 3600
-    os.utime(stale, (an_hour_ago, an_hour_ago))
-
-
 def test_exit_2_when_index_html_is_left_from_an_earlier_build(tmp_path: Path) -> None:
-    plant_index_html(tmp_path)
+    plant_from_an_earlier_build(tmp_path, "index.html")
     completed = run_gate(tmp_path, fake_build(tmp_path, site=None))
     assert completed.returncode == 2
     assert "did not write site/index.html" in verdict(completed)
 
 
 def test_a_build_that_writes_over_an_earlier_index_html_passes(tmp_path: Path) -> None:
-    plant_index_html(tmp_path)
+    plant_from_an_earlier_build(tmp_path, "index.html")
     completed = run_gate(tmp_path, fake_build(tmp_path))
     assert completed.returncode == 0, completed.stdout
 
@@ -497,9 +572,7 @@ def fake_zensical(tmp_path: Path, logged: str) -> Path:
         "    assert sys.argv[1:] == ['build', '--strict', '--clean'], sys.argv\n"
         "    print('Build started', flush=True)\n"
         "    logger = logging.getLogger('some_extension')\n"
-        f"    {logged}\n"
-        "    Path('site').mkdir()\n"
-        "    Path('site', 'index.html').write_text('<html></html>', encoding='utf-8')\n",
+        f"    {logged}\n" + "".join(f"    {line}\n" for line in WRITES_MINIMAL_SITE.splitlines()),
         encoding="utf-8",
     )
     return package.parent
@@ -548,8 +621,7 @@ def test_the_log_is_streamed_as_it_arrives(tmp_path: Path) -> None:
         "    if time.monotonic() > deadline:\n"
         "        sys.exit('nobody saw the first line')\n"
         "    time.sleep(0.05)\n"
-        "Path('site').mkdir()\n"
-        "Path('site', 'index.html').write_text('<html></html>', encoding='utf-8')\n",
+        f"{WRITES_MINIMAL_SITE}",
         encoding="utf-8",
     )
     with subprocess.Popen(  # noqa: S603 - runs the script under test with this interpreter
@@ -568,17 +640,22 @@ def test_the_log_is_streamed_as_it_arrives(tmp_path: Path) -> None:
 # --- the workflows ---------------------------------------------------------------
 
 
-def workflow_step(workflow: str, job: str, name: str) -> dict[str, object]:
+def read_yaml(path: Path) -> dict[str, Any]:
     yq = shutil.which("yq")
     if yq is None:
-        pytest.fail("yq is not on PATH; this test reads the workflows with it")
-    completed = subprocess.run(  # noqa: S603 - yq reads a workflow of this repository
-        [yq, "-o=json", ".", str(REPO_ROOT / ".github" / "workflows" / workflow)],
+        pytest.fail("yq is not on PATH; this test reads YAML files of the repository with it")
+    completed = subprocess.run(  # noqa: S603 - yq reads a YAML file of this repository
+        [yq, "-o=json", ".", str(path)],
         capture_output=True,
         text=True,
         check=True,
     )
-    steps = json.loads(completed.stdout)["jobs"][job]["steps"]
+    doc: dict[str, Any] = json.loads(completed.stdout)
+    return doc
+
+
+def workflow_step(workflow: str, job: str, name: str) -> dict[str, object]:
+    steps = read_yaml(REPO_ROOT / ".github" / "workflows" / workflow)["jobs"][job]["steps"]
     found = [step for step in steps if step.get("name") == name]
     assert len(found) == 1, f"expected one {name!r} step in job {job!r} of {workflow}"
     step: dict[str, object] = found[0]
@@ -609,3 +686,40 @@ def test_ci_and_the_deploy_build_the_site_with_the_same_uv_and_python() -> None:
 def test_the_workflows_build_the_site_through_the_gate() -> None:
     step = workflow_step("test.yml", "docs", "Build the site")
     assert "uv run --no-sync python .github/scripts/check_docs_build.py\n" in str(step["run"])
+
+
+def test_ci_checks_the_gate_against_real_zensical_builds() -> None:
+    step = workflow_step("test.yml", "docs", "Check the gate against real builds")
+    run = str(step["run"]).split()
+    assert run[:4] == ["uv", "run", "--no-sync", "pytest"]
+    assert ".github/scripts/test_check_docs_build_with_zensical.py" in run
+
+
+# --- the docs tools that Python 3.10 support holds back ------------------------------------
+
+# griffelib is pinned in the dev group, which installs on Python 3.10, and in the docs group,
+# at the same version. These releases need Python 3.11, or a griffelib that does.
+HELD_BACK_BY_PYTHON_3_10 = {"griffelib": [">=2.3.2"], "mkdocstrings-python": [">=2.0.11"]}
+
+
+def test_dependabot_skips_the_docs_tool_releases_that_python_3_10_cannot_lock() -> None:
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    floor = re.search(r'^requires-python = ">=(3\.\d+)"$', pyproject, re.MULTILINE)
+    assert floor is not None
+    (uv,) = [
+        update
+        for update in read_yaml(REPO_ROOT / ".github" / "dependabot.yml")["updates"]
+        if update["package-ecosystem"] == "uv"
+    ]
+    ignored = {entry["dependency-name"]: entry.get("versions") for entry in uv["ignore"]}
+
+    if floor[1] == "3.10":
+        assert {name: ignored.get(name) for name in HELD_BACK_BY_PYTHON_3_10} == (
+            HELD_BACK_BY_PYTHON_3_10
+        )
+    else:
+        stale = sorted(set(HELD_BACK_BY_PYTHON_3_10) & set(ignored))
+        assert not stale, (
+            f"permit no longer supports Python 3.10: remove the ignore entries for {stale} from "
+            ".github/dependabot.yml and the note on the griffelib pin from pyproject.toml"
+        )

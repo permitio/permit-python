@@ -987,7 +987,7 @@ def test_package_names_match_as_installers_compare_them() -> None:
         (entries({"expires": "2027-03-31", "extra": "x"}), "unknown fields ['extra']"),
         (json.dumps([{k: v for k, v in DNS_ENTRY.items() if k != "ticket"}]), "['ticket']"),
         (entries({"reason": "  "}), "non-empty strings for reason"),
-        (entries({"python": "3.11"}), "invalid python '3.11'"),
+        (entries({"python": "3.12"}), "invalid python '3.12'"),
         (entries({"ticket": "soon"}), "invalid ticket 'soon'"),
         (entries({"expires": "20270331"}), "invalid expires '20270331'"),
         (entries({"expires": "2027-02-30"}), "invalid expires '2027-02-30'"),
@@ -1042,7 +1042,9 @@ def test_the_committed_exception_list_is_usable_and_read_by_default(tmp_path: Pa
 
 def test_the_tree_pythons_are_the_ones_audit_deps_resolves_on() -> None:
     script = AUDIT_DEPS.read_text()
-    pythons = dict(re.findall(r'^(OLDEST_PYTHON|NEWEST_PYTHON)="([\d.]+)"$', script, re.MULTILINE))
+    pythons = dict(
+        re.findall(r'^(OLDEST_PYTHON|NEWEST_PYTHON|DOCS_PYTHON)="([\d.]+)"$', script, re.MULTILINE)
+    )
     compiled = re.findall(r'^compile_tree (\S+) "\$\{(\w+)\}"', script, re.MULTILINE)
     trees = re.search(r"^TREES=\(\n(.*?)\n\)$", script, re.MULTILINE | re.DOTALL)
 
@@ -1058,6 +1060,12 @@ def test_the_tree_pythons_are_the_ones_audit_deps_resolves_on() -> None:
     assert floor is not None
     assert floor.group(1) == pythons["OLDEST_PYTHON"]
     assert max(classifiers, key=lambda v: int(v.split(".")[1])) == pythons["NEWEST_PYTHON"]
+    # The oldest Python the docs group installs on ([tool.uv.dependency-groups]).
+    docs_floor = re.search(
+        r'^docs = \{ requires-python = ">=(3\.\d+)" \}$', pyproject, re.MULTILINE
+    )
+    assert docs_floor is not None
+    assert docs_floor.group(1) == pythons["DOCS_PYTHON"]
 
 
 def format_audit_calls() -> list[tuple[str, list[str]]]:
