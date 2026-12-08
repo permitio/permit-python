@@ -2,7 +2,7 @@
 # Must allow the uv version python-sdk-publish.yml's build job pins, so releases
 # build with that uv's built-in backend. Bumped by hand with it; Dependabot
 # ignores uv_build (see .github/dependabot.yml).
-requires = ["uv_build>=0.12.17,<0.13"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 [project]
@@ -128,10 +128,14 @@ dev = [
     "typos==1.50.2",
     # The uv version CI runs: every setup-uv step reads it from uv.lock
     # (version-file), except the publish build job, which pins its own version
-    # and checksum. Dependabot bumps it like any other pin. The uv-lock hook runs
+    # and checksum. Dependabot bumps it like any other pin. setup-uv checks the
+    # downloaded uv against the checksums bundled in the pinned setup-uv release
+    # (src/download/checksum/known-checksums.json at its tag); a uv newer than those
+    # is checked only against a checksum fetched from the host that serves the
+    # archive, so move setup-uv to a release that bundles it. The uv-lock hook runs
     # the uv on PATH, which under `uv run` (as in CI) is this one. Run
     # this version locally so uv.lock comes out the same.
-    "uv==0.12.17",
+    "uv==0.13.10",
     # Imported directly by the offline tests (Request/Response are used to assert
     # on what the SDK actually put on the wire), as well as backing
     # pytest-httpserver. Keep it at 3.1.6 or later, the highest fixed version
@@ -163,8 +167,12 @@ pydantic-v2 = ["pydantic>=2"]
 # The oldest uv that may run here, not the version CI runs: that is the `uv`
 # pin in the dev group above, which Dependabot updates. A floor rather than an
 # exact pin, because Dependabot runs `uv lock` with its own bundled uv and an
-# exact pin fails every one of its updates once that uv differs.
-required-version = ">=0.12.17"
+# exact pin fails every one of its updates once that uv differs, so keep it at or
+# below the uv Dependabot bundles. 0.13.4 is the first uv whose bundled CA store
+# leaves out the emSign root whose intermediate CA keys were compromised
+# (GHSA-hq85-5cpj-mr62); an older uv would accept a certificate issued with them
+# for any index or download host.
+required-version = ">=0.13.4"
 # Publish-age cooldown for `uv lock`, matching Dependabot's 7-day cooldown: a
 # release is most likely to be a compromised upload in its first days. A security
 # fix younger than that is locked with an exclude-newer-package entry here (see

@@ -39,8 +39,8 @@ jobs:
           # asset), and not read from uv.lock: a Dependabot bump of the dev
           # group's uv must not change the tool that builds releases. Bump both
           # by hand; the uv_build bound in [build-system] must allow the version.
-          version: "0.12.18"
-          checksum: "89eadd7c76fc063887959510d5ba0ab1264dfd5f1143b925ddb73021a40acf16"
+          version: "0.13.10"
+          checksum: "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
           # No cache on a job whose output is published: a poisoned cache
           # entry would flow straight into the release artifacts.
           enable-cache: false
