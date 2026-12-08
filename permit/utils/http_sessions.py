@@ -62,9 +62,8 @@ class LoopSessions:
         self._sessions: dict[asyncio.AbstractEventLoop, _LoopSession] = {}
         _open_at_exit.add(self)
         finalizer = weakref.finalize(self, _orphan, self._sessions)
-        # Writable, as the weakref documentation says; typeshed declares __slots__ = () on
-        # it. At exit, the exit hook below closes the sessions of the objects still alive.
-        finalizer.atexit = False  # type: ignore[misc]
+        # At exit, the exit hook below closes the sessions of the objects still alive.
+        finalizer.atexit = False
 
     async def current(self) -> aiohttp.ClientSession:
         """The session of the running event loop, created by the first call from that loop.

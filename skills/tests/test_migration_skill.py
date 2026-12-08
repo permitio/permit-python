@@ -1678,6 +1678,9 @@ def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
         # SKILL.md step 6 and D1: on pydantic 1, `import permit` warns once, so add this filter too.
         options = [*options, "-W", "ignore:Support for pydantic 1:DeprecationWarning"]
     (tmp_path / "test_flat.py").write_text(FLAT_CALL_TEST)
+    # no:asyncio: pytest-asyncio, from the dev group, would load too, and from 1.5.0 it warns
+    # that an option this test project has no config for is unset. Under -W error that warning,
+    # not permit's, would fail the run.
     command = [
         sys.executable,
         "-m",
@@ -1685,6 +1688,8 @@ def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
         "-q",
         "-p",
         "no:cacheprovider",
+        "-p",
+        "no:asyncio",
         *options,
         "test_flat.py",
     ]

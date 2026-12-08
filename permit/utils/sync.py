@@ -445,9 +445,8 @@ class _BackgroundLoop:
             self._thread = _LoopThread()
             stop_when_collected = weakref.finalize(self, self._thread.stop_soon)
             # Only when collected: at exit, _close_running_loops closes the loop, with the
-            # client's sessions. Writable, as the weakref documentation says; typeshed
-            # declares __slots__ = () on it.
-            stop_when_collected.atexit = False  # type: ignore[misc]
+            # client's sessions.
+            stop_when_collected.atexit = False
             self._stop_when_collected = stop_when_collected
             _running_loops.add(self)
         else:
