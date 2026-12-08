@@ -1122,8 +1122,11 @@ jobs:
       # the drift check's tests read workflows with yq). So do the tests of the
       # bash of the CI job, the job-list check and the local actions'
       # shellcheck, which also run bash, jq, yq and shellcheck from the runner
-      # image, and the tests of audit-deps.sh's Trivy scan, which run the Trivy
-      # installed above and download its vulnerability database.
+      # image, the tests of audit-deps.sh's Trivy scan, which run the Trivy
+      # installed above and download its vulnerability database, the tests of
+      # the release workflow's tag check, which read it with yq, the tests of
+      # the wheel and sdist check, which read both workflows that run it, and
+      # the tests of the scratch environments' cleanup, which run its bash.
       - name: Run CI script tests
         run: >-
           uv run --locked --only-dev
@@ -1131,6 +1134,8 @@ jobs:
           .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py
           .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py
           .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
+          .github/scripts/test_check_release_version.py
+          .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
 
       - name: Shellcheck the shell scripts
         run: shellcheck .github/scripts/audit-deps.sh scripts/generate_models.sh

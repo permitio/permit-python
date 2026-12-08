@@ -45,6 +45,22 @@ jobs:
           # entry would flow straight into the release artifacts.
           enable-cache: false
 
+      # The tag must name the version this commit declares in pyproject.toml,
+      # so a tag on a commit that does not declare it, such as one on main before
+      # the release pull request merged, fails here, before anything is built:
+      # PyPI accepts each version once. A later commit that still declares the
+      # version passes. A suffix such as rc1 is not compared; the next step
+      # writes it into pyproject.toml. The tag goes through the environment, as
+      # in the next step. .github/scripts/test_check_release_version.py runs
+      # this step.
+      - name: Check the release tag against pyproject.toml
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: >-
+          uv run --no-project python .github/scripts/check_release_version.py
+          "${RELEASE_TAG}" pyproject.toml
+
       # The release tag is attacker-influenceable text, so it is passed through
       # the environment rather than interpolated into the shell body. zizmor
       # flags the `${{ }}`-in-run pattern as template-injection; env-passing is

@@ -189,7 +189,8 @@ See [skills/tests/README.md](skills/tests/README.md).
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
-API coverage report and the docs build gate, with their tests, and the tests of the `CI` job,
+API coverage report, the docs build gate and the release tag check (see
+[Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
 into an error. `test_ci_checks.py` also runs the bash of those three steps, read from
@@ -197,8 +198,10 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 `PATH`, as GitHub's runners have them. Its last tests check that every Slack post in the
 workflows fails its job when Slack rejects it, and that the workflows read no secret but
 those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
-workflows with yq, and `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
-step, read with yq. `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
+workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
+step, read with yq, and `test_check_release_version.py` runs the tag check step of
+`python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
+`test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
 needs trivy, jq and yq on `PATH`, and network access when Trivy's vulnerability database is
@@ -210,7 +213,8 @@ command is the one the `Audit Script Tests` job runs:
 uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py \
   .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py \
-  .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
+  .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
+  .github/scripts/test_check_release_version.py
 ```
 
 ### End-to-end tests
@@ -734,19 +738,37 @@ directory behind.
 
 ## Releasing
 
+To release version `X.Y.Z`:
+
+1. In a pull request, run `uv version --no-sync X.Y.Z`, which changes the version in
+   `pyproject.toml` and `uv.lock` and nothing else, and merge it.
+2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
+   `github-pages` environment accepts the API reference site's deploy from `v*` tags and
+   `main` only (see [The API reference site](#the-api-reference-site)).
+
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
-`published` only, so saving a draft publishes nothing. The release tag sets the version:
-`vX.Y.Z` or `X.Y.Z`, optionally with a PEP 440 suffix such as `rc1` or `.post1`. Any other
-tag, including the hyphenated `X.Y.Z-rc.N` form older releases used, fails the build.
+`published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z` or
+`X.Y.Z`, optionally with a PEP 440 suffix such as `rc1` or `.post1`. Any other tag,
+including the hyphenated `X.Y.Z-rc.N` form older releases used, fails the build. Its
+`X.Y.Z` must equal the `X.Y.Z` that `[project].version` in `pyproject.toml` begins with at
+the tagged commit (`.github/scripts/check_release_version.py`), so a tag on a commit that
+does not declare that version, such as one on `main` before the version-bump pull request
+merged, fails before anything is built. The check does not tie the tag to the merge commit:
+a tag on a later commit that still declares the version passes it, so tag the commit that
+step 2 above names. The tag then sets the published version, suffix included: the build
+writes it into `[project].version`. PyPI accepts each version once, so a version published
+from the wrong commit could not be replaced.
 
 The workflow has three jobs, each of which runs only if the one before it passed:
 
-1. **Build distribution** builds the sdist and the wheel with the uv version and checksum
-   pinned in the workflow. It fails if either one lacks `permit/py.typed` or
-   `permit/_sync_types.pyi`, or ships a package other than `permit`: the wheel may hold only
-   `permit/` and its `.dist-info`, and the sdist no directory but `permit/`. Pull requests
-   run the same check: one leg of the `compatibility` job in `.github/workflows/test.yml`
-   builds both files and checks them with an identical script.
+1. **Build distribution** checks the tag against `pyproject.toml` as described above, then
+   builds the sdist and the wheel with the uv version and checksum pinned in the workflow.
+   It fails if either one lacks `permit/py.typed` or `permit/_sync_types.pyi`, or ships a
+   package other than `permit`: the wheel may hold only `permit/` and its `.dist-info`, and
+   the sdist nothing outside its `permit-X.Y.Z/` directory and no directory in it but
+   `permit/` (`.github/scripts/check_dist_contents.py`). Pull requests run the same script:
+   one leg of the `compatibility` job in `.github/workflows/test.yml` builds both files and
+   checks them with it.
 2. **Security Gate** scans the runtime dependency trees with `.github/scripts/audit-deps.sh`
    and fails on any fixable HIGH or CRITICAL advisory. The report is kept as the
    `release-dependency-audit` artifact for 90 days. A maintainer can release past the gate
