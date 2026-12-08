@@ -103,9 +103,14 @@ def creation_site(instance: object) -> _CallSite:
     }
     here = inspect.currentframe()
     frame = here.f_back if here is not None else None
-    while frame is not None and frame.f_code in inits:
-        frame = frame.f_back
-    return _CallSite.from_frame(frame)
+    try:
+        while frame is not None and frame.f_code in inits:
+            frame = frame.f_back
+        return _CallSite.from_frame(frame)
+    finally:
+        # This frame, held in its own local, is a reference cycle that keeps the frames above
+        # it, and the instance in theirs, alive until the cycle collector runs.
+        del here, frame
 
 
 _blocking_call_site: ContextVar[_CallSite | None] = ContextVar(

@@ -484,7 +484,10 @@ summary.
     the code uses instead. permit 4.0 removes `PermitException`: catch `PermitConnectionError`
     instead. permit 2.7.0 to 3.0.0 warn on `import permit` itself ("Use PermitError instead"),
     from inside the SDK; on those, add `-W "ignore:Use PermitError instead:DeprecationWarning"`.
-    To fail on permit's flat methods only, use `-W "error:permit.api.:DeprecationWarning"`.
+    It fails on each line that creates a client whose `log` settings set `json`, too: the SDK
+    does not apply that setting, and permit 4.0 removes it, so remove it (for JSON logs, see
+    [Deprecations](https://github.com/permitio/permit-python#deprecations) in the README). To
+    fail on permit's flat methods only, use `-W "error:permit.api.:DeprecationWarning"`.
 
 - **To silence them** while you migrate, add filters for the messages:
 
@@ -495,6 +498,7 @@ summary.
         ignore:permit\.api\.\w+\(\) is deprecated:DeprecationWarning
         ignore:Support for pydantic 1:DeprecationWarning
         ignore:PermitException is deprecated:DeprecationWarning
+        ignore:log\.log_as_json:DeprecationWarning
     ```
 
     In code: `warnings.filterwarnings("ignore", message=r"permit\.api\.\w+\(\) is deprecated", category=DeprecationWarning)`.

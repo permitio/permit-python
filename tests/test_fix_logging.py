@@ -58,6 +58,9 @@ PROJECT_ID = "00000000-0000-4000-8000-00000000000b"
 ENV_ID = "00000000-0000-4000-8000-00000000000c"
 USERS = f"/v2/facts/{PROJECT_ID}/{ENV_ID}/users"
 WAIT_FOR_SYNC_WARNING = "Tried to wait for synced facts"
+# The start of the DeprecationWarning a client created with log.log_as_json issues (PER-16688,
+# tests/test_fix_log_as_json_deprecation.py).
+LOG_AS_JSON_DEPRECATED = r"^log\.log_as_json \(json\) is deprecated"
 
 
 def _probe() -> None:
@@ -258,7 +261,9 @@ async def test_async_client_never_logs_the_api_key(
 ) -> None:
     serve(httpserver)
 
-    await use_async_client(Permit(make_config(httpserver, enable=True, json=as_json, **log)))
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        permit = Permit(make_config(httpserver, enable=True, json=as_json, **log))
+    await use_async_client(permit)
 
     assert_api_key_not_logged(httpserver, app_sinks, expected_levels)
 
@@ -275,7 +280,9 @@ def test_sync_client_never_logs_the_api_key(
 ) -> None:
     serve(httpserver)
 
-    use_sync_client(SyncPermit(make_config(httpserver, enable=True, json=as_json, **log)))
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        permit = SyncPermit(make_config(httpserver, enable=True, json=as_json, **log))
+    use_sync_client(permit)
 
     assert_api_key_not_logged(httpserver, app_sinks, expected_levels)
 
@@ -579,7 +586,9 @@ def test_records_name_the_sdk_module_that_logged_them(
 def test_log_as_json_leaves_the_format_to_the_application_sinks(
     httpserver: HTTPServer, app_sinks: AppSinks, *, as_json: bool
 ) -> None:
-    with SyncPermit(make_config(httpserver, enable=True, json=as_json)).wait_for_sync():
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        permit = SyncPermit(make_config(httpserver, enable=True, json=as_json))
+    with permit.wait_for_sync():
         pass
 
     # One text line in the stderr sink and one JSON line in the JSON sink: the SDK
@@ -592,9 +601,7 @@ def test_log_as_json_leaves_the_format_to_the_application_sinks(
 DISABLED = [
     pytest.param({}, id="unset"),
     pytest.param({"enable": False}, id="false"),
-    pytest.param(
-        {"enable": False, "level": "debug", "label": "x", "json": True}, id="false-with-options"
-    ),
+    pytest.param({"enable": False, "level": "debug", "label": "x"}, id="false-with-options"),
     pytest.param({"enable": False, "level": "not-a-level"}, id="false-unknown-level"),
 ]
 
@@ -756,11 +763,12 @@ def _next_handler_id() -> int:
 def test_creating_many_clients_adds_no_sinks(httpserver: HTTPServer, app_sinks: AppSinks) -> None:
     first_free_id = _next_handler_id()
 
-    clients = [
-        client_class(make_config(httpserver, enable=True, json=True, label=f"client-{index}"))
-        for index in range(20)
-        for client_class in (Permit, SyncPermit)
-    ]
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        clients = [
+            client_class(make_config(httpserver, enable=True, json=True, label=f"client-{index}"))
+            for index in range(20)
+            for client_class in (Permit, SyncPermit)
+        ]
 
     assert _next_handler_id() == first_free_id + 1
     with clients[-1].wait_for_sync():

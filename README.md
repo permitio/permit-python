@@ -397,9 +397,11 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
   requests and the PDP's responses at `"debug"`. With `"enable": True`, for a level name
   loguru does not know, the SDK logs a warning that names it and uses `"info"`.
 - `label` (default `"Permit"`) is put in square brackets before every message the SDK logs.
-- `json` is not applied. For JSON output, give your application a serialized sink in place
-  of loguru's default one: `logger.remove()`, then `logger.add(sys.stderr, serialize=True)`.
-  Added next to the default sink, it prints every record a second time.
+- `json` is deprecated and not applied, and permit 4.0 removes it: a client created with it
+  warns (see [Deprecations](#deprecations)). For JSON output, give your application a
+  serialized sink in place of loguru's default one: `logger.remove()`, then
+  `logger.add(sys.stderr, serialize=True)`. Added next to the default sink, it prints every
+  record a second time.
 - loguru's logger is process-wide, so these settings are too: the client created last
   decides whether the SDK logs, and the last one created with `"enable": True` decides the
   level and the label, for every client in the process. `wait_for_sync()` builds a new
@@ -494,6 +496,13 @@ says what to do instead.
   Until you change the code, the warning filter
   `ignore:PermitException is deprecated:DeprecationWarning` silences it. Filters for the
   message of earlier releases, "Use PermitError instead", do not match it.
+- **The `json` log setting (`log.log_as_json`).** The SDK does not apply it: its records
+  take the format of your application's loguru sinks. Creating a client whose `log` settings
+  set it, to `True` or `False`, warns at the line that creates the client, on both clients;
+  the client `wait_for_sync()` yields does not warn again. Remove the setting. For JSON logs,
+  replace loguru's default sink with a serialized one: `logger.remove()`, then
+  `logger.add(sys.stderr, serialize=True)`. Until you change the code, the warning filter
+  `ignore:log.log_as_json:DeprecationWarning` silences it.
 - **Model names the API schema replaced.** The schema now names five OPAL data models
   `ConditionSetData`, `ResourceInstanceAttributeData`, `RoleData`, `TenantData` and
   `UserData`. Each replaces two old names, one with the prefix

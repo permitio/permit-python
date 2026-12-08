@@ -109,7 +109,8 @@ The cases that need a decision most:
    `PicklingError` ("attribute lookup PermitException on permit.exceptions failed"): create
    `PermitConnectionError` instead. So does a star import of either module, which binds
    `PermitException` and warns once even where the code never uses it: import the names the
-   code uses instead. If the project resolved
+   code uses instead. So does a line that creates a client whose `log` settings set `json`,
+   which has no effect: remove the setting. If the project resolved
    permit 3.0.0, `import permit` itself warns ("Use PermitError instead") and every module that
    imports permit fails to load: add `-W "ignore:Use PermitError instead:DeprecationWarning"`.
    If other libraries' warnings fail the run, use
