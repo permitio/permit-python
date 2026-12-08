@@ -31,8 +31,11 @@ def print_break() -> None:
 
 PER_PAGE: Final[int] = 100
 # RBAC decisions land in the PDP within seconds; an ABAC condition set has to be
-# compiled into policy first, which takes appreciably longer.
+# compiled into policy first, and that policy sent to the PDP, which takes
+# appreciably longer. Each poll returns as soon as the PDP answers as expected,
+# so the generous ABAC bound costs nothing on a healthy run.
 RBAC_PROPAGATION_TIMEOUT: Final[float] = 30.0
+ABAC_PROPAGATION_TIMEOUT: Final[float] = 300.0
 PROPAGATION_INTERVAL: Final[float] = 1.0
 
 
@@ -44,6 +47,11 @@ def unique_ident(prefix: str) -> str:
     dash there is not worth the risk.
     """
     return unique_key(prefix).replace("-", "_")
+
+
+def abac_user(user: UserCreate) -> dict[str, Any]:
+    """The user as the ABAC checks send it: its key, with its attributes inline."""
+    return {"key": user.key, "attributes": user.attributes}
 
 
 async def wait_until(
@@ -114,6 +122,9 @@ async def assert_gone(get: Callable[[str], Awaitable[Any]], key: str, descriptio
     assert exc_info.value.status_code == 404, f"{description} '{key}' still exists after cleanup"
 
 
+# The cloud PDP does not evaluate ABAC policies: it denies what a condition set
+# rule grants, so the decision checks below need a PDP container.
+@pytest.mark.usefixtures("container_pdp")
 async def test_abac_e2e(permit: Permit) -> None:
     logger.info("initial setup of objects")
     # Every key is unique to this run: the e2e suite shares a single environment,
@@ -366,14 +377,35 @@ async def test_abac_e2e(permit: Permit) -> None:
 
         print_break()
 
-        # Everything above is asserted for real against the control plane, and
-        # the teardown below still runs. The decision assertions are pending
-        # PER-16209. Skipped rather than xfailed so it reports honestly instead
-        # of looking covered. pytest.Skipped derives from BaseException, so it
-        # escapes the `except Exception` below and the `finally` teardown runs.
-        pytest.skip(
-            "ABAC decision assertions are pending PER-16209; "
-            "the control-plane assertions above still run."
+        public_document = {
+            "type": resource_key,
+            "tenant": tesla.key,
+            "attributes": {"private": False},
+        }
+        private_document = {
+            "type": resource_key,
+            "tenant": tesla.key,
+            "attributes": {"private": True},
+        }
+
+        logger.info("waiting for the condition set rule to reach the PDP")
+        logger.info("testing that users over 30 can sign public documents")
+        await wait_until(
+            lambda: permit.check(abac_user(user_a), "sign", public_document),
+            f"the rule granting '{sign_permission}' to users over 30 to reach the PDP",
+            timeout=ABAC_PROPAGATION_TIMEOUT,
+        )
+
+        # The rule is in the PDP's policy from here on, so each deny below is the
+        # rule's answer, not a PDP that has yet to receive it.
+        logger.info("testing that users under 30 cannot sign public documents")
+        assert not await permit.check(abac_user(user_b), "sign", public_document), (
+            f"user '{user_b.key}' (under 30) may sign a public '{resource_key}'"
+        )
+
+        logger.info("testing that users over 30 cannot sign private documents")
+        assert not await permit.check(abac_user(user_a), "sign", private_document), (
+            f"user '{user_a.key}' (over 30) may sign a private '{resource_key}'"
         )
 
     except PermitApiError as error:

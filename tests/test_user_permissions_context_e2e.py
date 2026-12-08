@@ -6,8 +6,8 @@ role and a second tenant where it has none. It waits until the PDP answers
 ``get_user_permissions`` with the role's permission, then asks again with a context.
 
 RBAC does not read the context, so the PDP must accept the context and answer exactly as it
-does without one. What an ABAC policy makes of the context is not checked here: the ABAC
-decision checks in this suite are pending PER-16209 (see test_abac_e2e.py).
+does without one. What an ABAC policy makes of the context is not checked here.
+test_abac_e2e.py checks ABAC decisions on the attributes of the user and the resource.
 
 Every key is unique to the run, and every delete is registered before the create it
 undoes, so a test that fails part way still removes what it made. Teardown runs in

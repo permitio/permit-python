@@ -235,8 +235,9 @@ The jobs set:
   and every other test `http://localhost:7766`, or the cloud PDP with `CLOUD_PDP=true`. The
   tests of what only a container PDP serves (`get_user_tenants`, `check_url`, `permit.pdp_api`,
   and facts written with `proxy_facts_via_pdp`) need a PDP container, because the cloud PDP
-  answers 404 for those routes. They use the `container_pdp` fixture of `tests/conftest.py`,
-  so they skip, with the reason, when the PDP they would call is the cloud PDP.
+  answers 404 for those routes. So does `tests/test_abac_e2e.py`, because the cloud PDP does
+  not evaluate ABAC policies. They use the `container_pdp` fixture of `tests/conftest.py`, so
+  they skip, with the reason, when the PDP they would call is the cloud PDP.
 - `API_TIER=prod`: sends the SDK's API calls to `https://api.permit.io`.
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
   `tests/endpoints/test_envs.py`. `tests/test_environment_copy_e2e.py` reads
