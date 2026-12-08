@@ -323,7 +323,7 @@ async def test_an_api_key_the_pdp_echoes_back_is_redacted(
 async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
     httpserver: HTTPServer,
 ) -> None:
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users"):
+    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants"):
         httpserver.expect_request(path, method="POST").respond_with_handler(echo_the_key)
     permit = Permit(make_config(httpserver))
     sync_permit = SyncPermit(make_config(httpserver))
@@ -333,6 +333,7 @@ async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
         lambda: permit.check("user-1", "read", "document"),
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
+        lambda: permit.get_user_tenants("user-1"),
     ):
         with pytest.raises(PermitConnectionError) as error:
             await call()
@@ -1067,7 +1068,13 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
     aiohttp lower-cases the Content-Type it puts in the message of the error it raises for
     an answer that isn't JSON, so the key, which has capital letters, is there in lower case.
     """
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-permissions"):
+    for path in (
+        "/allowed",
+        "/allowed/bulk",
+        "/authorized_users",
+        "/user-permissions",
+        "/user-tenants",
+    ):
         httpserver.expect_request(path, method="POST").respond_with_handler(
             answer_with_the_key_in_the_content_type
         )
@@ -1084,6 +1091,7 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_permissions("user-1"),
+        lambda: permit.get_user_tenants("user-1"),
         lambda: permit.api.users.get("user-7"),
     ]
     raised: list[PermitConnectionError] = []
@@ -1162,6 +1170,7 @@ LAZY_DEBUG_CALLS: list[Any] = [
     pytest.param(lambda permit: permit.bulk_check(BULK), id="bulk_check"),
     pytest.param(lambda permit: permit.authorized_users("read", "document"), id="authorized_users"),
     pytest.param(lambda permit: permit.get_user_permissions("user-1"), id="get_user_permissions"),
+    pytest.param(lambda permit: permit.get_user_tenants("user-1"), id="get_user_tenants"),
 ]
 
 
@@ -1187,6 +1196,7 @@ def test_a_record_loguru_drops_is_not_built_or_scrubbed(
         {"resource": "document:*", "tenant": "default", "users": {}}
     )
     httpserver.expect_request("/user-permissions", method="POST").respond_with_json({})
+    httpserver.expect_request("/user-tenants", method="POST").respond_with_json([])
     calls: list[str] = []
     real_scrub = sdk_logger.scrub
 
@@ -1235,7 +1245,7 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         body = b"\xff rejected key: " + request.headers["Authorization"].encode()
         return Response(body, status=403, content_type="text/plain; charset=utf-8")
 
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users"):
+    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants"):
         httpserver.expect_request(path, method="POST").respond_with_handler(handler)
     permit = client_class(make_config(httpserver))
 
@@ -1243,6 +1253,7 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         lambda: permit.check("user-1", "read", "document"),
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
+        lambda: permit.get_user_tenants("user-1"),
     ):
         with pytest.raises(PermitConnectionError) as caught:
             await resolved(call())
