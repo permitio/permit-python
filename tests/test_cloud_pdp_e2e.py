@@ -4,16 +4,16 @@ Each test builds its own small RBAC policy in the environment the API key belong
 resource type with two actions, a role that grants one of them, a tenant where the user
 has that role and a second tenant where it has none. It waits for the cloud PDP to apply
 the policy, then asserts the exact answers of ``check``, ``bulk_check``,
-``get_user_permissions`` (with and without a context) and ``filter_objects``.
+``get_user_permissions`` (with and without a context), ``get_user_tenants`` and
+``filter_objects``.
 
 RBAC decides on the resource type and tenant alone, so the resources these tests ask
 about need not exist as resource instances.
 
-``get_user_tenants``, ``check_url``, ``permit.pdp_api`` and the facts methods with
-``proxy_facts_via_pdp`` on need no policy: only the container PDP serves their routes, and
-their tests check that the cloud PDP's 404 for each reaches the caller as the error that
-says so. They only read, so they write nothing even if the cloud PDP ever serves those
-routes.
+``check_url``, ``permit.pdp_api`` and the facts methods with ``proxy_facts_via_pdp`` on
+need no policy: only the container PDP serves their routes, and their tests check that the
+cloud PDP's 404 for each reaches the caller as the error that says so. They only read, so
+they write nothing even if the cloud PDP ever serves those routes.
 """
 
 import functools
@@ -278,14 +278,23 @@ async def test_filter_objects(permit_cloud: Permit, cloud_policy: CloudPolicy) -
     assert await permit_cloud.filter_objects(policy.user, DENIED_ACTION, {}, resources) == []
 
 
-async def test_get_user_tenants_is_not_served(permit_cloud: Permit) -> None:
-    with pytest.raises(PermitConnectionError) as raised:
-        await permit_cloud.get_user_tenants(unique_key("cloud-user"))
+async def test_get_user_tenants(permit_cloud: Permit, cloud_policy: CloudPolicy) -> None:
+    """The cloud PDP lists the tenant the user has a role in, and no other (PER-17941).
 
-    message = str(raised.value)
-    assert "got status code 404 from the PDP" in message
-    assert "only the container PDP serves /user-tenants" in message
-    assert raised.value.original_error is None
+    The user has a role in the policy's tenant and none in its other tenant. The keys are
+    compared and the tenants' attributes left out, as in ``test_get_user_permissions``. A
+    user the PDP does not know has no tenants, which no stage of propagation changes, so
+    that answer is asserted once.
+    """
+    policy = cloud_policy
+
+    async def tenant_keys() -> list[str]:
+        return [tenant.key for tenant in await permit_cloud.get_user_tenants(policy.user)]
+
+    expected = [policy.tenant]
+
+    assert await settled(tenant_keys, expected=expected) == expected
+    assert await permit_cloud.get_user_tenants(unique_key("cloud-user")) == []
 
 
 async def test_check_url_is_not_served(permit_cloud: Permit) -> None:
