@@ -10,7 +10,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     ResourceActionGroupCreate,
@@ -47,18 +47,21 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__action_groups.get(
-            f"/{resource_key}/action_groups",
+            f"/{resource}/action_groups",
             model=list[ResourceActionGroupRead],
             params=pagination_params(page, per_page),
         )
 
-    async def _get(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
+    async def _get(self, resource: str, group: str) -> ResourceActionGroupRead:
         return await self.__action_groups.get(
-            f"/{resource_key}/action_groups/{group_key}",
+            f"/{resource}/action_groups/{group}",
             model=ResourceActionGroupRead,
         )
 
@@ -77,10 +80,14 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        group = path_segment(group_key, name="group_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_key, group_key)
+        return await self._get(resource, group)
 
     @validate_arguments
     async def get_by_key(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
@@ -99,10 +106,14 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        group = path_segment(group_key, name="group_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_key, group_key)
+        return await self._get(resource, group)
 
     @validate_arguments
     async def get_by_id(self, resource_id: str, group_id: str) -> ResourceActionGroupRead:
@@ -121,10 +132,14 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``group_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_id, name="resource_id")
+        group = path_segment(group_id, name="group_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_id, group_id)
+        return await self._get(resource, group)
 
     @validate_arguments
     async def create(
@@ -143,11 +158,14 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__action_groups.post(
-            f"/{resource_key}/action_groups",
+            f"/{resource}/action_groups",
             model=ResourceActionGroupRead,
             json=group_data,
         )
@@ -170,11 +188,15 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        group = path_segment(group_key, name="group_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__action_groups.patch(
-            f"/{resource_key}/action_groups/{group_key}",
+            f"/{resource}/action_groups/{group}",
             model=ResourceActionGroupRead,
             json=group_data,
         )
@@ -191,7 +213,11 @@ class ResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        group = path_segment(group_key, name="group_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__action_groups.delete(f"/{resource_key}/action_groups/{group_key}")
+        return await self.__action_groups.delete(f"/{resource}/action_groups/{group}")

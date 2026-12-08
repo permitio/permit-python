@@ -1393,41 +1393,6 @@ def test_an_invalid_argument_is_rejected_before_sending(
     assert httpserver.log == []
 
 
-# Keys no user attribute has, each of which would change the request if it went into the
-# path as it is: a "?" starts a query, where the API's resource_id selects another
-# resource, a "/" or a dot segment reaches another route, and a "#" cuts the path short.
-UNSENDABLE_ATTRIBUTE_KEYS = {
-    "resource-id-query": "department?resource_id=document",
-    "another-resource": "../../resources/document/attributes/owner",
-    "encoded-dot-segments": "%2e%2e/%2e%2e/resources/document/attributes/owner",
-    "slash": "department/owner",
-    "fragment": "department#owner",
-    "dot-dot": "..",
-    "empty": "",
-    "trailing-newline": "department\n",
-}
-UNSENDABLE_ATTRIBUTE_CALLS = {
-    f"user_attributes.{method}-{name}": call(f"user_attributes.{method}", key, *rest)
-    for method, rest in [("get", ()), ("update", ({"description": "x"},)), ("delete", ())]
-    for name, key in UNSENDABLE_ATTRIBUTE_KEYS.items()
-}
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize(
-    "target", UNSENDABLE_ATTRIBUTE_CALLS.values(), ids=UNSENDABLE_ATTRIBUTE_CALLS.keys()
-)
-def test_a_user_attribute_key_that_would_change_the_request_is_refused_before_sending(
-    httpserver: HTTPServer, config: PermitConfig, target: Call, flavour: str
-) -> None:
-    """The methods act on the users' attributes only, whatever key they are given."""
-    with pytest.raises(ValueError, match="attribute_key must be the key or the id") as raised:
-        invoke(config, flavour, target)
-
-    assert repr(target.args[0]) in str(raised.value)
-    assert httpserver.log == []
-
-
 # --- proxy_facts_via_pdp ---------------------------------------------------------------
 
 

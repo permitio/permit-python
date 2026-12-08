@@ -10,7 +10,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, pagination_params
+from permit.api.base import BasePermitApi, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import ProjectCreate, ProjectRead, ProjectUpdate
 from permit.config import PermitConfig
@@ -46,8 +46,8 @@ class ProjectsApi(BasePermitApi):
             "", model=list[ProjectRead], params=pagination_params(page, per_page)
         )
 
-    async def _get(self, project_key: str) -> ProjectRead:
-        return await self.__projects.get(f"/{project_key}", model=ProjectRead)
+    async def _get(self, project: str) -> ProjectRead:
+        return await self.__projects.get(f"/{project}", model=ProjectRead)
 
     @validate_arguments
     async def get(self, project_key: str) -> ProjectRead:
@@ -63,10 +63,13 @@ class ProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self._get(project_key)
+        return await self._get(project)
 
     @validate_arguments
     async def get_by_key(self, project_key: str) -> ProjectRead:
@@ -84,10 +87,13 @@ class ProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self._get(project_key)
+        return await self._get(project)
 
     @validate_arguments
     async def get_by_id(self, project_id: str) -> ProjectRead:
@@ -105,10 +111,13 @@ class ProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_id, name="project_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self._get(project_id)
+        return await self._get(project)
 
     @validate_arguments
     async def create(self, project_data: ModelInput[ProjectCreate]) -> ProjectRead:
@@ -146,10 +155,13 @@ class ProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self.__projects.patch(f"/{project_key}", model=ProjectRead, json=project_data)
+        return await self.__projects.patch(f"/{project}", model=ProjectRead, json=project_data)
 
     @validate_arguments
     async def delete(self, project_key: str) -> None:
@@ -165,7 +177,10 @@ class ProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self.__projects.delete(f"/{project_key}")
+        return await self.__projects.delete(f"/{project}")

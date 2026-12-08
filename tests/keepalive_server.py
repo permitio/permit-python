@@ -41,7 +41,8 @@ _ALLOW = _Response(HTTPStatus.OK, b'{"allow": true}', {}, 0.0, 0.0)
 class KeepAliveServer:
     """Answers JSON on 127.0.0.1, from an event loop in a thread of its own.
 
-    Every path answers ``{"allow": true}`` unless ``respond()`` set another answer for it.
+    Every path answers ``{"allow": true}`` unless ``respond()`` set another answer for it, or
+    ``respond_to_all()`` another answer for every path.
     Use it as a context manager, or call ``start()`` and ``stop()``.
 
     Args:
@@ -69,6 +70,7 @@ class KeepAliveServer:
         self._closed = 0
         self._requests: list[ServedRequest] = []
         self._responses: dict[str, _Response] = {}
+        self._default = _ALLOW
         self._server: asyncio.Server | None = None
         # Read and written on the server's loop only.
         self._handlers: set[asyncio.Task[None]] = set()
@@ -149,6 +151,10 @@ class KeepAliveServer:
             status, json.dumps(body).encode(), headers or {}, delay, body_delay
         )
 
+    def respond_to_all(self, body: object, *, status: int = HTTPStatus.OK) -> None:
+        """Answer every path ``respond()`` set no answer for: ``status``, and ``body`` as JSON."""
+        self._default = _Response(status, json.dumps(body).encode(), {}, 0.0, 0.0)
+
     def wait_until_closed(self, count: int, timeout: float = _SERVER_TIMEOUT_SECONDS) -> int:
         """Wait until ``count`` connections were closed, and return how many were.
 
@@ -212,7 +218,7 @@ class KeepAliveServer:
             self._requests.append(ServedRequest(method, path, headers))
             self._changed.notify_all()
 
-        response = self._responses.get(path, _ALLOW)
+        response = self._responses.get(path, self._default)
         if response.delay and await _closed_within(reader, response.delay):
             return False
         if self._answers_per_connection is not None and answered >= self._answers_per_connection:

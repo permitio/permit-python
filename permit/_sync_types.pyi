@@ -530,6 +530,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, condition_set_key: str) -> ConditionSetRead:
         """Retrieves a condition set by its key.
@@ -546,6 +548,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, condition_set_id: str) -> ConditionSetRead:
         """Retrieves a condition set by its ID.
@@ -562,6 +566,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_id`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, condition_set_data: ModelInput[ConditionSetCreate]) -> ConditionSetRead:
         """Creates a new condition set.
@@ -593,6 +599,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, condition_set_key: str) -> None:
         """Deletes a condition set.
@@ -604,6 +612,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncDeprecatedApi(BasePermitApi):
@@ -681,6 +691,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get(self, project_key: str, environment_key: str) -> EnvironmentRead:
         """Gets an environment by project key and environment key.
@@ -696,6 +708,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, project_key: str, environment_key: str) -> EnvironmentRead:
         """Gets an environment by project key and environment key.
@@ -713,6 +727,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, project_id: str, environment_id: str) -> EnvironmentRead:
         """Gets an environment by project ID and environment ID.
@@ -730,6 +746,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_id`` or ``environment_id`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_stats(self, project_key: str, environment_key: str) -> EnvironmentStats:
         """Retrieves statistics and metadata for an environment.
@@ -745,6 +763,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_api_key(self, project_key: str, environment_key: str) -> APIKeyRead:
         """Retrieves the API key that grants access for an environment.
@@ -760,6 +780,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(
         self, project_key: str, environment_data: ModelInput[EnvironmentCreate]
@@ -777,6 +799,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def update(
         self,
@@ -798,6 +822,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def copy(
         self, project_key: str, environment_key: str, copy_params: ModelInput[EnvironmentCopy]
@@ -816,6 +842,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def copy_async(
         self,
@@ -859,7 +887,9 @@ class SyncEnvironmentsApi(BasePermitApi):
                 a policy guard whose decision point cannot be reached. Nothing is copied
                 then.
             PermitContextError: If the API key is narrower than project level.
-            ValueError: If ``wait`` is negative, infinite or NaN. Nothing is sent then.
+            ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key`` or
+                ``environment_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def get_copy_result(
         self, project_key: str, environment_key: str, task_id: str, *, wait: float | None = None
@@ -892,7 +922,9 @@ class SyncEnvironmentsApi(BasePermitApi):
                 no copy task with this id was started from this environment, or its record
                 has expired.
             PermitContextError: If the API key is narrower than project level.
-            ValueError: If ``wait`` is negative, infinite or NaN. Nothing is sent then.
+            ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key``,
+                ``environment_key`` or ``task_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, project_key: str, environment_key: str) -> None:
         """Deletes an environment.
@@ -905,6 +937,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncGroupsApi(BasePermitApi):
@@ -936,8 +970,8 @@ class SyncGroupsApi(BasePermitApi):
       a group of any other resource type by its id or by the ``"<type>:<key>"`` form.
 
     Pass keys and ids as they are, not percent-encoded: the SDK encodes each one into a
-    single URL path segment. An empty key, ``"."`` or ``".."`` raises ``ValueError`` before
-    any request is sent.
+    single URL path segment. A key or id that is empty, ``"."`` or ``".."``, or has a ``/``,
+    ``?``, ``#`` or ``%``, raises ``ValueError`` before any request is sent.
     """
     def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultGroupReadSchema:
         """Lists the environment's groups, of every group resource type.
@@ -981,7 +1015,8 @@ class SyncGroupsApi(BasePermitApi):
                 such group exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, group_data: ModelInput[GroupCreate]) -> GroupRead:
         """Creates a group.
@@ -1027,7 +1062,8 @@ class SyncGroupsApi(BasePermitApi):
                 such group exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def assign_user(self, group_instance_key: str, user_key: str, tenant: str) -> GroupRead:
         """Adds a user to a group.
@@ -1056,7 +1092,8 @@ class SyncGroupsApi(BasePermitApi):
                 group or the user does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``,
+                or has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def remove_user(self, group_instance_key: str, user_key: str, tenant: str) -> None:
         """Removes a user from a group.
@@ -1080,7 +1117,8 @@ class SyncGroupsApi(BasePermitApi):
                 group or the user does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``,
+                or has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def assign_role(
         self, group_instance_key: str, role_data: ModelInput[GroupAddRole]
@@ -1117,7 +1155,8 @@ class SyncGroupsApi(BasePermitApi):
                 instance is in another tenant than the group.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def remove_role(self, group_instance_key: str, role_data: ModelInput[GroupAddRole]) -> None:
         """Revokes a resource role on one resource instance from a group.
@@ -1141,7 +1180,8 @@ class SyncGroupsApi(BasePermitApi):
                 group, the role or the resource instance does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def assign_group(
         self, group_instance_key: str, assignment: ModelInput[GroupAssignment]
@@ -1176,7 +1216,8 @@ class SyncGroupsApi(BasePermitApi):
                 already members of the second this way.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def remove_group(
         self, group_instance_key: str, assignment: ModelInput[GroupAssignment]
@@ -1203,7 +1244,8 @@ class SyncGroupsApi(BasePermitApi):
                 either group does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncPdpsApi(BasePermitApi):
@@ -1279,6 +1321,8 @@ class SyncPdpsApi(BasePermitApi):
                 with this id.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``pdp_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#`` or
+                ``%``. Nothing is sent then.
         """
 
 class SyncProjectsApi(BasePermitApi):
@@ -1312,6 +1356,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, project_key: str) -> ProjectRead:
         """Retrieves a project by its key.
@@ -1328,6 +1374,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, project_id: str) -> ProjectRead:
         """Retrieves a project by its ID.
@@ -1344,6 +1392,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, project_data: ModelInput[ProjectCreate]) -> ProjectRead:
         """Creates a new project.
@@ -1373,6 +1423,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, project_key: str) -> None:
         """Deletes a project.
@@ -1387,6 +1439,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncRelationshipTuplesApi(BasePermitApi):
@@ -1579,6 +1633,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its key.
@@ -1594,6 +1650,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its key.
@@ -1611,6 +1669,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, group_id: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its ID.
@@ -1628,6 +1688,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``group_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(
         self, resource_key: str, group_data: ModelInput[ResourceActionGroupCreate]
@@ -1645,6 +1707,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def update(
         self, resource_key: str, group_key: str, group_data: ModelInput[ResourceActionGroupUpdate]
@@ -1663,6 +1727,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, resource_key: str, group_key: str) -> None:
         """Deletes a action group.
@@ -1675,6 +1741,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncResourceActionsApi(BasePermitApi):
@@ -1696,6 +1764,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get(self, resource_key: str, action_key: str) -> ResourceActionRead:
         """Retrieves a action by its key.
@@ -1711,6 +1781,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, action_key: str) -> ResourceActionRead:
         """Retrieves a action by its key.
@@ -1728,6 +1800,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, action_id: str) -> ResourceActionRead:
         """Retrieves a action by its ID.
@@ -1745,6 +1819,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``action_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(
         self, resource_key: str, action_data: ModelInput[ResourceActionCreate]
@@ -1762,6 +1838,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def update(
         self, resource_key: str, action_key: str, action_data: ModelInput[ResourceActionUpdate]
@@ -1780,6 +1858,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, resource_key: str, action_key: str) -> None:
         """Deletes a action.
@@ -1792,6 +1872,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncResourceAttributesApi(BasePermitApi):
@@ -1813,6 +1895,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get(self, resource_key: str, attribute_key: str) -> ResourceAttributeRead:
         """Retrieves a attribute by its key.
@@ -1828,6 +1912,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, attribute_key: str) -> ResourceAttributeRead:
         """Retrieves a attribute by its key.
@@ -1845,6 +1931,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, attribute_id: str) -> ResourceAttributeRead:
         """Retrieves a attribute by its ID.
@@ -1862,6 +1950,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``attribute_id`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(
         self, resource_key: str, attribute_data: ModelInput[ResourceAttributeCreate]
@@ -1879,6 +1969,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def update(
         self,
@@ -1900,6 +1992,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, resource_key: str, attribute_key: str) -> None:
         """Deletes a attribute.
@@ -1912,6 +2006,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncResourceInstancesApi(BasePermitApi):
@@ -2007,6 +2103,8 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, instance_key: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its identity.
@@ -2029,6 +2127,8 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, instance_id: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its ID.
@@ -2049,6 +2149,8 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, instance_data: ModelInput[ResourceInstanceCreate]) -> ResourceInstanceRead:
         """Creates a new resource instance.
@@ -2090,6 +2192,8 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, instance_key: str) -> None:
         """Deletes a resource instance.
@@ -2111,6 +2215,8 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def bulk_replace(
         self, resource_instances: ModelListInput[ResourceInstanceCreate]
@@ -2178,6 +2284,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get(self, resource_key: str, relation_key: str) -> RelationRead:
         """Retrieves a relation by its key.
@@ -2193,6 +2301,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, relation_key: str) -> RelationRead:
         """Retrieves a relation by its key.
@@ -2210,6 +2320,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, relation_id: str) -> RelationRead:
         """Retrieves a relation by its ID.
@@ -2227,6 +2339,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``relation_id`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, resource_key: str, relation_data: ModelInput[RelationCreate]) -> RelationRead:
         """Creates a new relation.
@@ -2242,6 +2356,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, resource_key: str, relation_key: str) -> None:
         """Deletes a relation.
@@ -2254,6 +2370,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncResourceRolesApi(BasePermitApi):
@@ -2275,6 +2393,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get(self, resource_key: str, role_key: str) -> ResourceRoleRead:
         """Retrieves a resource role by its key.
@@ -2290,6 +2410,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, role_key: str) -> ResourceRoleRead:
         """Retrieves a resource role by its key.
@@ -2307,6 +2429,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, role_id: str) -> ResourceRoleRead:
         """Retrieves a resource role by its ID.
@@ -2324,6 +2448,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``role_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(
         self, resource_key: str, role_data: ModelInput[ResourceRoleCreate]
@@ -2341,6 +2467,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def update(
         self, resource_key: str, role_key: str, role_data: ModelInput[ResourceRoleUpdate]
@@ -2359,6 +2487,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, resource_key: str, role_key: str) -> None:
         """Deletes a resource role.
@@ -2371,6 +2501,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def assign_permissions(
         self, resource_key: str, role_key: str, permissions: builtins.list[str]
@@ -2393,6 +2525,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def remove_permissions(
         self, resource_key: str, role_key: str, permissions: builtins.list[str]
@@ -2413,6 +2547,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create_role_derivation(
         self, resource_key: str, role_key: str, derivation_rule: ModelInput[DerivedRoleRuleCreate]
@@ -2434,6 +2570,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete_role_derivation(
         self, resource_key: str, role_key: str, derivation_rule: ModelInput[DerivedRoleRuleDelete]
@@ -2449,6 +2587,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def update_role_derivation_conditions(
         self,
@@ -2467,6 +2607,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncResourcesApi(BasePermitApi):
@@ -2499,6 +2641,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str) -> ResourceRead:
         """Retrieves a resource by its key.
@@ -2515,6 +2659,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str) -> ResourceRead:
         """Retrieves a resource by its ID.
@@ -2531,6 +2677,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, resource_data: ModelInput[ResourceCreate]) -> ResourceRead:
         """Creates a new resource.
@@ -2560,6 +2708,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def replace(
         self, resource_key: str, resource_data: ModelInput[ResourceReplace]
@@ -2577,6 +2727,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, resource_key: str) -> None:
         """Deletes a resource.
@@ -2588,6 +2740,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncRoleAssignmentsApi(BasePermitApi):
@@ -2796,6 +2950,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def get_by_key(self, role_key: str) -> RoleRead:
         """Retrieves a role by its key.
@@ -2812,6 +2968,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def get_by_id(self, role_id: str) -> RoleRead:
         """Retrieves a role by its ID.
@@ -2828,6 +2986,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def create(self, role_data: ModelInput[RoleCreate]) -> RoleRead:
         """Creates a new role.
@@ -2857,6 +3017,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def delete(self, role_key: str) -> None:
         """Deletes a role.
@@ -2868,6 +3030,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def assign_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
         """Assigns permissions to a role.
@@ -2884,6 +3048,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def remove_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
         """Removes permissions from a role.
@@ -2900,6 +3066,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def bulk_replace(self, roles: ModelListInput[RoleCreateBulk]) -> RoleCreateBulkOperationResult:
         """Creates or replaces roles in bulk, in one request.
@@ -2974,6 +3142,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def create_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
         """Creates a user as a member of a tenant.
@@ -3008,6 +3178,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns any other error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def add_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
         """Deprecated: use ``create_user()`` instead, which this calls.
@@ -3038,6 +3210,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_key(self, tenant_key: str) -> TenantRead:
         """Retrieves a tenant by its key.
@@ -3058,6 +3232,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def get_by_id(self, tenant_id: str) -> TenantRead:
         """Retrieves a tenant by its ID.
@@ -3078,6 +3254,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def create(self, tenant_data: ModelInput[TenantCreate]) -> TenantRead:
         """Creates a new tenant.
@@ -3115,6 +3293,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, tenant_key: str) -> None:
         """Deletes a tenant.
@@ -3133,6 +3313,8 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete_tenant_user(self, tenant_key: str, user_key: str) -> None:
         """Removes a user from a tenant.
@@ -3160,6 +3342,8 @@ class SyncTenantsApi(BasePermitApi):
                 the API returns any other error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def bulk_create(self, tenants: ModelListInput[TenantCreate]) -> TenantCreateBulkOperationResult:
         """Creates tenants in bulk.
@@ -3209,8 +3393,8 @@ class SyncUserAttributesApi(BasePermitApi):
     The API keeps the attributes of users on the built-in ``__user`` resource, so these
     methods take and return the resource attribute models. They always act on the users'
     attributes: they never send the API's ``resource_id`` query parameter, which would
-    select another resource, and an ``attribute_key`` with a character no attribute key or
-    id has, such as ``?`` or ``/``, raises ``ValueError`` before anything is sent.
+    select another resource, and an ``attribute_key`` that is empty, ``"."`` or ``".."``, or
+    has a ``/``, ``?``, ``#`` or ``%``, raises ``ValueError`` before anything is sent.
     ``permit.api.resource_attributes`` manages the attributes of the other resources.
 
     Every method needs an environment-level API key, or a project- or organization-level
@@ -3253,8 +3437,8 @@ class SyncUserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
-                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def create(self, attribute_data: ModelInput[ResourceAttributeCreate]) -> ResourceAttributeRead:
         """Defines a new attribute on users.
@@ -3298,8 +3482,8 @@ class SyncUserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
-                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, attribute_key: str) -> None:
         """Deletes an attribute defined on users, and the data related to it.
@@ -3317,8 +3501,8 @@ class SyncUserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
-                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncUserInvitesApi(BasePermitApi):
@@ -3351,6 +3535,8 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def create(
         self, user_invite_data: ModelInput[ElementsUserInviteCreate]
@@ -3393,6 +3579,8 @@ class SyncUserInvitesApi(BasePermitApi):
                 such invite exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def delete(self, user_invite_id: str) -> None:
         """Deletes a user invite.
@@ -3407,6 +3595,8 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
     def approve(
         self, user_invite_id: str, approve_data: ModelInput[ElementsUserInviteApprove]
@@ -3424,6 +3614,8 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
 
 class SyncUsersApi(BasePermitApi):
@@ -3464,6 +3656,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def get_by_key(self, user_key: str) -> UserRead:
         """Retrieves a user by its key.
@@ -3484,6 +3678,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def get_by_id(self, user_id: str) -> UserRead:
         """Retrieves a user by its ID.
@@ -3504,6 +3700,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def create(self, user_data: ModelInput[UserCreate]) -> UserRead:
         """Creates a new user.
@@ -3541,6 +3739,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def sync(self, user: _UserSyncInput) -> UserRead:
         """Synchronizes user data by creating or updating a user.
@@ -3559,6 +3759,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If the user's ``key`` is empty, ``"."`` or ``".."``, has a ``/``,
+                ``?``, ``#`` or ``%``, or, in a dict, is not a string. Nothing is sent then.
         """
     def delete(self, user_key: str) -> None:
         """Deletes a user.
@@ -3574,6 +3776,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
     def bulk_create(self, users: ModelListInput[UserCreate]) -> UserCreateBulkOperationResult:
         """Creates users in bulk.
@@ -3650,6 +3854,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def unassign_role(self, unassignment: ModelInput[RoleAssignmentRemove]) -> None:
         """Unassigns a role from a user in the scope of a given tenant.
@@ -3665,6 +3871,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``unassignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
     def get_assigned_roles(
         self, user: str, tenant: str | None = None, page: int = 1, per_page: int = 100

@@ -1,5 +1,7 @@
 import sys
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
+from urllib.parse import quote
+from uuid import UUID
 
 import aiohttp
 from aiohttp import ClientResponse, ClientTimeout
@@ -56,6 +58,55 @@ def pagination_params(page: int, per_page: int) -> dict[str, str | int]:
         The `page` and `per_page` query parameters.
     """
     return {"page": page, "per_page": per_page}
+
+
+# Values that no percent-encoding keeps as one path segment of their own. URL parsers drop
+# or resolve an empty, "." or ".." segment. The API decodes "%2F" back to "/" before it
+# routes a request, and a PDP that forwards a facts request to the API decodes the path
+# again, which turns an encoded "?", "#" or "%" back into a character that cuts or splits
+# the forwarded path. No Permit key or id has any of these characters.
+_UNSENDABLE_SEGMENTS = frozenset({"", ".", ".."})
+_UNSENDABLE_CHARACTERS = frozenset("/?#%")
+# What RFC 3986 allows in a path segment besides letters, digits and "-._~", which
+# quote() never encodes. Left as they are, keys such as "document:doc-1" and
+# "user@example.com" go on the wire byte for byte as the caller passed them.
+_SEGMENT_SAFE = "!$&'()*+,;=:@"
+
+
+def path_segment(value: str | UUID, *, name: str) -> str:
+    """Percent-encode ``value``, a key or id, as one segment of a request's URL path.
+
+    Every character RFC 3986 does not allow in a path segment is percent-encoded, such as
+    a space, a ``|`` or a tab. The characters it allows are kept, so a valid key, an email
+    or a ``"<type>:<key>"`` instance id is sent as it is.
+
+    Args:
+        value: The key or id, as the caller passed it. A UUID is sent in its standard form.
+        name: The name of the argument ``value`` came from, for the error message.
+
+    Returns:
+        The path segment, to put between two ``/`` of the request's path.
+
+    Raises:
+        ValueError: If ``value`` is not a string or a UUID, is empty, ``"."`` or ``".."``,
+            or has a ``/``, ``?``, ``#`` or ``%``.
+    """
+    if isinstance(value, UUID):
+        return str(value)
+    if not isinstance(value, str):
+        # Reachable despite the annotation: users.sync() passes the "key" of a dict as is.
+        # A ValueError, as for every other value that cannot be sent: one error to catch.
+        kind = type(value).__name__  # type: ignore[unreachable]
+        msg = f"{name} must be a key or id string, got {kind} {value!r}."
+        raise ValueError(msg)  # noqa: TRY004
+    if value in _UNSENDABLE_SEGMENTS or not _UNSENDABLE_CHARACTERS.isdisjoint(value):
+        msg = (
+            f"{name} must not be empty, '.' or '..', nor have a '/', '?', '#' or '%', got "
+            f"{value!r}: it cannot be sent as one segment of the request's URL path. Pass "
+            f"the key or id as the API returns it, not percent-encoded."
+        )
+        raise ValueError(msg)
+    return quote(value, safe=_SEGMENT_SAFE)
 
 
 class ClientConfig(BaseModel):

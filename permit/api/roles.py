@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     AddRolePermissions,
@@ -64,8 +64,8 @@ class RolesApi(BasePermitApi):
             "", model=list[RoleRead], params=pagination_params(page, per_page)
         )
 
-    async def _get(self, role_key: str) -> RoleRead:
-        return await self.__roles.get(f"/{role_key}", model=RoleRead)
+    async def _get(self, role: str) -> RoleRead:
+        return await self.__roles.get(f"/{role}", model=RoleRead)
 
     @validate_arguments
     async def get(self, role_key: str) -> RoleRead:
@@ -81,10 +81,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(role_key)
+        return await self._get(role)
 
     @validate_arguments
     async def get_by_key(self, role_key: str) -> RoleRead:
@@ -102,10 +105,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(role_key)
+        return await self._get(role)
 
     @validate_arguments
     async def get_by_id(self, role_id: str) -> RoleRead:
@@ -123,10 +129,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_id, name="role_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(role_id)
+        return await self._get(role)
 
     @validate_arguments
     async def create(self, role_data: ModelInput[RoleCreate]) -> RoleRead:
@@ -162,10 +171,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__roles.patch(f"/{role_key}", model=RoleRead, json=role_data)
+        return await self.__roles.patch(f"/{role}", model=RoleRead, json=role_data)
 
     @validate_arguments
     async def delete(self, role_key: str) -> None:
@@ -178,10 +190,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__roles.delete(f"/{role_key}")
+        return await self.__roles.delete(f"/{role}")
 
     @validate_arguments
     async def assign_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
@@ -199,11 +214,14 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.post(
-            f"/{role_key}/permissions",
+            f"/{role}/permissions",
             model=RoleRead,
             json=AddRolePermissions(permissions=permissions),
         )
@@ -224,11 +242,14 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.delete(
-            f"/{role_key}/permissions",
+            f"/{role}/permissions",
             model=RoleRead,
             json=RemoveRolePermissions(permissions=permissions),
         )

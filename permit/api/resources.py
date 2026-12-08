@@ -10,7 +10,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import ResourceCreate, ResourceRead, ResourceReplace, ResourceUpdate
 from permit.utils.model_input import ModelInput
@@ -49,8 +49,8 @@ class ResourcesApi(BasePermitApi):
             params=pagination_params(page, per_page),
         )
 
-    async def _get(self, resource_key: str) -> ResourceRead:
-        return await self.__resources.get(f"/{resource_key}", model=ResourceRead)
+    async def _get(self, resource: str) -> ResourceRead:
+        return await self.__resources.get(f"/{resource}", model=ResourceRead)
 
     @validate_arguments
     async def get(self, resource_key: str) -> ResourceRead:
@@ -66,10 +66,13 @@ class ResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_key)
+        return await self._get(resource)
 
     @validate_arguments
     async def get_by_key(self, resource_key: str) -> ResourceRead:
@@ -87,10 +90,13 @@ class ResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_key)
+        return await self._get(resource)
 
     @validate_arguments
     async def get_by_id(self, resource_id: str) -> ResourceRead:
@@ -108,10 +114,13 @@ class ResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_id, name="resource_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_id)
+        return await self._get(resource)
 
     @validate_arguments
     async def create(self, resource_data: ModelInput[ResourceCreate]) -> ResourceRead:
@@ -149,11 +158,14 @@ class ResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__resources.patch(
-            f"/{resource_key}",
+            f"/{resource}",
             model=ResourceRead,
             json=resource_data,
         )
@@ -175,11 +187,14 @@ class ResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__resources.put(
-            f"/{resource_key}",
+            f"/{resource}",
             model=ResourceRead,
             json=resource_data,
         )
@@ -195,7 +210,10 @@ class ResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__resources.delete(f"/{resource_key}")
+        return await self.__resources.delete(f"/{resource}")

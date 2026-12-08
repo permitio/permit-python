@@ -268,7 +268,9 @@ await permit.check("alice", "edit", {"type": "document", "key": "readme", "tenan
 - Every method but `list()` and `create()` takes the group first, as `group_instance_key`:
   the group's instance id, `"<type>:<key>"` such as `"group:engineering"` or
   `"team:engineering"`, or the key alone (`"engineering"`), which finds only groups of the
-  `group` resource type. Pass keys as they are: the SDK percent-encodes them.
+  `group` resource type. Pass keys as they are: the SDK percent-encodes them. A key that is
+  empty, `.` or `..`, or has a `/`, `?`, `#` or `%`, raises `ValueError` before anything is
+  sent.
 - `assign_group("group:leads", {"group_instance_key": "engineering"})` makes the members of
   `leads` members of `engineering`, so they get the roles granted to `engineering`. The
   members of `engineering` get nothing from `leads`. `remove_group()` undoes it. Both groups
@@ -395,10 +397,10 @@ print([attribute.key for attribute in await attributes.list()])
 await attributes.delete("department")
 ```
 
-- `get()`, `update()` and `delete()` take the attribute's key or id. One with a character
-  other than an ASCII letter, a digit, `-` or `_` raises `ValueError` before anything is
-  sent. `update()` sends only the fields you set. Setting `description` to `None` clears
-  it; `type` cannot be cleared.
+- `get()`, `update()` and `delete()` take the attribute's key or id. One that is empty, `.`
+  or `..`, or has a `/`, `?`, `#` or `%`, raises `ValueError` before anything is sent.
+  `update()` sends only the fields you set. Setting `description` to `None` clears it;
+  `type` cannot be cleared.
 - The API keeps the users' attributes on the built-in `__user` resource, so the methods take
   and return the resource attribute models: `ResourceAttributeCreate`,
   `ResourceAttributeUpdate` and `ResourceAttributeRead`. `permit.api.resource_attributes`

@@ -11,7 +11,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import Field, validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     AccessRequestApproved,
@@ -68,9 +68,12 @@ class AccessRequestsApi(BasePermitApi):
     def __access_requests(
         self, elements_config_key: ScopeKey, user_key: ScopeKey, tenant_key: ScopeKey
     ) -> SimpleHttpClient:
+        element = path_segment(elements_config_key, name="elements_config_key")
+        user = path_segment(user_key, name="user_key")
+        tenant = path_segment(tenant_key, name="tenant_key")
         return self._build_http_client(
             f"/v2/facts/{self.config.api_context.project}/{self.config.api_context.environment}"
-            f"/access_requests/{elements_config_key}/user/{user_key}/tenant/{tenant_key}"
+            f"/access_requests/{element}/user/{user}/tenant/{tenant}"
         )
 
     async def __ensure_environment(self) -> None:
@@ -179,9 +182,10 @@ class AccessRequestsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+        access_request = path_segment(access_request_id, name="access_request_id")
         await self.__ensure_environment()
         return await self.__access_requests(elements_config_key, user_key, tenant_key).get(
-            f"/{access_request_id}", model=AccessRequestRead
+            f"/{access_request}", model=AccessRequestRead
         )
 
     @validate_arguments
@@ -274,9 +278,10 @@ class AccessRequestsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+        access_request = path_segment(access_request_id, name="access_request_id")
         await self.__ensure_environment()
         return await self.__access_requests(elements_config_key, user_key, tenant_key).put(
-            f"/{access_request_id}/approve", model=AccessRequestApproved, json=review
+            f"/{access_request}/approve", model=AccessRequestApproved, json=review
         )
 
     @validate_arguments
@@ -318,9 +323,10 @@ class AccessRequestsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+        access_request = path_segment(access_request_id, name="access_request_id")
         await self.__ensure_environment()
         return await self.__access_requests(elements_config_key, user_key, tenant_key).put(
-            f"/{access_request_id}/deny", model=AccessRequestDenied, json=review
+            f"/{access_request}/deny", model=AccessRequestDenied, json=review
         )
 
     @validate_arguments
@@ -357,9 +363,10 @@ class AccessRequestsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+        access_request = path_segment(access_request_id, name="access_request_id")
         await self.__ensure_environment()
         return await self.__access_requests(elements_config_key, user_key, tenant_key).put(
-            f"/{access_request_id}/cancel", model=AccessRequestCanceled
+            f"/{access_request}/cancel", model=AccessRequestCanceled
         )
 
     @validate_arguments
@@ -402,7 +409,8 @@ class AccessRequestsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+        access_request = path_segment(access_request_id, name="access_request_id")
         await self.__ensure_environment()
         return await self.__access_requests(elements_config_key, user_key, tenant_key).patch(
-            f"/{access_request_id}/reviewer", model=AccessRequestRead, json=reviewer
+            f"/{access_request}/reviewer", model=AccessRequestRead, json=reviewer
         )

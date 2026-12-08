@@ -10,7 +10,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     ElementsUserInviteApprove,
@@ -72,10 +72,13 @@ class UserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        user_invite = path_segment(user_invite_id, name="user_invite_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__user_invites.get(f"/{user_invite_id}", model=ElementsUserInviteRead)
+        return await self.__user_invites.get(f"/{user_invite}", model=ElementsUserInviteRead)
 
     @validate_arguments
     async def create(
@@ -126,11 +129,14 @@ class UserInvitesApi(BasePermitApi):
                 such invite exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        user_invite = path_segment(user_invite_id, name="user_invite_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__user_invites.patch(
-            f"/{user_invite_id}", model=ElementsUserInviteRead, json=user_invite_data
+            f"/{user_invite}", model=ElementsUserInviteRead, json=user_invite_data
         )
 
     @validate_arguments
@@ -147,10 +153,13 @@ class UserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        user_invite = path_segment(user_invite_id, name="user_invite_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        await self.__user_invites.delete(f"/{user_invite_id}")
+        await self.__user_invites.delete(f"/{user_invite}")
 
     @validate_arguments
     async def approve(
@@ -169,11 +178,14 @@ class UserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        user_invite = path_segment(user_invite_id, name="user_invite_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__user_invites.post(
-            f"/{user_invite_id}/approve",
+            f"/{user_invite}/approve",
             model=UserRead,
             json=approve_data,
         )

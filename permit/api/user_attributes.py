@@ -1,4 +1,3 @@
-import re
 from typing import TYPE_CHECKING
 
 from permit.utils.pydantic_version import PYDANTIC_VERSION
@@ -11,7 +10,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     ResourceAttributeCreate,
@@ -19,28 +18,6 @@ from permit.api.models import (
     ResourceAttributeUpdate,
 )
 from permit.utils.model_input import ModelInput
-
-# The characters the API allows in an attribute key (``ResourceAttributeCreate.key``), which
-# an attribute id, a UUID, is also made of.
-_ATTRIBUTE_KEY = re.compile(r"[A-Za-z0-9\-_]+")
-
-
-def _attribute_path(attribute_key: str) -> str:
-    """The path of the users' attribute ``attribute_key``, below their attributes' path.
-
-    Raises:
-        ValueError: If ``attribute_key`` has a character other than an ASCII letter, a digit,
-            ``-`` or ``_``, or is empty. Such a key would change the request: a ``?`` starts
-            its query, and a ``/`` or a dot segment reaches another route.
-    """
-    if _ATTRIBUTE_KEY.fullmatch(attribute_key) is None:
-        msg = (
-            "attribute_key must be the key or the id of an attribute defined on users, made "
-            f"of ASCII letters, digits, '-' and '_' only; got {attribute_key!r}. Pass the key "
-            "or id as the API returns it, not URL-encoded."
-        )
-        raise ValueError(msg)
-    return f"/{attribute_key}"
 
 
 class UserAttributesApi(BasePermitApi):
@@ -53,8 +30,8 @@ class UserAttributesApi(BasePermitApi):
     The API keeps the attributes of users on the built-in ``__user`` resource, so these
     methods take and return the resource attribute models. They always act on the users'
     attributes: they never send the API's ``resource_id`` query parameter, which would
-    select another resource, and an ``attribute_key`` with a character no attribute key or
-    id has, such as ``?`` or ``/``, raises ``ValueError`` before anything is sent.
+    select another resource, and an ``attribute_key`` that is empty, ``"."`` or ``".."``, or
+    has a ``/``, ``?``, ``#`` or ``%``, raises ``ValueError`` before anything is sent.
     ``permit.api.resource_attributes`` manages the attributes of the other resources.
 
     Every method needs an environment-level API key, or a project- or organization-level
@@ -112,13 +89,13 @@ class UserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
-                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        path = _attribute_path(attribute_key)
+        attribute = path_segment(attribute_key, name="attribute_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__attributes.get(path, model=ResourceAttributeRead)
+        return await self.__attributes.get(f"/{attribute}", model=ResourceAttributeRead)
 
     @validate_arguments
     async def create(
@@ -170,13 +147,15 @@ class UserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
-                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        path = _attribute_path(attribute_key)
+        attribute = path_segment(attribute_key, name="attribute_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__attributes.patch(path, model=ResourceAttributeRead, json=attribute_data)
+        return await self.__attributes.patch(
+            f"/{attribute}", model=ResourceAttributeRead, json=attribute_data
+        )
 
     @validate_arguments
     async def delete(self, attribute_key: str) -> None:
@@ -195,10 +174,10 @@ class UserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
-                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        path = _attribute_path(attribute_key)
+        attribute = path_segment(attribute_key, name="attribute_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        await self.__attributes.delete(path)
+        await self.__attributes.delete(f"/{attribute}")

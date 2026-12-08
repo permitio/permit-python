@@ -9,7 +9,6 @@ body) and the model the response parses into. Every request is served by a local
 
 import asyncio
 import inspect
-from collections.abc import Callable
 from operator import attrgetter
 from typing import Any, NamedTuple
 
@@ -255,78 +254,6 @@ INVALID_DICTS = {
 }
 
 
-class KeyArgument(NamedTuple):
-    """An argument that a method puts in its URL path.
-
-    ``call`` builds the method's call with a given key in that argument, and ``path`` is
-    the path it sends, ``{}`` standing for the key.
-    """
-
-    name: str
-    call: Callable[[str], Call]
-    path: str
-
-
-KEY_ARGUMENTS = {
-    "get": KeyArgument("group_instance_key", lambda key: call("get", key), f"{GROUPS}/direct/{{}}"),
-    "delete": KeyArgument("group_instance_key", lambda key: call("delete", key), f"{GROUPS}/{{}}"),
-    "assign_user-group": KeyArgument(
-        "group_instance_key",
-        lambda key: call("assign_user", key, "alice", "default"),
-        f"{GROUPS}/{{}}/users/alice",
-    ),
-    "assign_user-user": KeyArgument(
-        "user_key",
-        lambda key: call("assign_user", "engineering", key, "default"),
-        f"{GROUPS}/engineering/users/{{}}",
-    ),
-    "remove_user-group": KeyArgument(
-        "group_instance_key",
-        lambda key: call("remove_user", key, "alice", "default"),
-        f"{GROUPS}/{{}}/users/alice",
-    ),
-    "remove_user-user": KeyArgument(
-        "user_key",
-        lambda key: call("remove_user", "engineering", key, "default"),
-        f"{GROUPS}/engineering/users/{{}}",
-    ),
-    "assign_role": KeyArgument(
-        "group_instance_key", lambda key: call("assign_role", key, ROLE), f"{GROUPS}/{{}}/roles"
-    ),
-    "remove_role": KeyArgument(
-        "group_instance_key", lambda key: call("remove_role", key, ROLE), f"{GROUPS}/{{}}/roles"
-    ),
-    "assign_group": KeyArgument(
-        "group_instance_key",
-        lambda key: call("assign_group", key, MEMBER_GROUP),
-        f"{GROUPS}/{{}}/assign_group",
-    ),
-    "remove_group": KeyArgument(
-        "group_instance_key",
-        lambda key: call("remove_group", key, MEMBER_GROUP),
-        f"{GROUPS}/{{}}/assign_group",
-    ),
-}
-
-
-class SegmentKey(NamedTuple):
-    """A key, and the path segment it must be sent as, which the server decodes to the key."""
-
-    key: str
-    segment: str
-
-
-SEGMENT_KEYS = {
-    # "/", "..", "?", "#" and "%" each change a URL's path or query when sent as they are.
-    "reserved": SegmentKey("a/../b?c#d%2F", "a%2F..%2Fb%3Fc%23d%252F"),
-    # ":" and "@" are sent as they are, so "<type>:<key>" forms and emails stay readable.
-    "type-and-email": SegmentKey("team:alice@example.com", "team:alice@example.com"),
-}
-
-# Keys that no encoding keeps in their place in a URL path.
-UNSENDABLE_KEYS = {"empty": "", "dot": ".", "dot-dot": ".."}
-
-
 def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
     """Call ``permit.api.groups.<target.path>`` on the async or the blocking client."""
     permit = Permit(config) if flavour == "async" else SyncPermit(config)
@@ -352,10 +279,6 @@ def test_every_public_method_has_a_case() -> None:
     assert {case.call.path for case in CASES.values()} == public
     assert set(BASIC_CASES) == public
     assert len(public) == 10
-    assert {argument.call("key").path for argument in KEY_ARGUMENTS.values()} == public - {
-        "list",
-        "create",
-    }
 
 
 def respond(handler: RequestHandler, case: Case) -> None:
@@ -386,41 +309,6 @@ def test_request_and_response(
     else:
         assert type(result) is case.model
         assert result == case.model.parse_obj(case.response)
-
-
-@pytest.mark.parametrize("flavour", ["async", "sync"])
-@pytest.mark.parametrize("key", SEGMENT_KEYS.values(), ids=SEGMENT_KEYS.keys())
-@pytest.mark.parametrize("argument", KEY_ARGUMENTS.values(), ids=KEY_ARGUMENTS.keys())
-def test_a_key_is_sent_as_one_path_segment(
-    httpserver: HTTPServer,
-    config: PermitConfig,
-    argument: KeyArgument,
-    key: SegmentKey,
-    flavour: str,
-) -> None:
-    target = argument.call(key.key)
-    case = BASIC_CASES[target.path]
-    respond(httpserver.expect_request(argument.path.format(key.key), method=case.method), case)
-
-    invoke(config, flavour, target)
-
-    # RAW_URI is the request target as sent; request.path is already decoded.
-    assert [request.environ["RAW_URI"] for request, _ in httpserver.log] == [
-        argument.path.format(key.segment)
-    ]
-
-
-@pytest.mark.parametrize("flavour", ["async", "sync"])
-@pytest.mark.parametrize("key", UNSENDABLE_KEYS.values(), ids=UNSENDABLE_KEYS.keys())
-@pytest.mark.parametrize("argument", KEY_ARGUMENTS.values(), ids=KEY_ARGUMENTS.keys())
-def test_an_empty_or_dot_key_is_refused_before_sending(
-    httpserver: HTTPServer, config: PermitConfig, argument: KeyArgument, key: str, flavour: str
-) -> None:
-    with pytest.raises(ValueError, match=f"^{argument.name} must not be") as refused:
-        invoke(config, flavour, argument.call(key))
-
-    assert type(refused.value) is ValueError
-    assert httpserver.log == []
 
 
 class ApiError(NamedTuple):

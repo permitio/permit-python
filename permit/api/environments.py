@@ -11,7 +11,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, pagination_params
+from permit.api.base import BasePermitApi, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     APIKeyRead,
@@ -69,18 +69,21 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.get(
-            f"/v2/projects/{project_key}/envs",
+            f"/v2/projects/{project}/envs",
             model=list[EnvironmentRead],
             params=pagination_params(page, per_page),
         )
 
-    async def _get(self, project_key: str, environment_key: str) -> EnvironmentRead:
+    async def _get(self, project: str, environment: str) -> EnvironmentRead:
         return await self.__environments.get(
-            f"/v2/projects/{project_key}/envs/{environment_key}", model=EnvironmentRead
+            f"/v2/projects/{project}/envs/{environment}", model=EnvironmentRead
         )
 
     @validate_arguments
@@ -98,10 +101,14 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self._get(project_key, environment_key)
+        return await self._get(project, environment)
 
     @validate_arguments
     async def get_by_key(self, project_key: str, environment_key: str) -> EnvironmentRead:
@@ -120,10 +127,14 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self._get(project_key, environment_key)
+        return await self._get(project, environment)
 
     @validate_arguments
     async def get_by_id(self, project_id: str, environment_id: str) -> EnvironmentRead:
@@ -142,10 +153,14 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_id`` or ``environment_id`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_id, name="project_id")
+        environment = path_segment(environment_id, name="environment_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self._get(project_id, environment_id)
+        return await self._get(project, environment)
 
     @validate_arguments
     async def get_stats(self, project_key: str, environment_key: str) -> EnvironmentStats:
@@ -162,11 +177,15 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.get(
-            f"/v2/projects/{project_key}/envs/{environment_key}/stats",
+            f"/v2/projects/{project}/envs/{environment}/stats",
             model=EnvironmentStats,
         )
 
@@ -185,11 +204,15 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.get(
-            f"/v2/api-key/{project_key}/{environment_key}",
+            f"/v2/api-key/{project}/{environment}",
             model=APIKeyRead,
         )
 
@@ -210,11 +233,14 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.post(
-            f"/v2/projects/{project_key}/envs",
+            f"/v2/projects/{project}/envs",
             model=EnvironmentRead,
             json=environment_data,
         )
@@ -240,11 +266,15 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.patch(
-            f"/v2/projects/{project_key}/envs/{environment_key}",
+            f"/v2/projects/{project}/envs/{environment}",
             model=EnvironmentRead,
             json=environment_data,
         )
@@ -267,11 +297,15 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.post(
-            f"/v2/projects/{project_key}/envs/{environment_key}/copy",
+            f"/v2/projects/{project}/envs/{environment}/copy",
             model=EnvironmentRead,
             json=copy_params,
         )
@@ -319,13 +353,17 @@ class EnvironmentsApi(BasePermitApi):
                 a policy guard whose decision point cannot be reached. Nothing is copied
                 then.
             PermitContextError: If the API key is narrower than project level.
-            ValueError: If ``wait`` is negative, infinite or NaN. Nothing is sent then.
+            ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key`` or
+                ``environment_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         params = _wait_params(wait)
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.post(
-            f"/v2/projects/{project_key}/envs/{environment_key}/copy/async",
+            f"/v2/projects/{project}/envs/{environment}/copy/async",
             model=TaskResultEnvironmentRead,
             json=copy_params,
             params=params,
@@ -368,13 +406,18 @@ class EnvironmentsApi(BasePermitApi):
                 no copy task with this id was started from this environment, or its record
                 has expired.
             PermitContextError: If the API key is narrower than project level.
-            ValueError: If ``wait`` is negative, infinite or NaN. Nothing is sent then.
+            ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key``,
+                ``environment_key`` or ``task_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
+        task = path_segment(task_id, name="task_id")
         params = _wait_params(wait)
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__environments.get(
-            f"/v2/projects/{project_key}/envs/{environment_key}/copy/async/{task_id}/result",
+            f"/v2/projects/{project}/envs/{environment}/copy/async/{task}/result",
             model=TaskResultEnvironmentRead,
             params=params,
         )
@@ -391,9 +434,11 @@ class EnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
+        project = path_segment(project_key, name="project_key")
+        environment = path_segment(environment_key, name="environment_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
-        return await self.__environments.delete(
-            f"/v2/projects/{project_key}/envs/{environment_key}"
-        )
+        return await self.__environments.delete(f"/v2/projects/{project}/envs/{environment}")

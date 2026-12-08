@@ -1,5 +1,4 @@
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 
@@ -11,7 +10,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     GroupAddRole,
@@ -23,33 +22,6 @@ from permit.api.models import (
     PaginatedResultGroupReadSchema,
 )
 from permit.utils.model_input import ModelInput
-
-# Keys that no percent-encoding keeps in their place in a URL path: an empty key leaves an
-# empty segment, and URL parsers remove a "." or ".." segment, even a percent-encoded one.
-_UNSENDABLE_KEYS = frozenset({"", ".", ".."})
-
-
-def _path_segment(value: str, argument: str) -> str:
-    """Percent-encode ``value``, a key or id, as one URL path segment.
-
-    Every character but ASCII letters, digits, ``-._~``, ``:`` and ``@`` is percent-encoded,
-    so a ``/``, ``?``, ``#`` or ``%`` stays part of the key instead of changing the request's
-    path or query, and ``"<type>:<key>"`` forms and emails are sent as they are.
-
-    Args:
-        value: The key or id, as the caller passed it.
-        argument: The name of the method argument ``value`` came from, for the error message.
-
-    Raises:
-        ValueError: If ``value`` is empty, ``"."`` or ``".."``.
-    """
-    if value in _UNSENDABLE_KEYS:
-        msg = (
-            f"{argument} must not be empty, '.' or '..', got {value!r}: the request would go "
-            f"to another path. Pass the key or id of the object."
-        )
-        raise ValueError(msg)
-    return quote(value, safe=":@")
 
 
 class GroupsApi(BasePermitApi):
@@ -81,8 +53,8 @@ class GroupsApi(BasePermitApi):
       a group of any other resource type by its id or by the ``"<type>:<key>"`` form.
 
     Pass keys and ids as they are, not percent-encoded: the SDK encodes each one into a
-    single URL path segment. An empty key, ``"."`` or ``".."`` raises ``ValueError`` before
-    any request is sent.
+    single URL path segment. A key or id that is empty, ``"."`` or ``".."``, or has a ``/``,
+    ``?``, ``#`` or ``%``, raises ``ValueError`` before any request is sent.
     """
 
     @property
@@ -143,9 +115,10 @@ class GroupsApi(BasePermitApi):
                 such group exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.get(f"/direct/{group}", model=GroupReadSchema)
@@ -200,9 +173,10 @@ class GroupsApi(BasePermitApi):
                 such group exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         await self.__groups.delete(f"/{group}")
@@ -235,10 +209,11 @@ class GroupsApi(BasePermitApi):
                 group or the user does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``,
+                or has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
-        user = _path_segment(user_key, "user_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.put(
@@ -270,10 +245,11 @@ class GroupsApi(BasePermitApi):
                 group or the user does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``,
+                or has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
-        user = _path_segment(user_key, "user_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         await self.__groups.delete(
@@ -317,9 +293,10 @@ class GroupsApi(BasePermitApi):
                 instance is in another tenant than the group.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.post(f"/{group}/roles", model=GroupRead, json=role_data)
@@ -349,9 +326,10 @@ class GroupsApi(BasePermitApi):
                 group, the role or the resource instance does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         await self.__groups.delete(f"/{group}/roles", json=role_data)
@@ -390,9 +368,10 @@ class GroupsApi(BasePermitApi):
                 already members of the second this way.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.put(f"/{group}/assign_group", model=GroupRead, json=assignment)
@@ -423,9 +402,10 @@ class GroupsApi(BasePermitApi):
                 either group does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        group = _path_segment(group_instance_key, "group_instance_key")
+        group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         await self.__groups.delete(f"/{group}/assign_group", json=assignment)

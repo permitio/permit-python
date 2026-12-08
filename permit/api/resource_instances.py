@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     PaginatedResultResourceInstanceDetailedRead,
@@ -184,8 +184,8 @@ class ResourceInstancesApi(BasePermitApi):
             params=params,
         )
 
-    async def _get(self, instance_key: str) -> ResourceInstanceRead:
-        return await self.__resource_instances.get(f"/{instance_key}", model=ResourceInstanceRead)
+    async def _get(self, instance: str) -> ResourceInstanceRead:
+        return await self.__resource_instances.get(f"/{instance}", model=ResourceInstanceRead)
 
     @validate_arguments
     async def get(self, instance_key: str) -> ResourceInstanceRead:
@@ -207,10 +207,13 @@ class ResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        instance = path_segment(instance_key, name="instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(instance_key)
+        return await self._get(instance)
 
     @validate_arguments
     async def get_by_key(self, instance_key: str) -> ResourceInstanceRead:
@@ -234,10 +237,13 @@ class ResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        instance = path_segment(instance_key, name="instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(instance_key)
+        return await self._get(instance)
 
     @validate_arguments
     async def get_by_id(self, instance_id: str) -> ResourceInstanceRead:
@@ -259,10 +265,13 @@ class ResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        instance = path_segment(instance_id, name="instance_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(instance_id)
+        return await self._get(instance)
 
     @validate_arguments
     async def create(
@@ -314,11 +323,14 @@ class ResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        instance = path_segment(instance_key, name="instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__resource_instances.patch(
-            f"/{instance_key}",
+            f"/{instance}",
             model=ResourceInstanceRead,
             json=instance_data,
         )
@@ -344,10 +356,13 @@ class ResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#`` or ``%``. Nothing is sent then.
         """
+        instance = path_segment(instance_key, name="instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__resource_instances.delete(f"/{instance_key}")
+        return await self.__resource_instances.delete(f"/{instance}")
 
     @validate_arguments
     async def bulk_replace(

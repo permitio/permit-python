@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     PaginatedResultUserRead,
@@ -97,8 +97,8 @@ class UsersApi(BasePermitApi):
             params=pagination_params(page, per_page),
         )
 
-    async def _get(self, user_key: str) -> UserRead:
-        return await self.__users.get(f"/{user_key}", model=UserRead)
+    async def _get(self, user: str) -> UserRead:
+        return await self.__users.get(f"/{user}", model=UserRead)
 
     @validate_arguments
     async def get(self, user_key: str) -> UserRead:
@@ -118,10 +118,13 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(user_key)
+        return await self._get(user)
 
     @validate_arguments
     async def get_by_key(self, user_key: str) -> UserRead:
@@ -143,10 +146,13 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(user_key)
+        return await self._get(user)
 
     @validate_arguments
     async def get_by_id(self, user_id: str) -> UserRead:
@@ -168,10 +174,13 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        user = path_segment(user_id, name="user_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(user_id)
+        return await self._get(user)
 
     @validate_arguments
     async def create(self, user_data: ModelInput[UserCreate]) -> UserRead:
@@ -215,10 +224,13 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__users.patch(f"/{user_key}", model=UserRead, json=user_data)
+        return await self.__users.patch(f"/{user}", model=UserRead, json=user_data)
 
     @validate_arguments
     async def sync(self, user: _UserSyncInput) -> UserRead:
@@ -238,17 +250,20 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If the user's ``key`` is empty, ``"."`` or ``".."``, has a ``/``,
+                ``?``, ``#`` or ``%``, or, in a dict, is not a string. Nothing is sent then.
         """
-        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
-        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         if isinstance(user, dict):
             user_key = user.get("key")
             if user_key is None:
                 msg = "required 'key' in input dictionary"
                 raise KeyError(msg)
+            key = path_segment(user_key, name="user['key']")
         else:
-            user_key = user.key
-        return await self.__users.put(f"/{user_key}", model=UserRead, json=user)
+            key = path_segment(user.key, name="user.key")
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        return await self.__users.put(f"/{key}", model=UserRead, json=user)
 
     @validate_arguments
     async def delete(self, user_key: str) -> None:
@@ -265,10 +280,13 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
+                or ``%``. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__users.delete(f"/{user_key}")
+        return await self.__users.delete(f"/{user}")
 
     @validate_arguments
     async def bulk_create(self, users: ModelListInput[UserCreate]) -> UserCreateBulkOperationResult:
@@ -379,13 +397,16 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
-        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         # validate_arguments has already turned a dict argument into the model.
         assignment = cast("RoleAssignmentCreate", assignment)
+        user = path_segment(assignment.user, name="assignment.user")
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.post(
-            f"/{assignment.user}/roles",
+            f"/{user}/roles",
             model=RoleAssignmentRead,
             json=assignment.copy(exclude={"user"}),
         )
@@ -405,13 +426,16 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``unassignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#`` or ``%``. Nothing is sent then.
         """
-        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
-        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         # validate_arguments has already turned a dict argument into the model.
         unassignment = cast("RoleAssignmentRemove", unassignment)
+        user = path_segment(unassignment.user, name="unassignment.user")
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.delete(
-            f"/{unassignment.user}/roles",
+            f"/{user}/roles",
             json=unassignment.copy(exclude={"user"}),
         )
 

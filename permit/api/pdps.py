@@ -11,7 +11,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient
+from permit.api.base import BasePermitApi, SimpleHttpClient, path_segment
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import PDPDataRefreshRequest, PDPDataRefreshResponse
 
@@ -109,7 +109,10 @@ class PdpsApi(BasePermitApi):
                 with this id.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``pdp_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#`` or
+                ``%``. Nothing is sent then.
         """
+        pdp = path_segment(pdp_id, name="pdp_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         fields: dict[str, str | int] = {}
@@ -118,7 +121,7 @@ class PdpsApi(BasePermitApi):
         if shard_id is not None:
             fields["shard_id"] = shard_id
         return await self.__pdp_configs.post(
-            f"/{pdp_id}/refresh",
+            f"/{pdp}/refresh",
             model=PDPDataRefreshResponse,
             json=PDPDataRefreshRequest(**fields),
         )
