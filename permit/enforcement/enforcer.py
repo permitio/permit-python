@@ -3,7 +3,7 @@ import sys
 import time
 from http import HTTPStatus
 from pprint import pformat
-from typing import TYPE_CHECKING, Any, Union
+from typing import TYPE_CHECKING, Any, TypeVar, Union
 
 import aiohttp
 from aiohttp import ClientTimeout
@@ -30,11 +30,11 @@ from permit.utils.sync import SyncClass
 
 if TYPE_CHECKING:
     # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import parse_obj_as
+    from pydantic.v1 import ValidationError, parse_obj_as
 elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import parse_obj_as
+    from pydantic import ValidationError, parse_obj_as
 else:
-    from pydantic.v1 import parse_obj_as
+    from pydantic.v1 import ValidationError, parse_obj_as
 
 
 RESOURCE_DELIMITER = ":"
@@ -54,6 +54,22 @@ Action = str
 
 # A resource string is "type" or "type:key".
 _MAX_RESOURCE_STRING_PARTS = 2
+
+# How much of a PDP answer the SDK cannot read its log record and its error show.
+_SHOWN_ANSWER_LIMIT = 1000
+_DECISION = 'a JSON object whose "allow" is true or false'
+
+# Where the error for a 200 answer the SDK cannot read sends the operator to look.
+_CHECK_THE_PDP_URL = (
+    "Check that the PDP URL points at a Permit PDP, and that nothing in between, such as a "
+    "proxy, rewrites its answers."
+)
+_CHECK_THE_PDP_LOGS = (
+    "A container PDP older than 0.9.0 answers an empty decision list when its policy engine "
+    "gives no bulk result, for example before its policy has loaded. Check the PDP's logs."
+)
+
+_Parsed = TypeVar("_Parsed")
 
 
 async def read_error_body(response: aiohttp.ClientResponse) -> str:
@@ -85,6 +101,68 @@ async def _read_body_text(response: aiohttp.ClientResponse) -> str:
     except aiohttp.ClientError:
         return "<error body could not be read>"
     return text or "<empty error body>"
+
+
+def _shown_answer(text: str) -> str:
+    """``text`` with every API key replaced, then cut to ``_SHOWN_ANSWER_LIMIT`` characters.
+
+    Replaced before it is cut, so a key the cut would split is not shown in part.
+    """
+    text = sdk_logger.scrub(text)
+    if len(text) <= _SHOWN_ANSWER_LIMIT:
+        return text
+    return f"{text[:_SHOWN_ANSWER_LIMIT]}... ({len(text) - _SHOWN_ANSWER_LIMIT} more characters)"
+
+
+def _read_decision(answer: object) -> bool | None:
+    """Read one decision of the PDP: the ``allow`` of ``answer``.
+
+    True only for the JSON boolean true and False only for the JSON boolean false. Nothing
+    is coerced, and no default stands in for a missing ``allow``.
+
+    Returns:
+        The decision, or None when ``answer`` is not a JSON object whose ``allow`` is a
+            boolean.
+    """
+    if not isinstance(answer, dict):
+        return None
+    allow = answer.get("allow")
+    if allow is True or allow is False:
+        return allow
+    return None
+
+
+def _bulk_decisions(answer: object) -> object:
+    """The decision list of an ``/allowed/bulk`` answer, or None for an answer without one.
+
+    The PDP sends it as ``{"allow": [...]}``, or as ``{"result": {"allow": [...]}}``. A
+    top-level ``allow`` is the list whatever it holds.
+    """
+    if not isinstance(answer, dict):
+        return None
+    if "allow" in answer:
+        return answer["allow"]
+    result = answer.get("result")
+    return result.get("allow") if isinstance(result, dict) else None
+
+
+def _user_permissions(answer: object) -> dict[str, Any] | None:
+    """The permissions in a ``/user-permissions`` answer, or None for one of another shape.
+
+    The PDP sends the permissions object itself, or ``{"result": {"permissions": {...}}}``.
+    """
+    if isinstance(answer, dict) and "result" in answer:
+        result = answer["result"]
+        answer = result.get("permissions") if isinstance(result, dict) else None
+    return answer if isinstance(answer, dict) else None
+
+
+def _parsed(type_: type[_Parsed], answer: object) -> _Parsed | None:
+    """``answer`` parsed as ``type_``, or None when it does not have that shape."""
+    try:
+        return parse_obj_as(type_, answer)
+    except ValidationError:
+        return None
 
 
 class CheckQuery(TypedDict):
@@ -198,6 +276,54 @@ class Enforcer:
             timeout_config["timeout"] = ClientTimeout(total=self._config.pdp_timeout)
         return timeout_config
 
+    async def _unreadable_answer(
+        self,
+        method: str,
+        problem: str,
+        response: aiohttp.ClientResponse,
+        *,
+        hint: str = _CHECK_THE_PDP_URL,
+    ) -> PermitConnectionError:
+        """Log a 200 answer ``method`` cannot read at ERROR, and build the error to raise.
+
+        Args:
+            method: The method that sent the query, as in ``permit.check()``.
+            problem: What is wrong with the answer.
+            response: The PDP's response.
+            hint: Where the operator should look for the cause.
+
+        Returns:
+            The error. Its message and the log record show the body with every API key
+                replaced, cut to ``_SHOWN_ANSWER_LIMIT`` characters.
+        """
+        body = _shown_answer(await _read_body_text(response))
+        msg = (
+            f"{method} got status 200 from the PDP at {self._shown_pdp_url}, but {problem}, "
+            f"so the SDK cannot read an answer from it.\n"
+            f"Response body: {body}\n"
+            f"{hint}\n"
+            f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+        )
+        sdk_logger.error(msg)
+        return PermitConnectionError(msg)
+
+    async def _read_answer(self, method: str, response: aiohttp.ClientResponse) -> object:
+        """The JSON value of the PDP's 200 answer to ``method``'s query.
+
+        Raises:
+            PermitConnectionError: If the body is not JSON.
+        """
+        try:
+            return await response.json()
+        except aiohttp.ContentTypeError:
+            # The media type alone: a parameter of the header may echo the API key.
+            problem = f"the answer is labelled {response.content_type}, not JSON"
+        except ValueError:
+            problem = "the answer is not valid JSON"
+        # Raised after the `except` block: aiohttp's error keeps the request's headers, the
+        # API key among them, so it must not become this error's context.
+        raise await self._unreadable_answer(method, problem, response)
+
     async def authorized_users(
         self,
         action: Action,
@@ -218,7 +344,7 @@ class Enforcer:
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP answers with a body that is not an authorized-users result.
 
         Examples:
             ```python
@@ -288,7 +414,7 @@ class Enforcer:
                     )
                     raise PermitConnectionError(msg)
 
-                content: dict[str, Any] = await response.json()
+                content = await self._read_answer("permit.authorized_users()", response)
                 sdk_logger.debug(
                     lambda: (
                         f"permit.authorized_users() response:"
@@ -297,7 +423,13 @@ class Enforcer:
                         f"\nresponse data: {pformat(content, indent=2)}"
                     )
                 )
-                result: AuthorizedUsersResult = parse_obj_as(AuthorizedUsersResult, content)
+                result = _parsed(AuthorizedUsersResult, content)
+                if result is None:
+                    raise await self._unreadable_answer(
+                        "permit.authorized_users()",
+                        "the answer is not an authorized-users result",
+                        response,
+                    )
                 return result
         except aiohttp.ClientError as err:
             sdk_logger.error(
@@ -331,12 +463,13 @@ class Enforcer:
                 Defaults to None.
 
         Returns:
-            A list of booleans indicating whether the user is authorized for each
-                resource.
+            One boolean per query, in query order: True where the PDP answered
+                ``"allow": true``, and False where it answered ``"allow": false``.
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer does not hold one boolean ``allow`` per query. No
+                decision of the call is returned then.
 
         Examples:
             ```python
@@ -413,7 +546,7 @@ class Enforcer:
                     )
                     sdk_logger.error(msg)
                     raise PermitConnectionError(msg)
-                content: dict[str, Any] = await response.json()
+                content = await self._read_answer("permit.bulk_check()", response)
                 sdk_logger.debug(
                     lambda: (
                         f"permit.check() response:\n"
@@ -422,8 +555,7 @@ class Enforcer:
                         f"response data: {pformat(content, indent=2)}"
                     )
                 )
-                data = content.get("allow", content.get("result", {}).get("allow", []))
-                decisions: list[bool] = [bool(item.get("allow", False)) for item in data]
+                decisions = await self._read_bulk_decisions(content, len(request_body), response)
         except aiohttp.ClientError as err:
             msg = "error in permit.check({}):\n{}".format(
                 (
@@ -463,11 +595,13 @@ class Enforcer:
                 Defaults to None.
 
         Returns:
-            True if the user is authorized, False otherwise.
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``).
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer has no boolean ``allow``. Any other ``allow``, such as
+                ``"false"``, ``1`` or null, is not read as allowed or denied.
 
         Examples:
             ```python
@@ -538,7 +672,7 @@ class Enforcer:
                     )
                     raise PermitConnectionError(msg)
 
-                content: dict[str, Any] = await response.json()
+                content = await self._read_answer("permit.check()", response)
                 sdk_logger.debug(
                     lambda: (
                         f"permit.check() response:\n"
@@ -547,7 +681,11 @@ class Enforcer:
                         f"response data: {pformat(content, indent=2)}"
                     )
                 )
-                decision: bool = bool(content.get("allow", False))
+                decision = _read_decision(content)
+                if decision is None:
+                    raise await self._unreadable_answer(
+                        "permit.check()", f"the answer is not {_DECISION}", response
+                    )
                 return decision
         except aiohttp.ClientError as err:
             sdk_logger.error(
@@ -591,7 +729,8 @@ class Enforcer:
             The user's permissions per tenant and resource.
 
         Raises:
-            PermitConnectionError: If the PDP rejects the request or cannot be reached.
+            PermitConnectionError: If the PDP rejects the request, cannot be reached, or answers
+                with a body that is not a JSON object of permissions.
         """
         input_data: dict[str, Any] = {
             "user": {"key": user} if isinstance(user, str) else user,
@@ -617,12 +756,14 @@ class Enforcer:
                     )
                     raise PermitConnectionError(msg)
 
-                content = await response.json()
-                permissions: dict[str, Any] = (
-                    content.get("result", {}).get("permissions", {})
-                    if "result" in content
-                    else content
-                )
+                content = await self._read_answer("permit.get_user_permissions()", response)
+                permissions = _user_permissions(content)
+                if permissions is None:
+                    raise await self._unreadable_answer(
+                        "permit.get_user_permissions()",
+                        "the answer is not a JSON object of permissions",
+                        response,
+                    )
 
                 sdk_logger.debug(
                     lambda: (
@@ -673,7 +814,8 @@ class Enforcer:
 
         Raises:
             PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
-                other error status, or cannot be reached.
+                other error status, answers with a body that is not a JSON list of tenants, or
+                cannot be reached.
         """
         normalized_user: UserInput = (
             UserInput(key=user) if isinstance(user, str) else UserInput(**user)
@@ -703,7 +845,7 @@ class Enforcer:
                     )
                     raise PermitConnectionError(msg)
 
-                content = await response.json()
+                content = await self._read_answer("permit.get_user_tenants()", response)
                 sdk_logger.debug(
                     lambda: (
                         f"permit.get_user_tenants() response:\n"
@@ -711,7 +853,13 @@ class Enforcer:
                         f"response data: {pformat(content, indent=2)}"
                     )
                 )
-                tenants: list[TenantDetails] = parse_obj_as(list[TenantDetails], content)
+                tenants = _parsed(list[TenantDetails], content)
+                if tenants is None:
+                    raise await self._unreadable_answer(
+                        "permit.get_user_tenants()",
+                        "the answer is not a JSON list of tenants",
+                        response,
+                    )
                 return tenants
 
         except aiohttp.ClientError as err:
@@ -741,7 +889,12 @@ class Enforcer:
                 key, which is sent as the resource context of that check.
 
         Returns:
-            The subset of ``resources`` the user is authorized for, in input order.
+            The subset of ``resources`` the PDP answered ``"allow": true`` for, in input order.
+
+        Raises:
+            PermitConnectionError: If an error occurs while sending the request to the PDP, or
+                the PDP's answer does not hold one boolean ``allow`` per resource. No resource
+                is returned then.
         """
         requests: list[CheckQuery] = []
         for resource in resources:
@@ -760,12 +913,56 @@ class Enforcer:
             }
             requests.append(check_query)
 
-        results = await self.bulk_check(requests, context=context)
+        decisions = await self.bulk_check(requests, context=context)
         filtered_resources: list[dict[str, Any]] = []
-        for i, result in enumerate(results):
-            if result:
-                filtered_resources.append(resources[i])
+        for resource, decision in zip(resources, decisions, strict=True):
+            if decision is True:
+                filtered_resources.append(resource)
         return filtered_resources
+
+    async def _read_bulk_decisions(
+        self, answer: object, queries: int, response: aiohttp.ClientResponse
+    ) -> list[bool]:
+        """Read the decisions of an ``/allowed/bulk`` answer, one per query, in query order.
+
+        Raises:
+            PermitConnectionError: If the answer has no decision list, the list does not hold
+                one item per query, or an item is not a JSON object whose ``allow`` is a
+                boolean. No decision of the call is returned then.
+        """
+        items = _bulk_decisions(answer)
+        if not isinstance(items, list):
+            raise await self._unreadable_answer(
+                "permit.bulk_check()",
+                'the answer is not a JSON object with an "allow" list',
+                response,
+            )
+        if len(items) != queries:
+            if not items:
+                raise await self._unreadable_answer(
+                    "permit.bulk_check()",
+                    f"the answer's decision list is empty, not of length {queries} (one "
+                    f"decision per query)",
+                    response,
+                    hint=_CHECK_THE_PDP_LOGS,
+                )
+            raise await self._unreadable_answer(
+                "permit.bulk_check()",
+                f"the answer's decision list has length {len(items)}, not {queries} (one "
+                f"decision per query)",
+                response,
+            )
+        decisions: list[bool] = []
+        for position, item in enumerate(items, start=1):
+            decision = _read_decision(item)
+            if decision is None:
+                raise await self._unreadable_answer(
+                    "permit.bulk_check()",
+                    f"decision {position} of {queries} is not {_DECISION}",
+                    response,
+                )
+            decisions.append(decision)
+        return decisions
 
     def _normalize_resource(self, resource: ResourceInput) -> ResourceInput:
         normalized_resource: ResourceInput = resource.copy()

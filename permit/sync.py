@@ -190,12 +190,13 @@ class Permit(AsyncPermit):
                 Defaults to None.
 
         Returns:
-            A list of booleans indicating whether the user is authorized for each
-                resource.
+            One boolean per query, in query order: True where the PDP answered
+                ``"allow": true``, and False where it answered ``"allow": false``.
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer does not hold one boolean ``allow`` per query. No
+                decision of the call is returned then.
 
         Examples:
             ```python
@@ -240,11 +241,13 @@ class Permit(AsyncPermit):
                 Defaults to None.
 
         Returns:
-            True if the user is authorized, False otherwise.
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``).
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer has no boolean ``allow``. Any other ``allow``, such as
+                ``"false"``, ``1`` or null, is not read as allowed or denied.
 
         Examples:
             ```python
@@ -281,7 +284,7 @@ class Permit(AsyncPermit):
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP answers with a body that is not an authorized-users result.
 
         Examples:
             ```python
@@ -322,7 +325,8 @@ class Permit(AsyncPermit):
             User permissions per tenant
 
         Raises:
-            PermitConnectionError: If an error occurs while sending the request to the PDP
+            PermitConnectionError: If an error occurs while sending the request to the PDP, or
+                the PDP answers with a body that is not a JSON object of permissions
         """
         return self._enforcer.get_user_permissions(  # type: ignore[return-value]
             user, tenants, resources, resource_types, context
@@ -354,7 +358,8 @@ class Permit(AsyncPermit):
 
         Raises:
             PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
-                other error status, or cannot be reached.
+                other error status, answers with a body that is not a JSON list of tenants, or
+                cannot be reached.
 
         Examples:
             ```python
@@ -378,9 +383,12 @@ class Permit(AsyncPermit):
                 `type`, `key`, `context`, `attributes` and `tenant`.
 
         Returns:
-            The permitted subset of `resources`, in their original order
+            The subset of ``resources`` the PDP answered ``"allow": true`` for, in their
+                original order
 
         Raises:
-            PermitConnectionError: If an error occurs while sending the request to the PDP
+            PermitConnectionError: If an error occurs while sending the request to the PDP, or
+                the PDP's answer does not hold one boolean ``allow`` per resource. No resource
+                is returned then.
         """
         return self._enforcer.filter_objects(user, action, context, resources)  # type: ignore[return-value]

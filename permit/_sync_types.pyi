@@ -3097,7 +3097,7 @@ class SyncEnforcer:
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP answers with a body that is not an authorized-users result.
 
         Examples:
             ```python
@@ -3124,12 +3124,13 @@ class SyncEnforcer:
                 Defaults to None.
 
         Returns:
-            A list of booleans indicating whether the user is authorized for each
-                resource.
+            One boolean per query, in query order: True where the PDP answered
+                ``"allow": true``, and False where it answered ``"allow": false``.
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer does not hold one boolean ``allow`` per query. No
+                decision of the call is returned then.
 
         Examples:
             ```python
@@ -3168,11 +3169,13 @@ class SyncEnforcer:
                 Defaults to None.
 
         Returns:
-            True if the user is authorized, False otherwise.
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``).
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer has no boolean ``allow``. Any other ``allow``, such as
+                ``"false"``, ``1`` or null, is not read as allowed or denied.
 
         Examples:
             ```python
@@ -3211,7 +3214,8 @@ class SyncEnforcer:
             The user's permissions per tenant and resource.
 
         Raises:
-            PermitConnectionError: If the PDP rejects the request or cannot be reached.
+            PermitConnectionError: If the PDP rejects the request, cannot be reached, or answers
+                with a body that is not a JSON object of permissions.
         """
     def get_user_tenants(self, user: User, context: Context | None = None) -> list[TenantDetails]:
         """Get the tenants in which a user has a role, as the PDP knows them.
@@ -3237,7 +3241,8 @@ class SyncEnforcer:
 
         Raises:
             PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
-                other error status, or cannot be reached.
+                other error status, answers with a body that is not a JSON list of tenants, or
+                cannot be reached.
         """
     def filter_objects(
         self, user: User, action: Action, context: Context, resources: list[dict[str, Any]]
@@ -3252,7 +3257,12 @@ class SyncEnforcer:
                 key, which is sent as the resource context of that check.
 
         Returns:
-            The subset of ``resources`` the user is authorized for, in input order.
+            The subset of ``resources`` the PDP answered ``"allow": true`` for, in input order.
+
+        Raises:
+            PermitConnectionError: If an error occurs while sending the request to the PDP, or
+                the PDP's answer does not hold one boolean ``allow`` per resource. No resource
+                is returned then.
         """
 
 class SyncPdpRoleAssignmentsApi(BasePdpPermitApi):

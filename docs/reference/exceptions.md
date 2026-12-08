@@ -2,8 +2,8 @@
 
 The SDK's exceptions are `PermitError` subclasses. A call to the Permit REST API that the API
 answers with an error status raises a `PermitApiError` or one of its subclasses. An
-authorization query that cannot reach the PDP, or that the PDP answers with an error status,
-raises a `PermitConnectionError`.
+authorization query that cannot reach the PDP, that the PDP answers with an error status, or
+that it answers with a body the SDK cannot read, raises a `PermitConnectionError`.
 
 ::: permit.exceptions.PermitError
 

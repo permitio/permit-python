@@ -110,6 +110,21 @@ with Permit(token="<YOUR_API_KEY>") as permit:
   load balancer that places each request, such as an HTTP ingress or a service mesh proxy,
   is not affected.
 
+## Authorization decisions
+
+`check()` returns True only when the PDP answers `"allow": true`, and False only when it
+answers `"allow": false`. `bulk_check()` and `filter_objects()` read each decision the same
+way, and need one per query, in query order. A 200 answer that holds anything else raises
+`PermitConnectionError`, as an error status or an unreachable PDP does: an `allow` such as
+`"false"`, `1` or null, a missing `allow`, a body that is not a JSON object, or a decision list
+of the wrong length. It is never read as allowed, or as denied. That includes the empty
+decision list a container PDP older than 0.9.0 answers when its policy engine gives no bulk
+result, for example before its policy has loaded: `bulk_check()` and `filter_objects()` raise
+for it, and the error says to check the PDP's logs. `authorized_users()`,
+`get_user_permissions()` and `get_user_tenants()` raise it for an answer that does not have the
+shape they return. The SDK logs such an answer at ERROR, with every API key replaced, cut to
+1,000 characters.
+
 ## Groups
 
 `permit.api.groups` manages groups. A group is a resource instance, of the `group` resource

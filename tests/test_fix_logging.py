@@ -1068,6 +1068,33 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
     aiohttp lower-cases the Content-Type it puts in the message of the error it raises for
     an answer that isn't JSON, so the key, which has capital letters, is there in lower case.
     """
+    httpserver.expect_request(f"{USERS}/user-7", method="GET").respond_with_handler(
+        answer_with_the_key_in_the_content_type
+    )
+    # After the handler above: the first one registered for a request answers it.
+    serve(httpserver)
+    permit = Permit(make_config(httpserver, token=token))
+
+    with pytest.raises(PermitConnectionError) as caught:
+        await permit.api.users.get("user-7")
+
+    # The aiohttp error's text is in the message, the key replaced.
+    assert f"echo={REDACTED}" in str(caught.value)
+    assert_holds_no_key(caught.value)
+    # The key is replaced in the response headers the error keeps, so it is attached.
+    assert isinstance(caught.value.original_error, aiohttp.ContentTypeError)
+
+
+# A key read from a file may end with a space, which the echo drops.
+@pytest.mark.parametrize("token", [SENTINEL, f"{SENTINEL} "], ids=["key", "padded-key"])
+async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
+    httpserver: HTTPServer, token: str
+) -> None:
+    """The error names the answer's media type, without the header's parameters.
+
+    The SDK reads the answer itself rather than report aiohttp's error as a connection
+    failure (PER-17033), so no aiohttp error, and no request headers, go with it.
+    """
     for path in (
         "/allowed",
         "/allowed/bulk",
@@ -1078,11 +1105,6 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
         httpserver.expect_request(path, method="POST").respond_with_handler(
             answer_with_the_key_in_the_content_type
         )
-    httpserver.expect_request(f"{USERS}/user-7", method="GET").respond_with_handler(
-        answer_with_the_key_in_the_content_type
-    )
-    # After the handlers above: the first one registered for a request answers it.
-    serve(httpserver)
     permit = Permit(make_config(httpserver, token=token))
     sync_permit = SyncPermit(make_config(httpserver, token=token))
 
@@ -1092,7 +1114,6 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_permissions("user-1"),
         lambda: permit.get_user_tenants("user-1"),
-        lambda: permit.api.users.get("user-7"),
     ]
     raised: list[PermitConnectionError] = []
     for call in calls:
@@ -1103,12 +1124,12 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
         sync_permit.check("user-1", "read", "document")
     raised.append(caught.value)
 
+    assert len(raised) == 6
     for error in raised:
-        # The aiohttp error's text is in the message, the key replaced.
-        assert f"echo={REDACTED}" in str(error)
+        assert "the answer is labelled text/html, not JSON" in str(error)
+        assert "Response body: not json" in str(error)
         assert_holds_no_key(error)
-        # The key is replaced in the response headers the error keeps, so it is attached.
-        assert isinstance(error.original_error, aiohttp.ContentTypeError)
+        assert error.original_error is None
 
 
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
