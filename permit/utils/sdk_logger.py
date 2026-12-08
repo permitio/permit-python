@@ -1,3 +1,4 @@
+import re
 import threading
 from collections.abc import Callable
 from typing import TypeAlias
@@ -9,6 +10,15 @@ REDACTED = "[REDACTED]"
 # A secret shorter than this is not redacted: replacing a short value such as "token" in
 # every message would mangle the SDK's own text. Permit API keys are far longer.
 MIN_SECRET_LENGTH = 12
+# The user name and password of a URL in a text: from the "//" that starts the URL's
+# authority, after a ":" ("https://") or at the start of a word ("//host" after whitespace,
+# a quote, "(", "<", "[", "=" or ","), to the last "@" before its host. The search stops
+# only where a host can end ("/", "?", "#"), at whitespace and at a double quote, so a
+# password that holds any other character, unescaped, is replaced whole: brackets, a
+# backslash, or "[REDACTED]" where the API key was the user name or the password and was
+# replaced first. A "/" ends every search, so no two overlap, and the time grows linearly
+# with the length of the text. A password holding "/", "?" or "#" unescaped is not found.
+_URL_USERINFO = re.compile(r"""(?:(?<=:)|(?<![^\s"'(<=\[,]))//[^\s/?#"]*@""")
 # The package whose records loguru's logger.enable() and logger.disable() switch on and off.
 PACKAGE = "permit"
 
@@ -24,7 +34,8 @@ class SdkLogger:
     `logger.disable("permit")`, `logger.enable("permit")` and the application's sinks treat
     it as a record of that module. On the way, this drops records below the minimum
     severity. For a record loguru passes on, the message is then built, prefixed with the
-    label and has every registered API key replaced with `[REDACTED]`; for one it drops,
+    label and has every registered API key, and the user name and password of each URL in
+    it that `redact_url_userinfo` recognises, replaced with `[REDACTED]`; for one it drops,
     while the package is disabled or below every sink's level, none of that is done.
 
     Its settings are process-wide, like loguru's logger. Until `enable` is called, it
@@ -144,14 +155,16 @@ class SdkLogger:
         if label:
             text = f"[{label}] {text}"
         # After the label goes on, so a key in the label is replaced too.
-        return self.scrub(text)
+        return redact_url_userinfo(self.scrub(text))
 
 
 def without_userinfo(url: str) -> str:
     """`url` without a user name or password, which a proxy URL may carry.
 
     For a log line or an exception message: it never raises, and a URL it can't parse
-    comes back as `<invalid URL>`.
+    comes back as `<invalid URL>`. A URL whose password holds `/`, `?` or `#` unescaped,
+    where the parser ends the host, as in `http://user:pass/word@host`, comes back
+    unchanged, and so does one without `//`, as in `user:password@host:7766`.
     """
     try:
         parts = urlsplit(url)
@@ -160,6 +173,30 @@ def without_userinfo(url: str) -> str:
     if "@" not in parts.netloc:
         return url
     return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def redact_url_userinfo(text: str) -> str:
+    """`text` with the user name and password of its URLs replaced with `[REDACTED]`.
+
+    `https://user:password@host/path` becomes `https://[REDACTED]@host/path`, and so does a
+    URL without a scheme, `//user:password@host`, at the start of a word. The user name and
+    password are taken to be the text between `//` and the last `@` before the next `/`,
+    `?`, `#` (where a URL's host ends), whitespace or double quote. The SDK applies it to
+    every message it logs: a request's URL, aiohttp's error text and a response's body may
+    each hold a URL with credentials, such as a proxy URL given as `api_url` or `pdp`.
+
+    Two forms are not recognised and stay as written: a password that holds `/`, `?` or
+    `#` unescaped, as in `http://user:pass/word@host`, which cannot be told from a host
+    followed by a path that holds an email address; and a URL without `//`, as in
+    `user:password@host:7766`.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The text without the user name and password of any URL in it that it recognises.
+    """
+    return _URL_USERINFO.sub(f"//{REDACTED}@", text)
 
 
 sdk_logger = SdkLogger()

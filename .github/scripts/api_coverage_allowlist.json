@@ -1482,7 +1482,7 @@
       "request": "GET /probe",
       "status": "test-only",
       "ticket": "",
-      "reason": "A made-up route tests/test_offline_regressions.py uses to check how SimpleHttpClient handles success statuses; no SDK method calls it."
+      "reason": "A made-up route that offline tests of SimpleHttpClient send requests to, such as its success-status and request-logging tests; no SDK method calls it."
     }
   ]
 }

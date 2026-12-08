@@ -47,7 +47,8 @@ def configure_logger(config: PermitConfig) -> None:
 
     Whatever the settings, the API key in `config.token` is replaced with `[REDACTED]` in
     every message the SDK logs, in the messages and error bodies of the exceptions it
-    raises, and in the aiohttp objects those exceptions carry.
+    raises, and in the aiohttp objects those exceptions carry. So are the user name and
+    password of a URL in a message the SDK logs, except in the forms the README lists.
 
     `log.level` is a level name, in any case, or a loguru severity number. An unknown one
     does not fail client creation: the SDK logs a warning that names the value, once per

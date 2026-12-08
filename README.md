@@ -410,7 +410,21 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
     each frame (loguru's `diagnose=True`, error trackers that record local variables), where
     the key is in the client's options and its request headers. A key shorter than 12
     characters is not replaced. The client's start-up line shows `api_url` and `pdp` without
-    any user name or password in them.
+    their user name and password, within the limit the next item states.
+
+- The SDK also replaces the user name and password of a URL in the messages it logs with
+  `[REDACTED]`, as in `ftp://[REDACTED]@pdp.example.com/allowed`. A request's URL,
+  aiohttp's error text and a response the SDK logs can each hold one, such as a proxy URL
+  given as `api_url` or `pdp`. It takes them to be the text between `//` and the last `@`
+  before the next `/`, `?`, `#` (where a URL's host ends), whitespace or double quote. A
+  password that holds `/`, `?` or `#` as it is, not percent-encoded, is not recognised,
+  and neither are credentials in a URL without `//`: the start-up line and the error
+  records show them as written. The exceptions the SDK raises are not changed: their
+  messages and the aiohttp errors they carry show such a URL as aiohttp gave it.
+
+- Do not put a user name and password in `api_url` or `pdp`. The SDK cannot send them:
+  aiohttp refuses a well-formed `http` or `https` URL with credentials next to the SDK's
+  `Authorization` header, so every request raises `ValueError`.
 
 - `level` also takes a loguru severity number, such as `10` for DEBUG. An unknown name is
   warned about once per process.

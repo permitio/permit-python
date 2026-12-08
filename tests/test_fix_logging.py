@@ -19,6 +19,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import types
 from collections.abc import Callable, Iterator
@@ -37,10 +38,17 @@ from yarl import URL
 
 import permit.logger as permit_logger
 from permit import Permit, PermitConfig
+from permit.api.base import SimpleHttpClient
 from permit.enforcement.enforcer import CheckQuery
 from permit.exceptions import PermitApiError, PermitConnectionError, scrub_request_info
 from permit.sync import Permit as SyncPermit
-from permit.utils.sdk_logger import REDACTED, SdkLogger, sdk_logger, without_userinfo
+from permit.utils.sdk_logger import (
+    REDACTED,
+    SdkLogger,
+    redact_url_userinfo,
+    sdk_logger,
+    without_userinfo,
+)
 
 SENTINEL = "permit_key_SENTINEL_9f8e7d6c5b4a39281706f5e4d3c2b1a0"
 # The key as given and as aiohttp lower-cases it in some of its error messages.
@@ -931,6 +939,290 @@ def test_the_init_line_leaves_out_the_url_user_and_password(
     assert "proxy-password" not in record["message"]
     assert "proxy-user" not in record["message"]
     assert httpserver.url_for("").rstrip("/") in record["message"]
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("https://user:pw@host/path", f"https://{REDACTED}@host/path"),
+        (
+            "GET http://u:pw@host:7766/x, status: 200",
+            f"GET http://{REDACTED}@host:7766/x, status: 200",
+        ),
+        ("error:\nftp://u:pw@host/allowed", f"error:\nftp://{REDACTED}@host/allowed"),
+        ("HTTPS://U:PW@HOST", f"HTTPS://{REDACTED}@HOST"),
+        ("http://user@host", f"http://{REDACTED}@host"),
+        ("http://u:pw@[::1]:7766", f"http://{REDACTED}@[::1]:7766"),
+        ("http://u:pw@[::1/allowed", f"http://{REDACTED}@[::1/allowed"),
+        ("http://u:pw@/allowed", f"http://{REDACTED}@/allowed"),
+        # A password with an "@" it should have escaped: replaced up to the host.
+        ("http://u:p@ss@host/x", f"http://{REDACTED}@host/x"),
+        # Every character RFC 3986 lets a password hold unescaped.
+        ("http://u:a1-._~!$&'()*+,;=%40@host", f"http://{REDACTED}@host"),
+        ("URL('ftp://u:pw@host/x')", f"URL('ftp://{REDACTED}@host/x')"),
+        # The API key was the user name or the password and is already replaced.
+        (f"http://{REDACTED}:pw@host/x", f"http://{REDACTED}@host/x"),
+        (f"http://u:{REDACTED}@host/x", f"http://{REDACTED}@host/x"),
+        (
+            "a http://u:pw@h1/x and https://v:pw2@h2",
+            f"a http://{REDACTED}@h1/x and https://{REDACTED}@h2",
+        ),
+    ],
+)
+def test_redact_url_userinfo_replaces_the_user_name_and_password(text: str, shown: str) -> None:
+    assert redact_url_userinfo(text) == shown
+
+
+# What may come right before a URL without a scheme: the text's start, whitespace, a quote,
+# an opening bracket, "=" or ",".
+@pytest.mark.parametrize("before", ["", " ", "\n", "'", '"', "(", "<", "[", "=", ","])
+def test_redact_url_userinfo_replaces_them_in_a_url_without_a_scheme(before: str) -> None:
+    assert redact_url_userinfo(f"{before}//u:pw@host/x") == f"{before}//{REDACTED}@host/x"
+
+
+# A character where a URL's host can end, whitespace or a double quote ends the search for
+# the "@" before the host.
+@pytest.mark.parametrize("end", [" ", "\t", "\n", "/", "?", "#", '"'])
+def test_redact_url_userinfo_stops_at_the_end_of_the_authority(end: str) -> None:
+    text = f"http://host{end}alice@example.com"
+    assert redact_url_userinfo(text) == text
+
+
+# A password may hold, unescaped, a character a URL may not hold there: aiohttp's error text
+# shows the URL as it was given. The whole password is still replaced.
+@pytest.mark.parametrize("char", ["[", "]", "<", ">", "\\", "^", "`", "{", "|", "}"])
+def test_redact_url_userinfo_replaces_a_password_holding_any_other_character(char: str) -> None:
+    assert redact_url_userinfo(f"http://u:p{char}w@host/x") == f"http://{REDACTED}@host/x"
+
+
+# The limit the README states under Logging: a password holding "/", "?" or "#" unescaped,
+# where a URL's host ends, and a URL without "//" are not recognised and stay as written.
+@pytest.mark.parametrize(
+    "url", ["http://u:p/w@host", "http://u:p?w@host", "http://u:p#w@host", "u:pw@host:7766"]
+)
+@pytest.mark.parametrize("remove_credentials", [redact_url_userinfo, without_userinfo])
+def test_url_credentials_of_the_documented_limit_stay_as_written(
+    remove_credentials: Callable[[str], str], url: str
+) -> None:
+    assert remove_credentials(url) == url
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "http://host:7766/x",
+        "http://[::1]:7766/x",
+        "/v2/facts/p/e/users/alice@example.com",
+        # "//" inside a word is not the start of a URL.
+        "/v2/facts/p/e/users//alice@example.com",
+        "mailto:alice@example.com",
+        "{'url': 'http://host', 'email': 'alice@example.com'}",
+        '{"url":"http://host","email":"alice@example.com"}',
+        f"http://{REDACTED}@host",
+    ],
+)
+def test_redact_url_userinfo_leaves_text_without_url_credentials_as_it_is(text: str) -> None:
+    assert redact_url_userinfo(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("http://" + "a" * 100_000, id="long-authority-without-at"),
+        pytest.param(" //" + "a@" * 50_000, id="long-authority-with-ats"),
+        pytest.param("a:" * 100_000, id="many-colons"),
+        pytest.param(":" + "//a" * 70_000, id="many-slashes"),
+        pytest.param((" //" + "a" * 100) * 1_000, id="many-urls"),
+        pytest.param(" //" + REDACTED * 50_000, id="long-authority-of-redacted"),
+    ],
+)
+def test_redact_url_userinfo_takes_linear_time(text: str) -> None:
+    """A debug record may hold a large response, which a quadratic search would stall on.
+
+    Each text takes about 2 ms; a search that backtracks over every start of the run of
+    letters, as `[A-Za-z][A-Za-z0-9+.-]*://` does, takes about 5 s on the first one.
+    """
+    started = time.perf_counter()
+    redact_url_userinfo(text)
+    assert time.perf_counter() - started < 1
+
+
+# A user name and password in a URL, as a proxy URL may carry them (PER-16776).
+URL_USER = "proxy-user-4d2a"
+URL_PASSWORD = "proxy-password-8b3f"
+URL_CREDENTIALS = f"{URL_USER}:{URL_PASSWORD}@"
+
+
+async def call_the_pdp_the_api_and_the_pdp_api(permit: Permit) -> None:
+    """Send a check, a REST API request and a PDP API request, each of which fails."""
+    calls: list[Callable[[], object]] = [
+        lambda: permit.check("user-1", "read", "document"),
+        permit.api.users.list,
+        permit.pdp_api.role_assignments.list,
+    ]
+    for call in calls:
+        with pytest.raises((PermitConnectionError, ValueError)):
+            await resolved(call())
+
+
+def assert_url_credentials_not_logged(app_sinks: AppSinks) -> str:
+    """Check that no SDK record holds the URL's user name or password, and return the output."""
+    output = app_sinks.everything()
+    assert URL_USER not in output
+    assert URL_PASSWORD not in output
+    return output
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+async def test_url_credentials_in_api_url_and_pdp_are_not_logged(
+    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit]
+) -> None:
+    """With the client's Authorization header, aiohttp refuses to send a URL with credentials."""
+    url = httpserver.url_for("").rstrip("/").replace("://", f"://{URL_CREDENTIALS}")
+    config = PermitConfig(
+        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+    )
+
+    await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
+
+    output = assert_url_credentials_not_logged(app_sinks)
+    assert "Sending HTTP request: GET /v2/api-key/scope" in output
+    assert "Sending HTTP request: GET /local/role_assignments" in output
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        pytest.param(
+            f"ftp://{URL_CREDENTIALS}localhost:7766",
+            f"ftp://{REDACTED}@localhost:7766/allowed",
+            id="not-http",
+        ),
+        pytest.param(
+            f"http://{URL_CREDENTIALS}localhost:99999",
+            f"http://{REDACTED}@localhost:99999/allowed",
+            id="port-out-of-range",
+        ),
+        pytest.param(
+            f"http://{URL_CREDENTIALS}[::1",
+            f"http://{REDACTED}@[::1/allowed",
+            id="unclosed-ipv6-host",
+        ),
+        # A password holding characters a URL may not hold unescaped.
+        pytest.param(
+            f"ftp://{URL_USER}:{URL_PASSWORD}[x@localhost:7766",
+            f"ftp://{REDACTED}@localhost:7766/allowed",
+            id="password-with-a-bracket",
+        ),
+        pytest.param(
+            f"ftp://{URL_USER}:{URL_PASSWORD}\\x@localhost:7766",
+            f"ftp://{REDACTED}@localhost:7766/allowed",
+            id="password-with-a-backslash",
+        ),
+        pytest.param(
+            f"ftp://{URL_USER}:{URL_PASSWORD}[^x@localhost:7766",
+            f"ftp://{REDACTED}@localhost:7766/allowed",
+            id="password-with-a-bracket-and-a-caret",
+        ),
+    ],
+)
+async def test_url_credentials_in_an_aiohttp_error_are_not_logged(
+    app_sinks: AppSinks, client_class: type[Permit], url: str, shown: str
+) -> None:
+    """These URLs are rejected by aiohttp before it connects, with the URL as its error's text."""
+    config = PermitConfig(
+        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+    )
+
+    await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
+
+    assert_url_credentials_not_logged(app_sinks)
+    # The check's error record shows the URL it was sent to, with the credentials replaced.
+    [check_error] = [r for r in app_sinks.sdk_records() if "permit.check(" in r["message"]]
+    assert check_error["level"]["name"] == "ERROR"
+    assert shown in check_error["message"]
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize(
+    "credentials",
+    [
+        pytest.param(f"{SENTINEL}:{URL_PASSWORD}@", id="key-as-user-name"),
+        pytest.param(f"{URL_USER}:{SENTINEL}@", id="key-as-password"),
+    ],
+)
+async def test_url_credentials_holding_the_api_key_are_not_logged(
+    app_sinks: AppSinks, client_class: type[Permit], credentials: str
+) -> None:
+    """The key is replaced before the URL's credentials, which must still be replaced whole."""
+    url = f"ftp://{credentials}localhost:7766"
+    config = PermitConfig(
+        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+    )
+
+    await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
+
+    output = assert_url_credentials_not_logged(app_sinks)
+    for spelling in SENTINEL_SPELLINGS:
+        assert spelling not in output
+    [check_error] = [r for r in app_sinks.sdk_records() if "permit.check(" in r["message"]]
+    assert f"ftp://{REDACTED}@localhost:7766/allowed" in check_error["message"]
+
+
+def redirect_to_a_url_with_credentials(_: Request) -> Response:
+    """A redirect to a URL aiohttp does not follow, which its error's text then shows."""
+    location = f"ftp://{URL_CREDENTIALS}elsewhere.example/x"
+    return Response(status=302, headers={"Location": location})
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+async def test_url_credentials_in_a_redirect_location_are_not_logged(
+    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit]
+) -> None:
+    httpserver.expect_request("/v2/api-key/scope", method="GET").respond_with_json(
+        {"organization_id": ORG_ID, "project_id": PROJECT_ID, "environment_id": ENV_ID}
+    )
+    for path, method in ((USERS, "GET"), ("/allowed", "POST"), ("/local/role_assignments", "GET")):
+        httpserver.expect_request(path, method=method).respond_with_handler(
+            redirect_to_a_url_with_credentials
+        )
+
+    await call_the_pdp_the_api_and_the_pdp_api(
+        client_class(make_config(httpserver, enable=True, level="debug"))
+    )
+
+    output = assert_url_credentials_not_logged(app_sinks)
+    errors = [r for r in app_sinks.sdk_records() if r["level"]["name"] == "ERROR"]
+    assert len(errors) == 3
+    for record in errors:
+        assert f"ftp://{REDACTED}@elsewhere.example/x" in record["message"]
+    assert SENTINEL not in output
+
+
+@pytest.mark.parametrize("scheme", [pytest.param("http:", id="http"), pytest.param("", id="none")])
+async def test_the_request_lines_of_a_url_with_credentials_leave_them_out(
+    httpserver: HTTPServer, app_sinks: AppSinks, scheme: str
+) -> None:
+    """A SimpleHttpClient whose base_url is a whole URL logs that URL with each request.
+
+    aiohttp sends a URL without a scheme, such as //host/path, over HTTP.
+    """
+    httpserver.expect_request("/probe", method="GET").respond_with_json({"ok": True})
+    server = httpserver.url_for("").rstrip("/").replace("http://", f"{scheme}//{URL_CREDENTIALS}")
+    client = SimpleHttpClient({"headers": {}}, base_url=server)
+
+    assert await client.get("/probe", model=dict) == {"ok": True}
+
+    # aiohttp sent the URL's credentials, as basic auth.
+    [(request, _)] = httpserver.log
+    assert request.authorization is not None
+    assert request.authorization.username == URL_USER
+    output = assert_url_credentials_not_logged(app_sinks)
+    shown = httpserver.url_for("/probe").replace("http://", f"{scheme}//{REDACTED}@")
+    assert f"Sending HTTP request: GET {shown}" in output
+    assert f"Received HTTP response: GET {shown}, status: 200" in output
 
 
 def test_wait_for_sync_runs_a_subclass_s_own_setup(httpserver: HTTPServer) -> None:

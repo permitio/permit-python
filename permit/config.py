@@ -27,7 +27,8 @@ class LoggerConfig(BaseModel):
     with `[REDACTED]` in the messages it logs, in the messages and error bodies of the
     exceptions it raises, and in the aiohttp objects those exceptions carry; the README
     lists what it does not cover. The client's start-up line logs `api_url` and `pdp`
-    without a user name or password.
+    without a user name or password, and the other messages it logs have those of a URL
+    replaced with `[REDACTED]`; the README lists the forms of URL that neither recognises.
     """
 
     enable: bool = Field(
