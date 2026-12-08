@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import json as json_module
 import sys
@@ -83,6 +84,16 @@ class PermitConnectionError(_PermitException):
     silently breaks every consumer whose handler is `except PermitException` --
     a connection blip would stop being caught and become an unhandled crash.
     That breaking change waits for permit 4.0, which removes `PermitException`.
+
+    A request that runs out of `api_timeout` or `pdp_timeout` raises one that is an
+    `asyncio.TimeoutError` too, as the bare timeout that such a request raised before 3.1.0
+    was, so a handler written for that still catches it.
+
+    Attributes:
+        original_error: The aiohttp error behind this one, which is also its cause. None
+            when there is none: a PDP answer the SDK could not use, or a request that ran
+            out of its timeout, whose `asyncio.TimeoutError` is the cause only. To tell a
+            timeout apart, test `isinstance(error.__cause__, asyncio.TimeoutError)`.
     """
 
     def __init__(
@@ -101,11 +112,25 @@ class PermitConnectionError(_PermitException):
         if error is not None and not scrub_request_info(error, handled=handled):
             # Fail closed: an error the key could not be removed from is not attached.
             # The SDK raises this exception `from original_error`, so it is not the
-            # cause either.
-            error = aiohttp.ClientError(
+            # cause either. A timeout's stand-in is a timeout too, so the cause still
+            # tells a timeout apart.
+            stand_in = (
+                aiohttp.ServerTimeoutError
+                if isinstance(error, asyncio.TimeoutError)
+                else aiohttp.ClientError
+            )
+            error = stand_in(
                 f"{type(error).__name__}, not attached: the API key could not be removed from it"
             )
         self.original_error = error
+
+
+class _PermitTimeoutError(PermitConnectionError, asyncio.TimeoutError):
+    """A request ran out of its total timeout: ``api_timeout``, ``pdp_timeout`` or aiohttp's.
+
+    It is an ``asyncio.TimeoutError`` too, as the bare timeout that such a request raised
+    before 3.1.0 was, so a handler written for that still catches it.
+    """
 
 
 class PermitContextError(PermitError):
@@ -513,7 +538,8 @@ def scrub_request_info(holder: object, *, handled: BaseException | None = None) 
     parsed HTTP message.
 
     Args:
-        holder: An aiohttp response or client error.
+        holder: An aiohttp response or client error, or the ``asyncio.TimeoutError`` of a
+            request that ran out of time.
         handled: The exception the application was handling when it called the SDK.
 
     Returns:
@@ -669,6 +695,59 @@ def handle_client_error(
         raise error from error.original_error
 
     return wrapped
+
+
+def _timed_out_after(
+    timeout: aiohttp.ClientTimeout | float | None, session_timeout: aiohttp.ClientTimeout
+) -> str:
+    """How an error message says that a request ran out of its total timeout.
+
+    Args:
+        timeout: The request's own timeout, if it was sent with one: an
+            ``aiohttp.ClientTimeout``, or a number of seconds, which aiohttp takes too.
+        session_timeout: The timeout of the session that sent it, which applies otherwise:
+            aiohttp's default, since the SDK's sessions set none.
+
+    Returns:
+        "timed out after 5 s", or "timed out after 300 s, aiohttp's default timeout".
+    """
+    if timeout is None:
+        total, suffix = session_timeout.total, ", aiohttp's default timeout"
+    elif isinstance(timeout, aiohttp.ClientTimeout):
+        total, suffix = timeout.total, ""
+    else:
+        total, suffix = timeout, ""
+    if total is None:
+        return "timed out"
+    return f"timed out after {total:g} s{suffix}"
+
+
+def _request_timed_out(
+    message: str, timeout: asyncio.TimeoutError, *, handled: BaseException | None
+) -> tuple[PermitConnectionError, asyncio.TimeoutError]:
+    """Log ``message`` at ERROR, and build the error for a request that ran out of time.
+
+    When a request's total timeout runs out, aiohttp raises a bare ``asyncio.TimeoutError``,
+    which is not an ``aiohttp.ClientError``.
+
+    Args:
+        message: Which request timed out, after how long, and what to do about it.
+        timeout: The timeout aiohttp raised.
+        handled: The exception the application was handling when it called the SDK.
+
+    Returns:
+        The ``PermitConnectionError`` to raise, which is an ``asyncio.TimeoutError`` too, and
+            the exception to raise it from: ``timeout``, with the API key removed from it and
+            from what is chained under it as from an aiohttp error (see
+            ``scrub_request_info``), or, if the key could not be removed, a plain
+            ``asyncio.TimeoutError`` that says so in its place.
+    """
+    sdk_logger.error(message)
+    if not scrub_request_info(timeout, handled=handled):
+        timeout = asyncio.TimeoutError(
+            f"{type(timeout).__name__}, not attached: the API key could not be removed from it"
+        )
+    return _PermitTimeoutError(message), timeout
 
 
 def _getattr(name: str) -> object:

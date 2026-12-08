@@ -350,7 +350,7 @@ async def test_a_request_slower_than_its_timeout_fails(
     setattr(config, timeout_setting, 1)
     client = Permit(config)
 
-    with pytest.raises(asyncio.TimeoutError):
+    with pytest.raises(PermitConnectionError, match="timed out after 1 s"):
         await call(client)
 
 
@@ -530,7 +530,7 @@ async def test_a_query_sent_again_gets_only_the_time_left_of_its_timeout() -> No
         client = Permit(config)
 
         started = time.monotonic()
-        with pytest.raises(asyncio.TimeoutError):
+        with pytest.raises(PermitConnectionError, match="timed out after 1 s"):
             await check(client)
         elapsed = time.monotonic() - started
         await client.close()

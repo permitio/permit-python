@@ -454,12 +454,12 @@ def test_an_error_keeps_its_type_and_traceback(permit: SyncPermit) -> None:
 
 
 def test_a_timeout_keeps_its_traceback_and_cause(server: KeepAliveServer) -> None:
-    """On Python 3.11 and 3.12, asyncio would hand the caller a bare copy of the TimeoutError."""
+    """The error of a query that timed out reaches the caller with its traceback and cause."""
     server.respond("/allowed", {"allow": True}, delay=1.5)
     config = offline_config(server.url)
     config.pdp_timeout = 1
 
-    with SyncPermit(config) as client, pytest.raises(asyncio.TimeoutError) as caught:
+    with SyncPermit(config) as client, pytest.raises(PermitConnectionError) as caught:
         check(client)
 
     frames = [
@@ -468,7 +468,10 @@ def test_a_timeout_keeps_its_traceback_and_cause(server: KeepAliveServer) -> Non
     ]
     assert ("enforcer.py", "check") in frames
     assert (Path(__file__).name, test_a_timeout_keeps_its_traceback_and_cause.__name__) in frames
-    assert caught.value.__cause__ is not None
+    timeout = caught.value.__cause__
+    assert isinstance(timeout, asyncio.TimeoutError)
+    assert timeout.__traceback__ is not None
+    assert timeout.__cause__ is not None
 
 
 def test_a_client_whose_call_raised_is_freed_by_reference_counting(server: KeepAliveServer) -> None:
@@ -945,6 +948,10 @@ class Probe(metaclass=SyncClass):
     async def old_fetch(self) -> None:
         await asyncio.sleep(0)
 
+    async def time_out(self) -> None:
+        await asyncio.sleep(0)
+        raise asyncio.TimeoutError from LookupError("the cause")
+
 
 def blocking(method: Callable[[], object]) -> object:
     """Call a method of `Probe`, whose methods mypy sees as returning coroutines."""
@@ -1082,6 +1089,23 @@ def test_an_object_bound_to_no_client_runs_each_call_in_a_loop_of_its_own() -> N
 
     assert first is threading.current_thread()
     assert second is threading.current_thread()
+
+
+def test_a_timeout_error_keeps_its_traceback_and_cause(probe: Probe) -> None:
+    """On Python 3.11 and 3.12, asyncio would hand the caller a bare copy of the TimeoutError."""
+    with pytest.raises(asyncio.TimeoutError) as caught:
+        blocking(probe.time_out)
+
+    frames = [
+        (Path(frame.filename).name, frame.name)
+        for frame in traceback.extract_tb(caught.value.__traceback__)
+    ]
+    assert (Path(__file__).name, Probe.time_out.__name__) in frames
+    assert (
+        Path(__file__).name,
+        test_a_timeout_error_keeps_its_traceback_and_cause.__name__,
+    ) in frames
+    assert isinstance(caught.value.__cause__, LookupError)
 
 
 def test_the_caller_context_reaches_the_call(probe: Probe) -> None:

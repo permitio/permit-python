@@ -110,11 +110,17 @@ class PermitConfig(BaseModel):
     )
     api_timeout: int | None = Field(
         default=None,
-        description="The timeout in seconds for requests to the Permit REST API.",
+        description="The timeout in seconds for requests to the Permit REST API, and for the "
+        "facts requests sent through the PDP: from the start of a request to the end of its "
+        "answer. A request that takes longer raises PermitConnectionError. None leaves "
+        "aiohttp's default of 300 seconds.",
     )
     pdp_timeout: int | None = Field(
         default=None,
-        description="The timeout in seconds for requests to the PDP.",
+        description="The timeout in seconds for requests to the PDP, its decision queries and "
+        "permit.pdp_api: from the start of a request to the end of its answer. A request that "
+        "takes longer raises PermitConnectionError. None leaves aiohttp's default of 300 "
+        "seconds.",
     )
     proxy_facts_via_pdp: bool = Field(
         default=False,

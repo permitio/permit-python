@@ -313,6 +313,7 @@ NOT_EXPORTED = {
         "TypeVar",
         "ValidationError",
         "aiohttp",
+        "asyncio",
         "cast",
         "deprecated",
         "functools",

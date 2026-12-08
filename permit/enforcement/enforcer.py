@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sys
 import time
@@ -16,7 +17,7 @@ from permit.enforcement.interfaces import (
     TenantDetails,
     UserInput,
 )
-from permit.exceptions import PermitConnectionError
+from permit.exceptions import PermitConnectionError, _request_timed_out, _timed_out_after
 
 # Re-exported: this module defined the link before the module that now does.
 from permit.utils.cloud_pdp import SETUP_PDP_DOCS_LINK as SETUP_PDP_DOCS_LINK
@@ -307,6 +308,38 @@ class Enforcer:
         sdk_logger.error(msg)
         return PermitConnectionError(msg)
 
+    def _timed_out(
+        self,
+        method: str,
+        path: str,
+        timeout: asyncio.TimeoutError,
+        *,
+        session: aiohttp.ClientSession,
+        handled: BaseException | None,
+    ) -> tuple[PermitConnectionError, asyncio.TimeoutError]:
+        """Log a query that ran out of time at ERROR, and build the error to raise.
+
+        Args:
+            method: The method that sent the query, as in ``permit.check()``.
+            path: The PDP route the query was sent to, as in ``/allowed``.
+            timeout: The timeout aiohttp raised.
+            session: The session that sent the query, whose timeout applies when
+                ``pdp_timeout`` is not set.
+            handled: The exception the application was handling when it called the SDK.
+
+        Returns:
+            The error, and the exception to raise it from (see ``_request_timed_out``).
+        """
+        timed_out = _timed_out_after(self._timeout_config.get("timeout"), session.timeout)
+        msg = (
+            f"{method} {timed_out} waiting for the PDP to answer POST "
+            f"{self._shown_pdp_url}{path}.\n"
+            f"Check that the PDP is running at {self._shown_pdp_url} and accepting requests, "
+            f"or give it longer with pdp_timeout.\n"
+            f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+        )
+        return _request_timed_out(msg, timeout, handled=handled)
+
     async def _read_answer(self, method: str, response: aiohttp.ClientResponse) -> object:
         """The JSON value of the PDP's 200 answer to ``method``'s query.
 
@@ -443,9 +476,18 @@ class Enforcer:
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
-        # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+            cause: BaseException | None = error.original_error
+        except asyncio.TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.authorized_users()",
+                "/authorized_users",
+                timeout_error,
+                session=session,
+                handled=handled,
+            )
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
 
     async def bulk_check(
         self,
@@ -572,11 +614,20 @@ class Enforcer:
             )
             sdk_logger.error(msg)
             error = PermitConnectionError(msg, error=err, handled=handled)
+            cause: BaseException | None = error.original_error
+        except asyncio.TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.bulk_check()",
+                "/allowed/bulk",
+                timeout_error,
+                session=session,
+                handled=handled,
+            )
         else:
             return decisions
-        # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
 
     async def check(
         self,
@@ -701,9 +752,14 @@ class Enforcer:
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
-        # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+            cause: BaseException | None = error.original_error
+        except asyncio.TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.check()", "/allowed", timeout_error, session=session, handled=handled
+            )
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
 
     async def get_user_permissions(
         self,
@@ -784,9 +840,18 @@ class Enforcer:
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
-        # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+            cause: BaseException | None = error.original_error
+        except asyncio.TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.get_user_permissions()",
+                "/user-permissions",
+                timeout_error,
+                session=session,
+                handled=handled,
+            )
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
 
     async def get_user_tenants(
         self, user: User, context: Context | None = None
@@ -872,9 +937,18 @@ class Enforcer:
                 f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
-        # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+            cause: BaseException | None = error.original_error
+        except asyncio.TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.get_user_tenants()",
+                "/user-tenants",
+                timeout_error,
+                session=session,
+                handled=handled,
+            )
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
 
     async def filter_objects(
         self, user: User, action: Action, context: Context, resources: list[dict[str, Any]]

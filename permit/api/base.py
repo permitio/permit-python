@@ -1,5 +1,8 @@
+import asyncio
+import sys
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
+import aiohttp
 from aiohttp import ClientResponse, ClientTimeout
 from multidict import CIMultiDict
 from yarl import URL
@@ -12,7 +15,7 @@ from permit.utils.cloud_pdp import (
 )
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import sdk_logger
+from permit.utils.sdk_logger import sdk_logger, without_userinfo
 
 if TYPE_CHECKING:
     # The v1 API is what runs under either pydantic major, so type-check against it.
@@ -28,6 +31,8 @@ from permit.config import PermitConfig
 from permit.exceptions import (
     PermitApiError,
     PermitContextError,
+    _request_timed_out,
+    _timed_out_after,
     handle_api_error,
     handle_client_error,
 )
@@ -104,7 +109,9 @@ class SimpleHttpClient:
             ``aiohttp.ClientTimeout``.
         base_url: The endpoint's path, put before the URL of every request.
         timeout: The total timeout of each request in seconds, in place of
-            ``client_config["timeout"]``.
+            ``client_config["timeout"]``. Without either, aiohttp's default applies. A request
+            that takes longer raises a ``PermitConnectionError`` that names the request and
+            the timeout, chained from aiohttp's ``asyncio.TimeoutError``.
         sessions: The sessions to send the requests through. Without them, the client has
             sessions of its own, which use aiohttp's default TLS settings: Python's default
             certificate store.
@@ -222,18 +229,70 @@ class SimpleHttpClient:
 
         return cast("dict[str, Any] | list[Any]", jsonable_encoder(json, exclude_unset=True))
 
-    @handle_client_error
-    async def get(self, url: str, model: type[TModel], **kwargs: Any) -> TModel:
-        """Send a GET request and parse the JSON response into `model`."""
+    async def _send(
+        self,
+        method: str,
+        url: str,
+        options: dict[str, Any],
+        *,
+        json: BaseModel | dict[str, Any] | list[Any] | None = None,
+        read_answer: bool = True,
+    ) -> object:
+        """Send a request to ``url``, after the client's endpoint path, and read its answer.
+
+        Args:
+            method: The HTTP method.
+            url: The URL fragment, put after the client's endpoint path.
+            options: The request's own aiohttp options, over the client's (see
+                ``_request_options``).
+            json: The request body.
+            read_answer: Whether to read the answer's JSON body. When False, the body is
+                left unread.
+
+        Returns:
+            The answer's decoded JSON body, or None when ``read_answer`` is False.
+
+        Raises:
+            PermitConnectionError: If the request takes longer than its total timeout.
+            PermitApiError: If the answer has an error status.
+            aiohttp.ClientError: If the request fails otherwise, which ``handle_client_error``
+                raises as a ``PermitConnectionError``.
+        """
+        handled = sys.exc_info()[1]  # the application's, if any: left as it is
         url = f"{self._base_url}{url}"
         target = self._request_url(url)
         client = await self._sessions.current()
-        self._log_request(url, "GET")
-        async with client.get(target, **self._request_options(kwargs)) as response:
-            await self._raise_for_status(response)
-            self._log_response(url, "GET", response.status)
-            data = await response.json()
-            return parse_obj_as(model, data)
+        request_options = self._request_options(options)
+        if json is not None:
+            request_options["json"] = self._prepare_json(json)
+        self._log_request(url, method)
+        try:
+            async with client.request(method, target, **request_options) as response:
+                await self._raise_for_status(response)
+                self._log_response(url, method, response.status)
+                return await response.json() if read_answer else None
+        except aiohttp.ClientError:
+            # Before the timeout below: aiohttp's own timeout errors, such as a
+            # ConnectionTimeoutError, are asyncio.TimeoutErrors too.
+            raise
+        except asyncio.TimeoutError as err:
+            timed_out = _timed_out_after(request_options.get("timeout"), client.timeout)
+            message = (
+                f"The request {method} {without_userinfo(str(target))} {timed_out} before its "
+                f"answer was complete.\n"
+                f"Check that the server is reachable and answering. To give it longer, raise "
+                f"the timeout in PermitConfig: api_timeout for the Permit API and the facts "
+                f"requests sent through the PDP, pdp_timeout for permit.pdp_api."
+            )
+            error, cause = _request_timed_out(message, err, handled=handled)
+        # Raised after the `except` block, so the timeout isn't its context when it isn't
+        # attached.
+        raise error from cause
+
+    @handle_client_error
+    async def get(self, url: str, model: type[TModel], **kwargs: Any) -> TModel:
+        """Send a GET request and parse the JSON response into `model`."""
+        return parse_obj_as(model, await self._send("GET", url, kwargs))
 
     @handle_client_error
     async def post(
@@ -244,17 +303,7 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel:
         """Send a POST request with a JSON body and parse the JSON response into `model`."""
-        url = f"{self._base_url}{url}"
-        target = self._request_url(url)
-        client = await self._sessions.current()
-        self._log_request(url, "POST")
-        async with client.post(
-            target, json=self._prepare_json(json), **self._request_options(kwargs)
-        ) as response:
-            await self._raise_for_status(response)
-            self._log_response(url, "POST", response.status)
-            data = await response.json()
-            return parse_obj_as(model, data)
+        return parse_obj_as(model, await self._send("POST", url, kwargs, json=json))
 
     @handle_client_error
     async def put(
@@ -265,17 +314,7 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel:
         """Send a PUT request with a JSON body and parse the JSON response into `model`."""
-        url = f"{self._base_url}{url}"
-        target = self._request_url(url)
-        client = await self._sessions.current()
-        self._log_request(url, "PUT")
-        async with client.put(
-            target, json=self._prepare_json(json), **self._request_options(kwargs)
-        ) as response:
-            await self._raise_for_status(response)
-            self._log_response(url, "PUT", response.status)
-            data = await response.json()
-            return parse_obj_as(model, data)
+        return parse_obj_as(model, await self._send("PUT", url, kwargs, json=json))
 
     @handle_client_error
     async def patch(
@@ -286,17 +325,7 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel:
         """Send a PATCH request with a JSON body and parse the JSON response into `model`."""
-        url = f"{self._base_url}{url}"
-        target = self._request_url(url)
-        client = await self._sessions.current()
-        self._log_request(url, "PATCH")
-        async with client.patch(
-            target, json=self._prepare_json(json), **self._request_options(kwargs)
-        ) as response:
-            await self._raise_for_status(response)
-            self._log_response(url, "PATCH", response.status)
-            data = await response.json()
-            return parse_obj_as(model, data)
+        return parse_obj_as(model, await self._send("PATCH", url, kwargs, json=json))
 
     @overload
     async def delete(
@@ -325,19 +354,8 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel | None:
         """Send a DELETE request; parse the JSON response into `model` if one is given."""
-        url = f"{self._base_url}{url}"
-        target = self._request_url(url)
-        client = await self._sessions.current()
-        self._log_request(url, "DELETE")
-        async with client.delete(
-            target, json=self._prepare_json(json), **self._request_options(kwargs)
-        ) as response:
-            await self._raise_for_status(response)
-            self._log_response(url, "DELETE", response.status)
-            if model is None:
-                return None
-            data = await response.json()
-            return parse_obj_as(model, data)
+        data = await self._send("DELETE", url, kwargs, json=json, read_answer=model is not None)
+        return None if model is None else parse_obj_as(model, data)
 
 
 class BasePermitApi:

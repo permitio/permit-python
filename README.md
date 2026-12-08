@@ -111,6 +111,30 @@ with Permit(token="<YOUR_API_KEY>") as permit:
   load balancer that places each request, such as an HTTP ingress or a service mesh proxy,
   is not affected.
 
+### Timeouts
+
+`api_timeout` and `pdp_timeout` cap how long a request may take, in seconds, from its start,
+connecting included, to the end of its answer. `api_timeout` applies to the Permit API,
+Elements and the facts requests sent through the PDP, and `pdp_timeout` to the PDP's
+decision queries and `permit.pdp_api`. Without them, a request may take up to aiohttp's
+default of five minutes.
+
+```py
+permit = Permit(token="<YOUR_API_KEY>", api_timeout=10, pdp_timeout=2)
+```
+
+- A request that takes longer raises `PermitConnectionError`, as an unreachable server does.
+  Its message names the request and the timeout, and the SDK logs it at ERROR. The error is
+  an `asyncio.TimeoutError` too, as the bare timeout that such a request raised before 3.1.0
+  was, so a handler written for that still catches it. Its cause (`__cause__`) is aiohttp's
+  `asyncio.TimeoutError`, and its `original_error` is `None`: that attribute holds only an
+  `aiohttp.ClientError`. To tell a timeout from another connection failure, test
+  `isinstance(error.__cause__, asyncio.TimeoutError)`. The test also holds for aiohttp's own
+  timeout errors, such as a connect timeout, whose `PermitConnectionError` is not itself an
+  `asyncio.TimeoutError`, as before 3.1.0.
+- A timeout you set around a call yourself, such as `asyncio.wait_for()`, still raises
+  `asyncio.TimeoutError`.
+
 ### Trusted certificates
 
 Both clients verify the certificate of every HTTPS server they connect to against Python's
