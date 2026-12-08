@@ -12,6 +12,7 @@ are needed.
 import asyncio
 import inspect
 from collections.abc import Mapping
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -28,11 +29,11 @@ FLAVOURS = ["async", "sync"]
 LOGIN_AS = "/v2/auth/elements_login_as"
 USER_ID = "01234567-89ab-cdef-0123-456789abcdef"
 TENANT_ID = "fedcba98-7654-3210-fedc-ba9876543210"
-TICKET = {"redirect_url": "https://app.example.com/login?token=abc", "token": "abc"}
+TICKET: dict[str, Any] = {"redirect_url": "https://app.example.com/login?token=abc", "token": "abc"}
 
 # The API's answer with, without, and with a null element_bearer_token, the token of the
 # private-browsing login, and the value the response's field then holds.
-BEARER_TICKETS: dict[str, tuple[Mapping[str, str | None], str | None]] = {
+BEARER_TICKETS: dict[str, tuple[Mapping[str, Any], str | None]] = {
     "sent": ({**TICKET, "element_bearer_token": "elements-bearer"}, "elements-bearer"),
     "absent": (TICKET, None),
     "null": ({**TICKET, "element_bearer_token": None}, None),
@@ -41,7 +42,7 @@ BEARER_TICKETS: dict[str, tuple[Mapping[str, str | None], str | None]] = {
 # Every value below that completes a login holds SECRET. The redirect URL does too: opening
 # it logs the user in.
 SECRET = "s3cr3t-sentinel"
-SECRET_TICKET = {
+SECRET_TICKET: dict[str, Any] = {
     "redirect_url": f"https://api.example.com/v2/auth/login_elements?token={SECRET}-login",
     "token": f"{SECRET}-login",
     "element_bearer_token": f"{SECRET}-bearer",
@@ -121,7 +122,7 @@ def test_login_as_returns_the_element_bearer_token(
     *,
     httpserver: HTTPServer,
     config: PermitConfig,
-    answer: Mapping[str, str | None],
+    answer: Mapping[str, Any],
     bearer: str | None,
     flavour: str,
 ) -> None:

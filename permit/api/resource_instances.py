@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 
@@ -375,6 +375,8 @@ class ResourceInstancesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        resource_instances = cast("list[ResourceInstanceCreate]", resource_instances)
         return await self.__bulk_operations.put(
             "",
             model=ResourceInstanceCreateBulkOperationResult,

@@ -6,12 +6,14 @@ so no API key and no ``/v2/api-key/scope`` lookup are needed.
 """
 
 import asyncio
+import functools
 import inspect
 import os
 import runpy
 import subprocess
 import sys
 import threading
+import types
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -111,8 +113,8 @@ def test_method_wrapped_by_a_plain_decorator_is_still_converted() -> None:
         def wrapper(*args: Any, **kwargs: Any) -> object:
             return func(*args, **kwargs)
 
-        wrapper.__wrapped__ = func  # type: ignore[attr-defined] # what functools.wraps records
-        return wrapper
+        # Records __wrapped__, as functools.wraps does, and copies nothing else from func.
+        return functools.update_wrapper(wrapper, func, assigned=(), updated=())
 
     class Decorated(metaclass=SyncClass):
         @passthrough
@@ -182,6 +184,7 @@ def deprecation_sites(caught: list[warnings.WarningMessage]) -> list[tuple[str, 
 
 def first_line_of(func: Callable[..., object]) -> tuple[str, int]:
     """The file and first body line of ``func``, where each helper below makes its call."""
+    assert isinstance(func, types.FunctionType)
     return func.__code__.co_filename, func.__code__.co_firstlineno + 1
 
 
@@ -218,11 +221,12 @@ def test_concurrent_blocking_calls_each_warn_at_their_own_call() -> None:
         async def old_fetch(self) -> None:
             pass
 
+    # SyncClass makes fetch() blocking; type checkers see the async def it converts.
     def first_caller() -> None:
-        Api().fetch()
+        Api().fetch()  # ty: ignore[unused-awaitable]
 
     def second_caller() -> None:
-        Api().fetch()
+        Api().fetch()  # ty: ignore[unused-awaitable]
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

@@ -28,7 +28,7 @@ from permit.exceptions import (
     PermitError,
     PermitNotFoundError,
     PermitValidationError,
-    _PermitException,
+    _PermitException,  # ty: ignore[deprecated] - the SDK's own reference
 )
 from permit.permit import Permit
 from permit.utils.context import Context
@@ -37,7 +37,7 @@ from permit.utils.pydantic_version import PYDANTIC_VERSION as _PYDANTIC_VERSION
 
 if _typing.TYPE_CHECKING:
     # Deprecated, but still exported for existing callers: __getattr__ below serves it.
-    from permit.exceptions import PermitException  # type: ignore[deprecated]
+    from permit.exceptions import PermitException  # type: ignore[deprecated]  # ty: ignore[deprecated]
 
 # PermitException is served by __getattr__ below, so a star import binds it with its warning.
 # tests/test_fix_permit_exception_deprecation.py fails when a public name is missing.
@@ -423,7 +423,7 @@ def _getattr(name: str) -> object:
     """Serve the deprecated `PermitException`, with its warning, to code that reads it."""
     if name == "PermitException":
         _warn_deprecated_name(_PERMIT_EXCEPTION_DEPRECATION)
-        return _PermitException
+        return _PermitException  # ty: ignore[deprecated] - serves it with the warning
     msg = f"module {__name__!r} has no attribute {name!r}"
     raise AttributeError(msg)
 

@@ -9,9 +9,10 @@ The CI job, the job-list check and the local actions' shellcheck are bash in a w
 block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` step,
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
-The last tests read every workflow: each Slack post must fail its job when Slack
-rejects it, and the workflows, the local actions and dependabot.yml must read no
-secret but those CONTRIBUTING.md lists under "Repository secrets".
+The pre-commit job's pydantic 1 step must run the mypy and ty hooks' commands again
+under pydantic 1. The last tests read every workflow: each Slack post must fail its
+job when Slack rejects it, and the workflows, the local actions and dependabot.yml
+must read no secret but those CONTRIBUTING.md lists under "Repository secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -642,6 +643,38 @@ def test_shellcheck_step_exits_2_when_no_bash_step_is_read(
     completed = run_shellcheck_step(workflow, tmp_path, actions)
     assert completed.returncode == 2
     assert f"title=Shellcheck::{error}" in completed.stdout
+
+
+# --- the pydantic 1 type check in the pre-commit job --------------------------
+
+PRE_COMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
+PYDANTIC_1_STEP = ("pre-commit", "Type-check against pydantic 1")
+LOCKED_RUN = "uv run --locked "
+
+
+def hook_entry(hook_id: str) -> str:
+    hooks = [
+        hook
+        for repo in read_workflow(PRE_COMMIT_CONFIG)["repos"]
+        for hook in repo["hooks"]
+        if hook["id"] == hook_id
+    ]
+    assert len(hooks) == 1, f"expected one {hook_id!r} hook, found {len(hooks)}"
+    entry: str = hooks[0]["entry"]
+    return entry
+
+
+@pytest.mark.parametrize("hook_id", ["mypy", "ty"])
+def test_ci_runs_each_type_check_hook_under_pydantic_1_too(
+    workflow: dict[str, Any], hook_id: str
+) -> None:
+    # The prek hooks run against pydantic 2, and the SDK imports pydantic differently per
+    # major, so a diagnostic that only pydantic 1 causes is caught by this step alone.
+    entry = hook_entry(hook_id)
+    assert entry.startswith(LOCKED_RUN), entry
+    under_pydantic_1 = entry.replace(LOCKED_RUN, f"{LOCKED_RUN}--group pydantic-v1 ", 1)
+    commands = find_step(workflow, PYDANTIC_1_STEP)["run"].splitlines()
+    assert under_pydantic_1 in commands
 
 
 # --- Slack posts in every workflow --------------------------------------------

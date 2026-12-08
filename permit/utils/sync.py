@@ -454,7 +454,9 @@ class _BackgroundLoop:
             self._closed.wait()
         if self._thread is None:
             self._thread = _LoopThread()
-            stop_when_collected = weakref.finalize(self, self._thread.stop_soon)
+            stop_when_collected: weakref.finalize[[], _BackgroundLoop] = weakref.finalize(
+                self, self._thread.stop_soon
+            )
             # Only when collected: at exit, _close_running_loops closes the loop, with the
             # client's sessions.
             stop_when_collected.atexit = False
@@ -599,7 +601,8 @@ def async_to_sync(func: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, T]:
     @wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
         if _blocking_call_site.get() is not None:
-            return func(*args, **kwargs)  # type: ignore[return-value]
+            # The coroutine itself, for the coroutine a blocking call drives to await.
+            return func(*args, **kwargs)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
         # Read in the caller's thread, while its frame is the one that called us.
         caller = sys._getframe(0).f_back  # noqa: SLF001 - see run_coroutine_sync
         call_site = _CallSite.from_frame(caller)

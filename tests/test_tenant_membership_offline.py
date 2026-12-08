@@ -309,7 +309,7 @@ NOW = "2024-01-01T00:00:00+00:00"
 TENANT_ID = "00000000-0000-4000-8000-000000000020"
 TENANT_USERS = f"{FACTS}/tenants/t1/users"
 
-NEW_USER = {
+NEW_USER: dict[str, Any] = {
     "key": "alice",
     "email": "alice@example.com",
     "first_name": "Alice",

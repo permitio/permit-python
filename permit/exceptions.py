@@ -67,16 +67,17 @@ class PermitException(PermitError):  # noqa: N818 - public name, kept for existi
 
 
 # The SDK refers to PermitException by this name only, so importing it does not warn. The class
-# keeps its public name, so its repr, tracebacks and pickles are what they were.
-_PermitException = PermitException  # type: ignore[deprecated] # the SDK's own reference
+# keeps its public name, so its repr, tracebacks and pickles are what they were. ty flags every
+# use of the class, whatever its name, so each of the SDK's own uses carries a ty ignore.
+_PermitException = PermitException  # type: ignore[deprecated]  # ty: ignore[deprecated] - the SDK's own reference
 # The message the marker above recorded, which type checkers show too.
-_PERMIT_EXCEPTION_DEPRECATION: str = vars(_PermitException)["__deprecated__"]
+_PERMIT_EXCEPTION_DEPRECATION: str = vars(_PermitException)["__deprecated__"]  # ty: ignore[deprecated] - the SDK's own reference
 if not TYPE_CHECKING:
     # Code that reads `PermitException` gets it from __getattr__, with the warning.
     del PermitException
 
 
-class PermitConnectionError(_PermitException):
+class PermitConnectionError(_PermitException):  # ty: ignore[deprecated] - the SDK's own reference
     """Permit connection exception.
 
     Note: this deliberately still inherits from the deprecated `PermitException`
@@ -802,7 +803,7 @@ def _getattr(name: str) -> object:
     """
     if name == "PermitException":
         _warn_deprecated_name(_PERMIT_EXCEPTION_DEPRECATION)
-        return _PermitException
+        return _PermitException  # ty: ignore[deprecated] - serves it with the warning
     msg = f"module {__name__!r} has no attribute {name!r}"
     raise AttributeError(msg)
 

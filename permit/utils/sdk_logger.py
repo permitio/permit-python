@@ -151,7 +151,7 @@ class SdkLogger:
         logger.opt(depth=2, lazy=True).log(level, "{}", lambda: self._render(message, label))
 
     def _render(self, message: Message, label: str) -> str:
-        text = message() if callable(message) else message
+        text = message if isinstance(message, str) else message()
         if label:
             text = f"[{label}] {text}"
         # After the label goes on, so a key in the label is replaced too.

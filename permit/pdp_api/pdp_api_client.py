@@ -48,7 +48,7 @@ class PermitPdpApiClient:
 
 
 # Holds the blocking role assignments client where the async base holds the async
-# one, which breaks substitutability on purpose, hence the ignores.
+# one, which breaks substitutability on purpose, hence the mypy and ty ignores.
 class SyncPDPApi(PermitPdpApiClient):
     """Blocking variant of `PermitPdpApiClient`."""
 
@@ -57,6 +57,6 @@ class SyncPDPApi(PermitPdpApiClient):
         self._role_assignments = SyncRoleAssignmentsApi(config)  # type: ignore[assignment]
 
     @property
-    def role_assignments(self) -> SyncRoleAssignmentsApi:  # type: ignore[override]
+    def role_assignments(self) -> SyncRoleAssignmentsApi:  # type: ignore[override]  # ty: ignore[incompatible-property-override]
         """Role assignments as the PDP currently sees them."""
-        return self._role_assignments  # type: ignore[return-value]
+        return self._role_assignments  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]

@@ -55,7 +55,10 @@ def test_blocking_rest_api_classes_are_the_stub_classes(permit_package: griffe.M
 
     roles_list = module["SyncRolesApi"].members["list"]
     assert "async" not in roles_list.labels
-    assert str(roles_list.returns) == "list[RoleRead]"
+    # The stub qualifies the builtin, which the class's own `list` method would hide. The site
+    # shows `list[RoleRead]`: mkdocstrings' default annotations_path, "brief", renders the
+    # last part of a dotted name.
+    assert str(roles_list.returns) == "builtins.list[RoleRead]"
 
 
 def test_the_async_client_methods_are_labelled_async(permit_package: griffe.Module) -> None:

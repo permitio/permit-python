@@ -23,6 +23,7 @@ import pytest
 from permit import Permit, PermitConfig
 from permit.api.context import ApiKeyAccessLevel
 from permit.api.models import EnvironmentRead, TaskResultEnvironmentRead, TaskStatus
+from permit.config import LoggerConfig
 from permit.exceptions import PermitNotFoundError
 from permit.sync import Permit as SyncPermit
 from tests.utils import delete_quietly, unique_key
@@ -48,7 +49,7 @@ async def project_config() -> PermitConfig:
         token=token,
         pdp=os.getenv("PDP_URL", "http://localhost:7766"),
         api_url=os.getenv("PDP_CONTROL_PLANE", "https://api.permit.io"),
-        log={"level": "debug", "enable": True},
+        log=LoggerConfig(level="debug", enable=True),
     )
     async with Permit(config) as permit:
         # Resolves the key's scope; every key may call an environment-level method.

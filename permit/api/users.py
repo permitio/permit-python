@@ -291,6 +291,8 @@ class UsersApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        users = cast("list[UserCreate]", users)
         return await self.__bulk_operations.post(
             "",
             model=UserCreateBulkOperationResult,
@@ -323,6 +325,8 @@ class UsersApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        users = cast("list[UserCreate]", users)
         return await self.__bulk_operations.put(
             "",
             model=UserReplaceBulkOperationResult,

@@ -24,7 +24,7 @@ import sys
 import warnings
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 import aiohttp
@@ -93,10 +93,14 @@ def recorded_warnings(caught: list[warnings.WarningMessage]) -> list[tuple[type,
     return [(w.category, str(w.message), w.filename, w.lineno) for w in caught]
 
 
-def read_permit_exception() -> type[Exception]:
-    """The class that ``permit.PermitException`` names, read with its warning expected."""
+def read_permit_exception(module: ModuleType = permit) -> type[Exception]:
+    """The class that ``module.PermitException`` names, read with its warning expected.
+
+    Read from a ModuleType, an attribute is Any to type checkers, so they do not flag the
+    deprecated class at each line that uses what this returns.
+    """
     with pytest.warns(DeprecationWarning, match="PermitException is deprecated"):
-        return permit.PermitException  # type: ignore[deprecated]
+        return cast("type[Exception]", module.PermitException)
 
 
 @pytest.mark.parametrize("first_read", FIRST_READS)
@@ -372,8 +376,7 @@ def test_introspecting_a_module_does_not_warn(module: ModuleType) -> None:
 
 
 def test_both_modules_serve_the_same_class() -> None:
-    with pytest.warns(DeprecationWarning, match="PermitException is deprecated"):
-        from_exceptions = exceptions.PermitException  # type: ignore[deprecated]
+    from_exceptions = read_permit_exception(exceptions)
 
     assert read_permit_exception() is from_exceptions
     assert PermitConnectionError.__mro__[1] is from_exceptions
@@ -477,14 +480,15 @@ def test_the_readme_filter_lets_the_class_itself_pickle_with_warnings_as_errors(
 def test_only_reading_the_name_warns() -> None:
     """Creating, raising, catching or subclassing the class does not warn by itself.
 
-    ``_PermitException`` is the name the SDK itself uses for the class.
+    ``_PermitException`` is the name the SDK itself uses for the class. Type checkers flag
+    every use of the class, whatever its name, which is what this test makes.
     """
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        with pytest.raises(exceptions._PermitException):
-            raise exceptions._PermitException
+        with pytest.raises(exceptions._PermitException):  # ty: ignore[deprecated]
+            raise exceptions._PermitException  # ty: ignore[deprecated]
 
-        class Custom(exceptions._PermitException):
+        class Custom(exceptions._PermitException):  # ty: ignore[deprecated]
             pass
 
         Custom("boom")

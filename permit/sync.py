@@ -23,8 +23,8 @@ from permit.utils.sync import _BackgroundLoop
 
 # The blocking client keeps the blocking twins of the async client's helpers in the
 # same attributes and returns plain values where the async base returns coroutines.
-# That breaks substitutability on purpose, hence the assignment, override and
-# return-value ignores below.
+# That breaks substitutability on purpose, hence mypy's assignment, override and
+# return-value ignores below, and ty's matching ones.
 class Permit(AsyncPermit):
     """The Permit SDK client with a blocking interface.
 
@@ -81,7 +81,7 @@ class Permit(AsyncPermit):
         """Close the HTTP sessions this client opened. Runs on its background loop."""
         await AsyncPermit.close(self)
 
-    def close(self) -> None:  # type: ignore[override]
+    def close(self) -> None:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         """Close the client's HTTP connections and stop its background thread.
 
         It waits for the calls that other threads have in flight to return first. A call or a
@@ -124,7 +124,7 @@ class Permit(AsyncPermit):
         """Close the client, as `close()` does."""
         self.close()
 
-    def __aenter__(self) -> None:  # type: ignore[override]
+    def __aenter__(self) -> None:  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         """Refuse `async with`, which the blocking client does not support.
 
         It is annotated to return None rather than an awaitable, so that type checkers reject
@@ -141,7 +141,7 @@ class Permit(AsyncPermit):
         raise TypeError(msg)
 
     @property
-    def api(self) -> SyncPermitApiClient:  # type: ignore[override]
+    def api(self) -> SyncPermitApiClient:  # type: ignore[override]  # ty: ignore[incompatible-property-override]
         """Access the Permit REST API using this property.
 
         Examples:
@@ -150,10 +150,10 @@ class Permit(AsyncPermit):
             permit.api.roles.create(...)
             ```
         """
-        return self._api  # type: ignore[return-value]
+        return self._api  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
     @property
-    def elements(self) -> SyncElementsApi:  # type: ignore[override]
+    def elements(self) -> SyncElementsApi:  # type: ignore[override]  # ty: ignore[incompatible-property-override]
         """Access the Permit Elements API using this property.
 
         Examples:
@@ -162,7 +162,7 @@ class Permit(AsyncPermit):
             permit.elements.login_as(user, tenant)
             ```
         """
-        return self._elements  # type: ignore[return-value]
+        return self._elements  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
     @property
     def pdp_api(self) -> SyncPDPApi:
@@ -176,9 +176,9 @@ class Permit(AsyncPermit):
             permit.pdp_api.role_assignments.list()
             ```
         """
-        return self._pdp_api  # type: ignore[return-value]
+        return self._pdp_api  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
-    def bulk_check(  # type: ignore[override]
+    def bulk_check(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self,
         checks: list[CheckQuery],
         context: Context | None = None,
@@ -224,9 +224,9 @@ class Permit(AsyncPermit):
             )
             ```
         """
-        return self._enforcer.bulk_check(checks, context)  # type: ignore[return-value]
+        return self._enforcer.bulk_check(checks, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
-    def check(  # type: ignore[override]
+    def check(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self,
         user: User,
         action: Action,
@@ -264,9 +264,9 @@ class Permit(AsyncPermit):
             permit.check(user, "close", {"type": "issue", "tenant": "t1"})
             ```
         """
-        return self._enforcer.check(user, action, resource, context)  # type: ignore[return-value]
+        return self._enforcer.check(user, action, resource, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
-    def check_url(  # type: ignore[override]
+    def check_url(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self,
         user: User,
         http_method: str,
@@ -311,9 +311,9 @@ class Permit(AsyncPermit):
             permit.check_url("alice", "GET", "https://app.example.com/documents/1", "default")
             ```
         """
-        return self._enforcer.check_url(user, http_method, url, tenant, context)  # type: ignore[return-value]
+        return self._enforcer.check_url(user, http_method, url, tenant, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
-    def authorized_users(  # type: ignore[override]
+    def authorized_users(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self,
         action: Action,
         resource: Resource,
@@ -348,9 +348,9 @@ class Permit(AsyncPermit):
             permit.authorized_users("close", {"type": "issue", "tenant": "t1"})
             ```
         """
-        return self._enforcer.authorized_users(action, resource, context)  # type: ignore[return-value]
+        return self._enforcer.authorized_users(action, resource, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
-    def get_user_permissions(  # type: ignore[override]
+    def get_user_permissions(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self,
         user: User,
         tenants: list[str] | None = None,
@@ -377,11 +377,11 @@ class Permit(AsyncPermit):
             PermitConnectionError: If an error occurs while sending the request to the PDP, or
                 the PDP answers with a body that is not a JSON object of permissions
         """
-        return self._enforcer.get_user_permissions(  # type: ignore[return-value]
+        return self._enforcer.get_user_permissions(  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
             user, tenants, resources, resource_types, context
         )
 
-    def get_user_tenants(  # type: ignore[override]
+    def get_user_tenants(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self, user: User, context: Context | None = None
     ) -> list[TenantDetails]:
         """Get the tenants in which a user has a role, as the PDP knows them.
@@ -417,9 +417,9 @@ class Permit(AsyncPermit):
             keys = [tenant.key for tenant in tenants]
             ```
         """
-        return self._enforcer.get_user_tenants(user, context)  # type: ignore[return-value]
+        return self._enforcer.get_user_tenants(user, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
-    def filter_objects(  # type: ignore[override]
+    def filter_objects(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self, user: User, action: Action, context: Context, resources: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
         """Filter a list of resources, keeping only those the user is permitted to act on.
@@ -440,4 +440,4 @@ class Permit(AsyncPermit):
                 the PDP's answer does not hold one boolean ``allow`` per resource. No resource
                 is returned then.
         """
-        return self._enforcer.filter_objects(user, action, context, resources)  # type: ignore[return-value]
+        return self._enforcer.filter_objects(user, action, context, resources)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]

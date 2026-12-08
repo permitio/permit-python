@@ -49,9 +49,9 @@ repos:
         language: python
         args: [--fix=lf]
 
-  # ruff, mypy and typos run from the project environment, so the versions in
+  # ruff, mypy, ty and typos run from the project environment, so the versions in
   # uv.lock (the `dev` dependency group) are the only ones there are, and mypy
-  # sees the SDK's real dependencies. `uv run --locked` first syncs .venv to
+  # and ty see the SDK's real dependencies. `uv run --locked` first syncs .venv to
   # uv.lock (default groups, so the tools are always installed there and a copy
   # elsewhere on PATH is never picked up) and fails if uv.lock is stale.
   - repo: local
@@ -77,6 +77,17 @@ repos:
         language: system
         # pyproject.toml and uv.lock too: they hold mypy's config and the
         # dependency versions it checks against.
+        files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
+        pass_filenames: false
+        require_serial: true
+      # The second type checker, run alongside mypy with its default rules
+      # (PER-19237). Like the mypy hook, it takes no file names, since ty checks the
+      # [tool.ty.src] set in pyproject.toml as a whole, and it runs when a Python
+      # file, its config or a dependency version changes.
+      - id: ty
+        name: ty
+        entry: uv run --locked ty check
+        language: system
         files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
         pass_filenames: false
         require_serial: true

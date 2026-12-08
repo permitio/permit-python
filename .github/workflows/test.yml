@@ -867,20 +867,22 @@ jobs:
             prek-${{ runner.os }}-py${{ steps.setup-uv.outputs.python-version }}-${{
             hashFiles('.pre-commit-config.yaml') }}-
 
-      # prek itself needs only the locked dev group. The ruff, mypy and typos
+      # prek itself needs only the locked dev group. The ruff, mypy, ty and typos
       # hooks are `repo: local` and run through `uv run --locked`, which syncs
       # .venv to the default groups first: the project, its dependencies
-      # (pydantic 2) and the dev tools, so mypy checks against the SDK's real
-      # dependencies.
+      # (pydantic 2) and the dev tools, so mypy and ty check against the SDK's
+      # real dependencies.
       - name: Run prek
         run: >-
           uv run --locked --only-dev
           prek run --all-files --show-diff-on-failure --color=always
 
-      # The SDK imports pydantic differently per major, so its types are checked
-      # against pydantic 1 as well (the hook above ran against pydantic 2).
+      # The SDK imports pydantic differently per major, so mypy and ty check it
+      # against pydantic 1 as well (the hooks above ran against pydantic 2).
       - name: Type-check against pydantic 1
-        run: uv run --locked --group pydantic-v1 mypy
+        run: |
+          uv run --locked --group pydantic-v1 mypy
+          uv run --locked --group pydantic-v1 ty check
 
   # The dependency audit (.github/actions/dependency-audit), on every PR and
   # every push to main. security.yml runs the same audit weekly.

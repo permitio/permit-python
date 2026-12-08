@@ -141,7 +141,7 @@ OTHER_ASSIGNMENT = {"user": "bob", "role": "viewer", "tenant": "default"}
 
 INVITE_ID = "6a1b2c3d-0000-4000-8000-000000000040"
 ROLE_ID = "6a1b2c3d-0000-4000-8000-000000000050"
-NEW_INVITE = {
+NEW_INVITE: dict[str, Any] = {
     "key": "bob",
     "status": "pending",
     "email": "bob@example.com",

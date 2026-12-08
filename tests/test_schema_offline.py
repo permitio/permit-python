@@ -206,13 +206,13 @@ RULE = read(
 
 # --- what the SDK sends ----------------------------------------------------------------
 
-NEW_RESOURCE = {
+NEW_RESOURCE: dict[str, Any] = {
     "key": "document",
     "name": "Document",
     "actions": {"read": {}, "write": {"name": "Write"}},
     "attributes": {"owner": {"type": "string"}},
 }
-REPLACEMENT = {
+REPLACEMENT: dict[str, Any] = {
     "name": "Document",
     "actions": {"read": {}},
     "roles": {"viewer": {"name": "Viewer", "permissions": ["read"]}},
@@ -221,7 +221,11 @@ REPLACEMENT = {
 NEW_ATTRIBUTE = {"key": "owner", "type": "string", "description": "Who owns the document"}
 NEW_USER_ATTRIBUTE = {"key": "department", "type": "string", "description": "Where they work"}
 NEW_RELATION = {"key": "parent", "name": "Parent", "subject_resource": "folder"}
-NEW_RESOURCE_ROLE = {"key": "editor", "name": "Editor", "permissions": ["read", "write"]}
+NEW_RESOURCE_ROLE: dict[str, Any] = {
+    "key": "editor",
+    "name": "Editor",
+    "permissions": ["read", "write"],
+}
 DERIVED_RESOURCE_ROLE = {
     "key": "editor",
     "name": "Editor",
@@ -232,8 +236,12 @@ DERIVED_RESOURCE_ROLE = {
         ]
     },
 }
-DERIVATION_RULE = {"role": "editor", "on_resource": "folder", "linked_by_relation": "parent"}
-NEW_ROLE = {"key": "admin", "name": "Admin", "permissions": ["document:read"]}
+DERIVATION_RULE: dict[str, Any] = {
+    "role": "editor",
+    "on_resource": "folder",
+    "linked_by_relation": "parent",
+}
+NEW_ROLE: dict[str, Any] = {"key": "admin", "name": "Admin", "permissions": ["document:read"]}
 BULK_ROLES_SENT = [
     NEW_ROLE,
     {
@@ -252,7 +260,7 @@ NEW_RESOURCE_SET = {
     "resource_id": "document",
     "conditions": {"allOf": [{"resource.private": {"equals": True}}]},
 }
-SET_RULE = {
+SET_RULE: dict[str, Any] = {
     "user_set": "us_employees",
     "permission": "document:read",
     "resource_set": "private_docs",

@@ -39,6 +39,7 @@ from yarl import URL
 import permit.logger as permit_logger
 from permit import Permit, PermitConfig
 from permit.api.base import SimpleHttpClient
+from permit.config import LoggerConfig
 from permit.enforcement.enforcer import CheckQuery
 from permit.exceptions import PermitApiError, PermitConnectionError, scrub_request_info
 from permit.sync import Permit as SyncPermit
@@ -163,7 +164,7 @@ def app_sinks(capsys: pytest.CaptureFixture[str]) -> Iterator[AppSinks]:
 
 def make_config(httpserver: HTTPServer, *, token: str = SENTINEL, **log: Any) -> PermitConfig:
     url = httpserver.url_for("").rstrip("/")
-    return PermitConfig(token=token, api_url=url, pdp=url, log=log)
+    return PermitConfig(token=token, api_url=url, pdp=url, log=LoggerConfig(**log))
 
 
 def serve(httpserver: HTTPServer) -> None:
@@ -930,7 +931,7 @@ def test_the_init_line_leaves_out_the_url_user_and_password(
 ) -> None:
     url = httpserver.url_for("").rstrip("/").replace("://", "://proxy-user:proxy-password@")
     config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
     )
 
     SyncPermit(config)
@@ -1081,7 +1082,7 @@ async def test_url_credentials_in_api_url_and_pdp_are_not_logged(
     """With the client's Authorization header, aiohttp refuses to send a URL with credentials."""
     url = httpserver.url_for("").rstrip("/").replace("://", f"://{URL_CREDENTIALS}")
     config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
     )
 
     await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
@@ -1133,7 +1134,7 @@ async def test_url_credentials_in_an_aiohttp_error_are_not_logged(
 ) -> None:
     """These URLs are rejected by aiohttp before it connects, with the URL as its error's text."""
     config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
     )
 
     await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
@@ -1159,7 +1160,7 @@ async def test_url_credentials_holding_the_api_key_are_not_logged(
     """The key is replaced before the URL's credentials, which must still be replaced whole."""
     url = f"ftp://{credentials}localhost:7766"
     config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+        token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
     )
 
     await call_the_pdp_the_api_and_the_pdp_api(client_class(config))
@@ -1432,7 +1433,8 @@ def test_a_subclass_s_own_connect_method_is_not_called_by_the_sdk(
 ) -> None:
     """The SDK's constructor calls no method an application's subclass may define."""
 
-    class AppPermit(client_class):  # type: ignore[valid-type,misc]
+    # Type checkers take only a class they can name as a base, not the parameter's class.
+    class AppPermit(client_class):  # type: ignore[valid-type,misc]  # ty: ignore[unsupported-base]
         def _connect(self, url: str) -> str:
             return url
 
@@ -1760,8 +1762,11 @@ def test_a_cause_cycle_is_walked_once(tmp_path: Path) -> None:
 
 def test_an_error_whose_text_cannot_be_replaced_is_not_attached(httpserver: HTTPServer) -> None:
     class FixedArgsError(aiohttp.ClientError):
+        # Read-only, unlike an exception's args: what this test is about.
         @property
-        def args(self) -> tuple[object, ...]:  # type: ignore[override]
+        def args(  # type: ignore[override]  # ty: ignore[incompatible-property-override]
+            self,
+        ) -> tuple[object, ...]:
             return (f"fixed {SENTINEL}",)
 
     Permit(make_config(httpserver))
@@ -1836,8 +1841,11 @@ class AppHeadersError(Exception):
 class AppFixedArgsError(Exception):
     """An application's exception whose args can't be set."""
 
+    # Read-only, unlike an exception's args: what this class is for.
     @property
-    def args(self) -> tuple[object, ...]:  # type: ignore[override]
+    def args(  # type: ignore[override]  # ty: ignore[incompatible-property-override]
+        self,
+    ) -> tuple[object, ...]:
         return (f"fixed {SENTINEL}",)
 
 
@@ -2048,8 +2056,11 @@ def test_the_raw_answers_hold_no_key_on_the_pure_python_parser() -> None:
 
 
 class _FixedArgsClientError(aiohttp.ClientError):
+    # Read-only, unlike an exception's args: what this class is for.
     @property
-    def args(self) -> tuple[object, ...]:  # type: ignore[override]
+    def args(  # type: ignore[override]  # ty: ignore[incompatible-property-override]
+        self,
+    ) -> tuple[object, ...]:
         return (f"fixed {SENTINEL}",)
 
 

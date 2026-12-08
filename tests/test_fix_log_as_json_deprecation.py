@@ -73,7 +73,7 @@ def recorded(caught: list[warnings.WarningMessage]) -> list[tuple[type[Warning],
 def test_a_client_created_with_the_setting_warns_once_at_the_line_that_created_it(
     client_class: type[Permit], log: dict[str, Any]
 ) -> None:
-    config = PermitConfig(token=TOKEN, log=log)
+    config = PermitConfig(token=TOKEN, log=LoggerConfig(**log))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -85,10 +85,12 @@ def test_a_client_created_with_the_setting_warns_once_at_the_line_that_created_i
 
 
 CONFIGS_WITH_THE_SETTING: dict[str, Callable[[], PermitConfig]] = {
-    "dict": lambda: PermitConfig(token=TOKEN, log={"json": False}),
+    # The log settings as a dict. parse_obj makes the call
+    # PermitConfig(token=TOKEN, log={"json": False}) makes, which type checkers reject.
+    "dict": lambda: PermitConfig.parse_obj({"token": TOKEN, "log": {"json": False}}),
     "logger-config": lambda: PermitConfig(token=TOKEN, log=LoggerConfig(json=True)),
     "parsed": lambda: PermitConfig.parse_raw(f'{{"token": "{TOKEN}", "log": {{"json": false}}}}'),
-    "copied": lambda: PermitConfig(token=TOKEN, log={"json": True}).copy(),
+    "copied": lambda: PermitConfig(token=TOKEN, log=LoggerConfig(json=True)).copy(),
 }
 
 
@@ -134,7 +136,11 @@ def test_the_setting_passed_as_a_client_option_warns_at_the_line_that_created_it
 def test_a_client_created_without_the_setting_does_not_warn(
     client_class: type[Permit], log: dict[str, Any] | None
 ) -> None:
-    config = PermitConfig(token=TOKEN) if log is None else PermitConfig(token=TOKEN, log=log)
+    config = (
+        PermitConfig(token=TOKEN)
+        if log is None
+        else PermitConfig(token=TOKEN, log=LoggerConfig(**log))
+    )
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -148,7 +154,9 @@ def test_a_client_created_without_the_setting_does_not_warn(
 def test_the_client_wait_for_sync_yields_does_not_warn_again(
     client_class: type[Permit], *, proxy_facts_via_pdp: bool
 ) -> None:
-    config = PermitConfig(token=TOKEN, log={"json": True}, proxy_facts_via_pdp=proxy_facts_via_pdp)
+    config = PermitConfig(
+        token=TOKEN, log=LoggerConfig(json=True), proxy_facts_via_pdp=proxy_facts_via_pdp
+    )
     with pytest.deprecated_call(match=r"^log\.log_as_json"):
         client = client_class(config)
 
@@ -166,7 +174,7 @@ def test_the_client_wait_for_sync_yields_does_not_warn_again(
 def test_each_creation_warns_and_the_default_filter_shows_it_once_per_line(
     client_class: type[Permit], action: Literal["always", "default"], shown: int
 ) -> None:
-    config = PermitConfig(token=TOKEN, log={"json": True})
+    config = PermitConfig(token=TOKEN, log=LoggerConfig(json=True))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter(action)
@@ -178,11 +186,12 @@ def test_each_creation_warns_and_the_default_filter_shows_it_once_per_line(
 
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
 def test_a_subclass_warns_at_the_line_that_created_it(client_class: type[Permit]) -> None:
-    class Subclass(client_class):  # type: ignore[valid-type, misc]
+    # Type checkers take only a class they can name as a base, not the parameter's class.
+    class Subclass(client_class):  # type: ignore[valid-type, misc]  # ty: ignore[unsupported-base]
         def __init__(self, config: PermitConfig) -> None:
             super().__init__(config)
 
-    config = PermitConfig(token=TOKEN, log={"json": True})
+    config = PermitConfig(token=TOKEN, log=LoggerConfig(json=True))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -201,7 +210,7 @@ def test_finding_the_line_that_created_a_client_leaves_nothing_that_holds_it(
     """Reference counting alone frees a new client: no frame is left in a reference cycle."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        client = client_class(PermitConfig(token=TOKEN, log=log))
+        client = client_class(PermitConfig(token=TOKEN, log=LoggerConfig(**log)))
     freed = weakref.ref(client)
 
     gc.disable()
@@ -213,7 +222,7 @@ def test_finding_the_line_that_created_a_client_leaves_nothing_that_holds_it(
 
 
 def test_configure_logger_called_on_its_own_warns_at_the_line_that_called_it() -> None:
-    config = PermitConfig(token=TOKEN, log={"json": True})
+    config = PermitConfig(token=TOKEN, log=LoggerConfig(json=True))
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

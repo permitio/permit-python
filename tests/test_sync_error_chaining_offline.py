@@ -12,7 +12,7 @@ for a running event loop (PER-18026).
 import asyncio
 import contextlib
 import socket
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from typing import NamedTuple, TypeVar, cast
 
 import aiohttp
@@ -45,7 +45,7 @@ KINDS = ["background-loop", "own-loop"]
 
 
 @contextlib.contextmanager
-def blocking_calls(kind: str, config: PermitConfig) -> Iterator[BlockingCalls]:
+def blocking_calls(kind: str, config: PermitConfig) -> Generator[BlockingCalls, None, None]:
     """The calls of a `permit.sync.Permit`, or, for "own-loop", of objects built on their own."""
     if kind == "background-loop":
         with SyncPermit(config) as client:

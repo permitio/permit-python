@@ -168,7 +168,7 @@ def test_api_history_event_bodies_stay_the_text_the_api_sent() -> None:
 def test_http_methods_members_are_their_strings() -> None:
     assert isinstance(models.HttpMethods.post, str)
     assert models.HttpMethods.post == "post"
-    assert models.OPALHttpFetcherConfig(method="put").method == "put"
+    assert models.OPALHttpFetcherConfig.parse_obj({"method": "put"}).method == "put"
 
 
 def elements_config(**fields: Any) -> dict[str, Any]:

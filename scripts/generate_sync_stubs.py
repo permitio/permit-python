@@ -12,6 +12,11 @@ blocking client returns the result itself.
 A stub class subclasses the async class's bases rather than the async class itself,
 because a ``def`` overriding an ``async def`` is an incompatible override.
 
+A stub's annotations are not evaluated where they stand, as a module's are: a type checker
+reads every one of them in the scope of the whole class. So a builtin that names one of the
+class's methods, such as ``list`` in a class with a ``list`` method, is written
+``builtins.list`` in each annotation of that class.
+
 Run ``uv run python scripts/generate_sync_stubs.py`` after changing an async class. uv sync
 installs this checkout's permit in editable mode, so the script reads the classes in the
 working tree, not an installed release. tests/test_typing_surface.py fails while the
@@ -20,6 +25,7 @@ committed stub differs from what this script generates.
 
 import ast
 import builtins
+import copy
 import importlib
 import importlib.util
 import inspect
@@ -27,6 +33,9 @@ import pkgutil
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import TypeGuard
+
+from typing_extensions import override
 
 import permit
 from permit.utils.sync import SYNC_WRAPPER_MARKER, SyncClass, iscoroutine_func
@@ -356,8 +365,8 @@ def function_lines(
     return lines
 
 
-def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
-    """The annotations and typing decorators of a method, whose names the stub must import."""
+def signature_annotations(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """The annotations of a method's parameters and of its return value."""
     args = node.args
     every_arg = (
         args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
@@ -365,6 +374,12 @@ def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.e
     nodes = [arg.annotation for arg in every_arg if arg.annotation is not None]
     if node.returns is not None:
         nodes.append(node.returns)
+    return nodes
+
+
+def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """The annotations and typing decorators of a method, whose names the stub must import."""
+    nodes = signature_annotations(node)
     nodes.extend(
         decorator
         for decorator in node.decorator_list
@@ -372,6 +387,64 @@ def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.e
         or decorator_name(decorator).endswith(".setter")
     )
     return nodes
+
+
+def declared_in_stub(member: ast.stmt) -> TypeGuard[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Whether a statement of an async class's body is a method its stub class declares."""
+    return isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+        not member.name.startswith("_") or member.name == "__init__"
+    )
+
+
+def shadowed_builtins(
+    async_cls: type, tree: ast.Module, members: list[ast.FunctionDef | ast.AsyncFunctionDef]
+) -> set[str]:
+    """The builtins the stub class's annotations name that are also names of its methods.
+
+    Raises:
+        StubError: If an annotation names a method of the class that is not a builtin:
+            the stub could not refer to what the annotation means.
+    """
+    member_names = {member.name for member in members}
+    annotations = [node for member in members for node in signature_annotations(member)]
+    shadowed = referenced_names(annotations) & member_names
+    for name in sorted(shadowed):
+        if resolve(async_cls.__module__, tree, name) is not None:
+            msg = (
+                f"{async_cls.__name__}: the annotation name {name!r} is also one of its "
+                "methods, which hides it in the stub; teach the generator to qualify it"
+            )
+            raise StubError(msg)
+    return shadowed
+
+
+class BuiltinsQualifier(ast.NodeTransformer):
+    """Rewrites each bare name in ``names`` as ``builtins.<name>``."""
+
+    def __init__(self, names: set[str]) -> None:
+        self.names = names
+
+    @override
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        if node.id not in self.names:
+            return node
+        attribute = ast.Attribute(ast.Name("builtins", ast.Load()), node.id, ast.Load())
+        return ast.copy_location(attribute, node)
+
+
+def builtins_qualified(
+    member: ast.FunctionDef | ast.AsyncFunctionDef, names: set[str]
+) -> ast.FunctionDef | ast.AsyncFunctionDef:
+    """A copy of ``member`` whose annotations spell each of ``names`` ``builtins.<name>``."""
+    qualified = copy.deepcopy(member)
+    qualifier = BuiltinsQualifier(names)
+    args = qualified.args
+    for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
+        if arg is not None and arg.annotation is not None:
+            arg.annotation = qualifier.visit(arg.annotation)
+    if qualified.returns is not None:
+        qualified.returns = qualifier.visit(qualified.returns)
+    return qualified
 
 
 def referenced_names(nodes: list[ast.expr]) -> set[str]:
@@ -497,14 +570,13 @@ def class_lines(sync_cls: type, imports: dict[str, set[str | None]]) -> list[str
     source, tree = module_tree(async_cls.__module__)
     node = class_node(tree, async_cls.__name__)
     converted = converted_names(sync_cls)
+    shadowed = shadowed_builtins(async_cls, tree, [m for m in node.body if declared_in_stub(m)])
     emitted: set[str] = set()
     body: list[str] = docstring_lines(node, source, INDENT, converted)
     annotations: list[ast.expr] = []
     for member in node.body:
-        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if member.name.startswith("_") and member.name != "__init__":
-                continue
-            body.extend(function_lines(member, source, converted))
+        if declared_in_stub(member):
+            body.extend(function_lines(builtins_qualified(member, shadowed), source, converted))
             annotations.extend(annotation_nodes(member))
             emitted.add(member.name)
         elif isinstance(member, (ast.Assign, ast.AnnAssign)):
@@ -525,6 +597,8 @@ def class_lines(sync_cls: type, imports: dict[str, set[str | None]]) -> list[str
         raise StubError(msg)
 
     bases = record_imports(async_cls, tree, annotations, imports)
+    if shadowed:
+        imports["builtins"].add(None)
     head = (
         f"class {stub_name(sync_cls)}({', '.join(bases)}):"
         if bases

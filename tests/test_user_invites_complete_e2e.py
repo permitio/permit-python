@@ -128,19 +128,19 @@ async def setup_user_invites(permit: Permit) -> AsyncIterator[SetupUserInvites]:
         assert created_role.name == test_role.name
         logger.info(f"Created test role: {created_role.key}")
 
-        # Create invite objects with actual IDs - CONVERT UUIDs TO STRINGS
+        # Create invite objects with the actual IDs
         test_invite_1 = ElementsUserInviteCreate(
             **test_invite_data_1,
-            role_id=str(created_role.id),  # Convert UUID to string
-            tenant_id=str(created_tenant.id),  # Convert UUID to string
-            resource_instance_id=str(created_resource_instance.id),  # Convert UUID to string
+            role_id=created_role.id,
+            tenant_id=created_tenant.id,
+            resource_instance_id=created_resource_instance.id,
         )
 
         test_invite_2 = ElementsUserInviteCreate(
             **test_invite_data_2,
-            role_id=str(created_role.id),  # Convert UUID to string
-            tenant_id=str(created_tenant.id),  # Convert UUID to string
-            resource_instance_id=str(created_resource_instance.id),  # Convert UUID to string
+            role_id=created_role.id,
+            tenant_id=created_tenant.id,
+            resource_instance_id=created_resource_instance.id,
         )
         to_create_invites = [test_invite_1, test_invite_2]
 

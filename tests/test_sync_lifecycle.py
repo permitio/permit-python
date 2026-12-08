@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import traceback
+import types
 import warnings
 import weakref
 from collections.abc import Callable, Iterator
@@ -293,7 +294,7 @@ def test_async_with_is_refused(server: KeepAliveServer) -> None:
 
     async def enter() -> None:
         # The mistake a type checker reports too: this checks what it does at runtime.
-        async with client:  # type: ignore[misc]
+        async with client:  # type: ignore[misc]  # ty: ignore[invalid-context-manager]
             check(client)
 
     with pytest.raises(TypeError, match=r"use `with Permit\(\.\.\.\) as permit:`"):
@@ -1137,6 +1138,7 @@ def test_concurrent_calls_each_warn_at_their_own_line(probe: Probe) -> None:
                 future.result()
 
     def call_line(function: Callable[..., object]) -> tuple[str, int]:
+        assert isinstance(function, types.FunctionType)
         return function.__code__.co_filename, function.__code__.co_firstlineno + 2
 
     assert sorted((w.filename, w.lineno) for w in caught) == sorted(

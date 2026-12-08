@@ -11,6 +11,7 @@ from pytest_httpserver import HTTPServer
 
 from permit import Permit, PermitConfig
 from permit.api.base import SimpleHttpClient
+from permit.config import LoggerConfig
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
 from tests.utils import CLOUD_PDP_URL, offline_config
@@ -63,10 +64,7 @@ def permit_config() -> PermitConfig:
         token=token,
         pdp=pdp_address,
         api_url=api_url,
-        log={
-            "level": "debug",
-            "enable": True,
-        },
+        log=LoggerConfig(level="debug", enable=True),
     )
 
 
@@ -113,10 +111,7 @@ def permit_config_cloud() -> PermitConfig:
         token=token,
         pdp=pdp_address,
         api_url=api_url,
-        log={
-            "level": "debug",
-            "enable": True,
-        },
+        log=LoggerConfig(level="debug", enable=True),
     )
 
 

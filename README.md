@@ -529,7 +529,7 @@ names does.
 
 ## Type checking
 
-The package ships a `py.typed` marker (PEP 561), so mypy, pyright and IDEs check your
+The package ships a `py.typed` marker (PEP 561), so mypy, pyright, ty and IDEs check your
 calls into the SDK against its type annotations. No pydantic mypy plugin is needed.
 
 - The SDK's models are pydantic v1 models under both pydantic majors (with pydantic 2
@@ -663,9 +663,10 @@ says what to do instead.
   unpickling an instance of `PermitException` itself, not of `PermitConnectionError`: the
   pickle names the class, which permit 4.0 removes. Other later uses of an
   imported name do not. Type checkers flag it: mypy with `--enable-error-code deprecated`,
-  pyright in strict mode. `import permit` does not issue this warning. A star import of
-  `permit` or `permit.exceptions` binds `PermitException`, so it warns once, at the star-import
-  line, even where the code never uses the name; importing the names the code uses avoids it.
+  pyright in strict mode, ty by default. `import permit` does not issue this warning. A star
+  import of `permit` or `permit.exceptions` binds `PermitException`, so it warns once, at the
+  star-import line, even where the code never uses the name; importing the names the code uses
+  avoids it.
   Until you change the code, the warning filter
   `ignore:PermitException is deprecated:DeprecationWarning` silences it. Filters for the
   message of earlier releases, "Use PermitError instead", do not match it.

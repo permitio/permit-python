@@ -5,9 +5,11 @@ from loguru import logger
 
 from permit import Permit, RoleCreate, TenantCreate, UserCreate
 from permit.api.models import (
+    ActionBlockEditable,
     ResourceCreate,
     ResourceInstanceCreate,
     RoleAssignmentCreate,
+    RoleBlockEditable,
 )
 from permit.exceptions import PermitAlreadyExistsError
 
@@ -23,28 +25,28 @@ ACCOUNT = ResourceCreate(
     urn="prn:gdrive:account",
     description="a google drive account",
     actions={
-        "view": {},
-        "create": {},
-        "delete": {},
-        "update": {},
+        "view": ActionBlockEditable(),
+        "create": ActionBlockEditable(),
+        "delete": ActionBlockEditable(),
+        "update": ActionBlockEditable(),
     },
     # tests creation of resource roles as part of the resource
     roles={
-        EDITOR: {
-            "name": "Admin",
-            "permissions": [
+        EDITOR: RoleBlockEditable(
+            name="Admin",
+            permissions=[
                 "view",
                 "create",
                 "delete",
                 "update",
             ],
-        },
-        VIEWER: {
-            "name": "Member",
-            "permissions": [
+        ),
+        VIEWER: RoleBlockEditable(
+            name="Member",
+            permissions=[
                 "view",
             ],
-        },
+        ),
     },
 )
 

@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 
@@ -369,6 +369,8 @@ class TenantsApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        tenants = cast("list[TenantCreate]", tenants)
         return await self.__bulk_operations.post(
             "",
             model=TenantCreateBulkOperationResult,

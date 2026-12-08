@@ -21,16 +21,18 @@ import socketserver
 import threading
 import time
 import traceback
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, ClassVar, NamedTuple, cast
+from typing import Any, ClassVar, NamedTuple, TypedDict, cast
 
 import aiohttp
 import pytest
 from loguru import logger
+from typing_extensions import Unpack
 
 from permit import Permit, PermitConfig
 from permit.api.base import SimpleHttpClient
+from permit.config import LoggerConfig
 from permit.exceptions import PermitConnectionError
 from permit.sync import Permit as SyncPermit
 from permit.utils.sdk_logger import sdk_logger
@@ -110,7 +112,7 @@ class _StallingServer(socketserver.ThreadingTCPServer):
 
 
 @contextlib.contextmanager
-def stalling_server(first_bytes: bytes) -> Iterator[_StallingServer]:
+def stalling_server(first_bytes: bytes) -> Generator[_StallingServer, None, None]:
     server = _StallingServer(first_bytes)
     # A short poll interval: shutdown() waits for the next poll.
     thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
@@ -123,16 +125,20 @@ def stalling_server(first_bytes: bytes) -> Iterator[_StallingServer]:
 
 
 @contextlib.contextmanager
-def stalled_lookups(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def stalled_lookups(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Make the lookup of ``STALLED_HOST`` wait until the test ends, then fail."""
     release = threading.Event()
     resolve = socket.getaddrinfo
 
-    def getaddrinfo(host: object, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401 - as socket's
+    def getaddrinfo(
+        host: bytes | str | None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:  # noqa: ANN401 - as socket's
         if host == STALLED_HOST:
             release.wait(SERVER_SECONDS)
             raise socket.gaierror(socket.EAI_NONAME, "stalled on purpose")
-        return resolve(host, *args, **kwargs)  # type: ignore[arg-type]
+        return resolve(host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     try:
@@ -222,7 +228,14 @@ STALLS = [
 ]
 
 
-def config_for(url: str, *, proxied: bool = False, **timeouts: int) -> PermitConfig:
+class Timeouts(TypedDict, total=False):
+    """The request timeouts a test sets, in seconds, as PermitConfig takes them."""
+
+    api_timeout: int
+    pdp_timeout: int
+
+
+def config_for(url: str, *, proxied: bool = False, **timeouts: Unpack[Timeouts]) -> PermitConfig:
     """A config for an API and PDP at ``url``, its context already resolved, logging on."""
     return PermitConfig(
         token=SENTINEL,
@@ -230,7 +243,7 @@ def config_for(url: str, *, proxied: bool = False, **timeouts: int) -> PermitCon
         pdp=url,
         api_context=offline_config(url).api_context,
         proxy_facts_via_pdp=proxied,
-        log={"enable": True},
+        log=LoggerConfig(enable=True),
         **timeouts,
     )
 
@@ -263,7 +276,7 @@ def blocking_outcome_of(call: Callable[[], object]) -> Outcome:
 
 
 async def outcomes(
-    client_class: type[Permit], url: str, cases: list[Case], **timeouts: int
+    client_class: type[Permit], url: str, cases: list[Case], **timeouts: Unpack[Timeouts]
 ) -> dict[str, Outcome]:
     """Make each case's request at once, through a client of ``client_class`` per kind."""
     clients = {

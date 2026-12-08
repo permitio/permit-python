@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 
@@ -257,6 +257,8 @@ class RelationshipTuplesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        tuples = cast("list[RelationshipTupleCreate]", tuples)
         return await self.__relationship_tuples.post(
             "/bulk",
             model=RelationshipTupleCreateBulkOperationResult,
@@ -292,6 +294,8 @@ class RelationshipTuplesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        tuples = cast("list[RelationshipTupleDelete]", tuples)
         return await self.__relationship_tuples.delete(
             "/bulk",
             model=RelationshipTupleDeleteBulkOperationResult,

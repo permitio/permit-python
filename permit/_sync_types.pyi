@@ -451,7 +451,7 @@ class SyncConditionSetRulesApi(BasePermitApi):
         resource_set_key: str | None = None,
         page: int = 1,
         per_page: int = 100,
-    ) -> list[ConditionSetRuleRead]:
+    ) -> builtins.list[ConditionSetRuleRead]:
         """Retrieves a list of condition set rule rules.
 
         Args:
@@ -502,7 +502,7 @@ class SyncConditionSetRulesApi(BasePermitApi):
 
 class SyncConditionSetsApi(BasePermitApi):
     """Manage condition sets (user sets and resource sets) for ABAC policies."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[ConditionSetRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ConditionSetRead]:
         """Retrieves a list of condition sets.
 
         Args:
@@ -664,7 +664,9 @@ class SyncDeprecatedApi(BasePermitApi):
 class SyncEnvironmentsApi(BasePermitApi):
     """Manage the environments of a project."""
     def __init__(self, config: PermitConfig) -> None: ...
-    def list(self, project_key: str, page: int = 1, per_page: int = 100) -> list[EnvironmentRead]:
+    def list(
+        self, project_key: str, page: int = 1, per_page: int = 100
+    ) -> builtins.list[EnvironmentRead]:
         """Retrieves a list of environments.
 
         Args:
@@ -1282,7 +1284,7 @@ class SyncPdpsApi(BasePermitApi):
 class SyncProjectsApi(BasePermitApi):
     """Manage the projects of an organization."""
     def __init__(self, config: PermitConfig) -> None: ...
-    def list(self, page: int = 1, per_page: int = 100) -> list[ProjectRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ProjectRead]:
         """Retrieves a list of projects.
 
         Args:
@@ -1397,7 +1399,7 @@ class SyncRelationshipTuplesApi(BasePermitApi):
         relation_key: str | None = None,
         object_key: str | None = None,
         tenant_key: str | None = None,
-    ) -> list[RelationshipTupleRead]:
+    ) -> builtins.list[RelationshipTupleRead]:
         """Retrieves a list of relationship tuples based on the specified filters.
 
         Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
@@ -1562,7 +1564,7 @@ class SyncResourceActionGroupsApi(BasePermitApi):
     """Manage the action groups of a resource."""
     def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
-    ) -> list[ResourceActionGroupRead]:
+    ) -> builtins.list[ResourceActionGroupRead]:
         """Retrieves a list of action groups.
 
         Args:
@@ -1679,7 +1681,7 @@ class SyncResourceActionsApi(BasePermitApi):
     """Manage the actions of a resource."""
     def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
-    ) -> list[ResourceActionRead]:
+    ) -> builtins.list[ResourceActionRead]:
         """Retrieves a list of actions.
 
         Args:
@@ -1796,7 +1798,7 @@ class SyncResourceAttributesApi(BasePermitApi):
     """Manage the attributes of a resource."""
     def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
-    ) -> list[ResourceAttributeRead]:
+    ) -> builtins.list[ResourceAttributeRead]:
         """Retrieves a list of attributes.
 
         Args:
@@ -1922,7 +1924,7 @@ class SyncResourceInstancesApi(BasePermitApi):
         resource_key: str | None = None,
         detailed_key: bool | None = None,
         search_key: str | None = None,
-    ) -> list[ResourceInstanceRead]:
+    ) -> builtins.list[ResourceInstanceRead]:
         """Retrieves a list of resource instances.
 
         Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
@@ -2256,7 +2258,9 @@ class SyncResourceRelationsApi(BasePermitApi):
 
 class SyncResourceRolesApi(BasePermitApi):
     """Represents the interface for managing resource roles."""
-    def list(self, resource_key: str, page: int = 1, per_page: int = 100) -> list[ResourceRoleRead]:
+    def list(
+        self, resource_key: str, page: int = 1, per_page: int = 100
+    ) -> builtins.list[ResourceRoleRead]:
         """Retrieves a list of resource roles.
 
         Args:
@@ -2467,7 +2471,7 @@ class SyncResourceRolesApi(BasePermitApi):
 
 class SyncResourcesApi(BasePermitApi):
     """Manage resources (the object types permissions are granted on)."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[ResourceRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ResourceRead]:
         """Retrieves a list of resources.
 
         Args:
@@ -2590,14 +2594,14 @@ class SyncRoleAssignmentsApi(BasePermitApi):
     """Assign roles to users and list or remove role assignments."""
     def list(
         self,
-        user_key: str | list[str] | None = None,
-        role_key: str | list[str] | None = None,
-        tenant_key: str | list[str] | None = None,
+        user_key: str | builtins.list[str] | None = None,
+        role_key: str | builtins.list[str] | None = None,
+        tenant_key: str | builtins.list[str] | None = None,
         resource_key: str | None = None,
         resource_instance_key: str | None = None,
         page: int = 1,
         per_page: int = 100,
-    ) -> list[RoleAssignmentRead]:
+    ) -> builtins.list[RoleAssignmentRead]:
         """Retrieves a list of role assignments based on the specified filters.
 
         With ``proxy_facts_via_pdp``, the request goes through the PDP, which forwards only
@@ -2764,7 +2768,7 @@ class SyncRoleAssignmentsApi(BasePermitApi):
 
 class SyncRolesApi(BasePermitApi):
     """Represents the interface for managing roles."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[RoleRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[RoleRead]:
         """Retrieves a list of roles.
 
         Args:
@@ -2930,7 +2934,7 @@ class SyncRolesApi(BasePermitApi):
 
 class SyncTenantsApi(BasePermitApi):
     """Manage tenants and the users in them."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[TenantRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[TenantRead]:
         """Retrieves a list of tenants.
 
         Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
@@ -3213,7 +3217,7 @@ class SyncUserAttributesApi(BasePermitApi):
     key with the SDK's API context set to the environment. Each request goes to the Permit
     REST API, also with ``proxy_facts_via_pdp`` on.
     """
-    def list(self, page: int = 1, per_page: int = 100) -> list[ResourceAttributeRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ResourceAttributeRead]:
         """Lists the attributes defined on users.
 
         Needs an environment-level API key, or a broader key with the SDK's API context
@@ -3929,7 +3933,7 @@ class SyncPdpRoleAssignmentsApi(BasePdpPermitApi):
         resource_instance_key: str | None = None,
         page: int = 1,
         per_page: int = 100,
-    ) -> list[RoleAssignment]:
+    ) -> builtins.list[RoleAssignment]:
         """Retrieves a list of role assignments based on the specified filters.
 
         Container PDP only: the cloud PDP does not serve ``/local/role_assignments``. It

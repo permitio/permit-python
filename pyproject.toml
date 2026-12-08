@@ -94,7 +94,7 @@ Repository = "https://github.com/permitio/permit-python"
 # resolve the same versions. Dependabot raises them. A pin also gives the CVE
 # scan a version to evaluate: a spec with no bound has none, so a package listed
 # that way is absent from every audit. These pins are the only place the ruff,
-# mypy and typos versions are set: their hooks in .pre-commit-config.yaml are
+# mypy, ty and typos versions are set: their hooks in .pre-commit-config.yaml are
 # `repo: local` and run the copies `uv run --locked` installs from uv.lock, so
 # CI lints and type-checks with exactly these versions, and a Dependabot bump of
 # a pin moves the hook with it.
@@ -136,6 +136,8 @@ dev = [
     # certificate signed by a throwaway CA that trustme makes in memory, so no private key
     # is committed. It brings cryptography, which only the tests use.
     "trustme==1.2.1",
+    # The second type checker, run alongside mypy with the settings in [tool.ty].
+    "ty==0.0.115",
     "typos==1.52.2",
     # The uv version CI runs: every setup-uv step reads it from uv.lock
     # (version-file), except the publish build job, which pins its own version
@@ -448,3 +450,33 @@ warn_unused_ignores = false
 # call looks like it returns a coroutine.
 module = ["tests.test_fix_sync"]
 disable_error_code = ["comparison-overlap", "unused-coroutine"]
+
+# ty runs alongside mypy (PER-19237), as the ty hook in .pre-commit-config.yaml, with its
+# default rules. Both must pass.
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ty.src]
+# The directories mypy checks (see [tool.mypy]).
+include = ["permit", "tests", ".github/scripts", "scripts", "skills"]
+exclude = [
+    # Generated (see [tool.ruff]). ty still reads it to type the code that imports it.
+    "permit/api/models.py",
+    # The migration scanner's test input (see [tool.ruff]).
+    "skills/tests/fixtures",
+    # A user's code as mypy sees it, checked by tests/test_typing_surface.py with its own
+    # settings. Its `# type: ignore[...]` lines are errors on purpose.
+    "tests/type_check",
+]
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.ty.analysis]
+# Only `# ty: ignore[rule]` silences ty, so a `# type: ignore` written for mypy cannot hide
+# a ty diagnostic as well.
+respect-type-ignore-comments = false
+# Installed only on Python 3.10 (see the dev group and mypy's tomli override). ty reads the
+# 3.10 branch that imports it on any interpreter. Not an inline ignore: on Python 3.10, where
+# tomli resolves, ty would report the ignore as unused.
+allowed-unresolved-imports = ["tomli"]

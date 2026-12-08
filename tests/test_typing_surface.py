@@ -13,17 +13,20 @@ import pkgutil
 import re
 import subprocess
 import sys
+from collections import defaultdict
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 import permit
+from permit.api.sync_api_client import SyncConditionSetsApi
 from permit.utils.sync import SYNC_WRAPPER_MARKER, SyncClass, iscoroutine_func
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TYPE_CHECK_DIR = REPO_ROOT / "tests" / "type_check"
 STUB = REPO_ROOT / "permit" / "_sync_types.pyi"
+CONDITION_SETS_SOURCE = REPO_ROOT / "permit" / "api" / "condition_sets.py"
 # A call such as ``permit.api.users.get(`` and the dotted name it calls.
 CALL = re.compile(r"([\w.]+)\s*\(")
 # The same, awaited: ``await permit.check(`` or ``await(permit.check(``.
@@ -98,6 +101,106 @@ def test_stub_imports_order_names_as_ruff_does() -> None:
         "from models import CONST, Ab, APIa, PaginatedResultUserRead, PDPDataRefreshResponse, "
         "Pdpx, a_var"
     )
+
+
+def test_no_stub_annotation_names_a_method_of_its_own_class() -> None:
+    """A type checker reads a stub class's annotations in the scope of the whole class.
+
+    There, ``list[RoleRead]`` in a class with a ``list`` method names the method, which ty
+    reports as an invalid type form.
+    """
+    shadowed: list[str] = []
+    checked = 0
+    for node in ast.parse(STUB.read_text()).body:
+        if not isinstance(node, ast.ClassDef):
+            continue
+        methods = [member for member in node.body if isinstance(member, ast.FunctionDef)]
+        names = {method.name for method in methods}
+        for method in methods:
+            args = method.args
+            every_arg = [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
+            annotations = [arg.annotation for arg in every_arg if arg is not None]
+            for annotation in [*annotations, method.returns]:
+                if annotation is None:
+                    continue
+                checked += 1
+                shadowed.extend(
+                    f"{node.name}.{method.name}: {ast.unparse(annotation)}"
+                    for name in ast.walk(annotation)
+                    if isinstance(name, ast.Name) and name.id in names
+                )
+
+    assert checked, "read no annotations from the stub"
+    assert not shadowed, "\n".join(shadowed)
+
+
+STUB_SHADOWING_SOURCE = '''\
+import builtins
+import datetime
+
+from permit.api.models import RoleRead
+
+
+class RolesApi:
+    async def list(self, keys: list[str] | None = None) -> list[RoleRead]:
+        """Lists the roles."""
+    async def get(self, key: str) -> RoleRead: ...
+    async def bulk_delete(self, keys: builtins.list[str]) -> None: ...
+    async def date(self) -> datetime.date: ...
+'''
+
+
+def stub_shadowing_case(source: str) -> tuple[type, ast.Module, list[ast.AsyncFunctionDef]]:
+    """A class's stand-in, the tree of ``source`` and its methods, as the generator reads them."""
+    tree = ast.parse(source)
+    (cls,) = (node for node in tree.body if isinstance(node, ast.ClassDef))
+    methods = [member for member in cls.body if isinstance(member, ast.AsyncFunctionDef)]
+    return type(cls.name, (), {"__module__": "permit.api.roles"}), tree, methods
+
+
+def test_stub_generator_qualifies_a_builtin_that_a_method_shadows() -> None:
+    generator = load_stub_generator()
+    async_cls, tree, methods = stub_shadowing_case(STUB_SHADOWING_SOURCE)
+
+    shadowed = generator.shadowed_builtins(async_cls, tree, methods)
+    rendered = [
+        line
+        for method in methods
+        for line in generator.function_lines(
+            generator.builtins_qualified(method, shadowed), STUB_SHADOWING_SOURCE, set()
+        )
+    ]
+
+    assert shadowed == {"list"}
+    assert rendered == [
+        "    def list(self, keys: builtins.list[str] | None = None) -> builtins.list[RoleRead]:",
+        '        """Lists the roles."""',
+        "    def get(self, key: str) -> RoleRead: ...",
+        "    def bulk_delete(self, keys: builtins.list[str]) -> None: ...",
+        "    def date(self) -> datetime.date: ...",
+    ]
+    assert "builtins" not in ast.unparse(methods[0]), "the async class's own tree changed"
+
+
+def test_stub_generator_rejects_an_annotation_a_method_shadows_that_is_not_a_builtin() -> None:
+    generator = load_stub_generator()
+    source = STUB_SHADOWING_SOURCE.replace("import datetime", "from datetime import date")
+    async_cls, tree, methods = stub_shadowing_case(source.replace("datetime.date", "date"))
+
+    with pytest.raises(generator.StubError, match=r"^RolesApi: .*'date' is also one of its"):
+        generator.shadowed_builtins(async_cls, tree, methods)
+
+
+def test_stub_generator_imports_builtins_for_a_class_whose_module_does_not() -> None:
+    """permit/api/condition_sets.py has a ``list`` method and no ``import builtins``."""
+    generator = load_stub_generator()
+    imports: dict[str, set[str | None]] = defaultdict(set)
+
+    lines = generator.class_lines(SyncConditionSetsApi, imports)
+
+    assert "import builtins" not in CONDITION_SETS_SOURCE.read_text()
+    assert any("-> builtins.list[ConditionSetRead]:" in line for line in lines)
+    assert imports["builtins"] == {None}
 
 
 def runtime_sync_classes() -> dict[str, type]:

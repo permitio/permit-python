@@ -26,7 +26,7 @@ from loguru import logger
 from pytest_httpserver import HTTPServer
 
 from permit import Permit
-from permit.config import PermitConfig
+from permit.config import LoggerConfig, PermitConfig
 from permit.enforcement.enforcer import Enforcer
 from permit.exceptions import PermitConnectionError
 from permit.sync import Permit as SyncPermit
@@ -630,7 +630,7 @@ def test_the_unreadable_answer_is_logged_at_error_and_raised_redacted_and_trunca
     """The API key is replaced before the body is cut, so no part of it shows."""
     url = httpserver.url_for("").rstrip("/")
     config = PermitConfig(
-        token=SECRET, api_url=url, pdp=url, log={"enable": True, "level": "error"}
+        token=SECRET, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="error")
     )
     # The body is shown cut to 1,000 characters. Cut before the key were replaced, it would
     # end with the key's first 15 characters; replaced first, the whole "[REDACTED]" shows.

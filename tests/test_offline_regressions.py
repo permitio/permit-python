@@ -240,10 +240,11 @@ async def test_users_unassign_role_sends_the_same_body_for_a_dict(
 def test_model_input_parameters_are_the_bare_model_at_runtime() -> None:
     # ModelInput and ModelListInput widen these annotations for type checkers only.
     # validate_arguments reads the runtime annotation and must still see the model.
-    # (It records the undecorated function as `raw_function`, which its types omit.)
-    create = UsersApi.create.raw_function  # type: ignore[attr-defined]
-    bulk_create = UsersApi.bulk_create.raw_function  # type: ignore[attr-defined]
-    sync = UsersApi.sync.raw_function  # type: ignore[attr-defined]
+    # (It records the undecorated function as `raw_function`, which its types omit: so it is
+    # read from the function's __dict__.)
+    create = vars(UsersApi.create)["raw_function"]
+    bulk_create = vars(UsersApi.bulk_create)["raw_function"]
+    sync = vars(UsersApi.sync)["raw_function"]
     assert get_type_hints(create)["user_data"] is UserCreate
     assert get_type_hints(bulk_create)["users"] == List[UserCreate]  # noqa: UP006 - as in 3.0.0
     # sync() passes an invalid dict through as it is, which a bare dict keeps doing.
@@ -251,12 +252,13 @@ def test_model_input_parameters_are_the_bare_model_at_runtime() -> None:
 
 
 def test_user_and_resource_aliases_work_with_isinstance() -> None:
-    # Type checkers see Dict[str, Any] in these aliases. At runtime they keep the
-    # bare dict, because isinstance rejects a parameterized one.
-    assert isinstance({"key": "user-1"}, User)
-    assert isinstance("user-1", User)
-    assert isinstance({"type": "document"}, Resource)
-    assert isinstance("document", Resource)
+    # Type checkers see Dict[str, Any] in these aliases, and reject them as isinstance's
+    # second argument. At runtime they keep the bare dict, because isinstance rejects a
+    # parameterized one: which is what this test checks.
+    assert isinstance({"key": "user-1"}, User)  # ty: ignore[invalid-argument-type]
+    assert isinstance("user-1", User)  # ty: ignore[invalid-argument-type]
+    assert isinstance({"type": "document"}, Resource)  # ty: ignore[invalid-argument-type]
+    assert isinstance("document", Resource)  # ty: ignore[invalid-argument-type]
 
 
 async def test_users_create_rejects_an_invalid_dict_before_sending_anything(

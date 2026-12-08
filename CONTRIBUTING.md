@@ -23,7 +23,7 @@ which comes from the `dev` group. If `.git/hooks/pre-commit` was installed by pr
 import the working tree's `permit`. `.python-version` selects Python 3.11, the version the
 end-to-end CI jobs run on. The SDK itself supports Python 3.10 and later.
 
-The ruff, mypy and typos hooks run through `uv run --locked`, which syncs `.venv` to `uv.lock`
+The ruff, mypy, ty and typos hooks run through `uv run --locked`, which syncs `.venv` to `uv.lock`
 before running the tool, so the versions in `uv.lock` are the only ones in play; the hooks fail
 if `uv.lock` is out of date with `pyproject.toml`. That sync uses the default groups, so a commit
 also switches a `.venv` synced with `--group pydantic-v1` back to pydantic 2.x. To run every
@@ -39,15 +39,17 @@ The same checks one tool at a time:
 uv run ruff check              # lint (the rule set is `select = ["ALL"]` minus justified ignores)
 uv run ruff format             # format
 uv run mypy                    # strict type check of every Python file but the generated models
+uv run ty check                # the same files with ty's default rules
 uv run typos                   # spelling
 ```
 
 The SDK is type-checked against both pydantic majors, because it imports pydantic differently
-per major. CI runs mypy once more under pydantic 1; do the same locally when touching a pydantic
-import:
+per major. CI runs mypy and ty once more under pydantic 1; do the same locally when touching a
+pydantic import:
 
 ```sh
 uv run --group pydantic-v1 mypy
+uv run --group pydantic-v1 ty check
 ```
 
 ## Dependencies
@@ -147,6 +149,16 @@ versions the runtime requirements allow and at the newest.
 project sees an installed permit, and fails while `permit/_sync_types.pyi` is out of date
 (see [Regenerating the sync stubs](#regenerating-the-sync-stubs)). The `mypy` hook
 type-checks the SDK itself, strictly and with the pydantic plugin (see [Setup](#setup)).
+
+The `ty` hook runs [ty](https://docs.astral.sh/ty/) on the files mypy checks, except
+`tests/type_check`, with its default rules and the settings in `[tool.ty]` in `pyproject.toml`.
+Both type checkers must pass. Warnings fail too, and ty does not read `# type: ignore`, so a
+`# type: ignore` written for mypy never hides a ty diagnostic. Fix a diagnostic where the fix
+changes no behaviour; otherwise silence it with `# ty: ignore[<rule>]` and the reason, on
+the line ty reports. On a line that mypy flags too, put mypy's comment first:
+`# type: ignore[override]  # ty: ignore[incompatible-method-override]`. ty reports an ignore
+comment that no longer silences anything. `tests/test_ty_config.py` plants type errors in
+a copy of the configuration and checks that ty reports them.
 
 ### Connection reuse
 
@@ -374,6 +386,12 @@ each call of a method the blocking class makes blocking, and stops with an error
 example awaits anything else or uses `async with`, `async for` or `async def`, which have no
 blocking form. Examples in other fences are copied as they are, and
 `tests/test_typing_surface.py` fails if one of them awaits a blocking method.
+
+Type checkers read a stub's annotations in the finished class, where a method named `list`
+hides the builtin `list`. So wherever an annotation names a builtin that a method of the
+same class hides, the generator writes `builtins.` before it, as in `builtins.list[str]`. It
+stops with an error when such a method hides a name that is not a builtin, such as an
+imported class, which `builtins.` cannot reach.
 
 ## Regenerating the API models
 

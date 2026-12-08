@@ -42,7 +42,7 @@ updates:
       # must not hold up the runtime dependency updates grouped below, so they
       # get a PR of their own.
       lint-tools:
-        patterns: ["ruff", "mypy", "typos", "prek"]
+        patterns: ["ruff", "mypy", "ty", "typos", "prek"]
       # The docs group's site builder, the API reference plugin and parser, and
       # the Markdown extensions mkdocs.yml enables (PER-16775). Zensical is
       # alpha, so any release can change what the docs job's gate sees; a bump
@@ -106,9 +106,9 @@ updates:
   # pre-commit, but Dependabot only reads and rewrites that file, so it works
   # the same with prek. Dependabot follows the `# frozen: vX` comment on
   # SHA-pinned revs and rewrites the SHA and the comment together. `repo: local`
-  # hooks (ruff, mypy, typos, uv-lock) are skipped: ruff, mypy and typos come
-  # from uv.lock, which the "uv" entry above maintains, and uv-lock runs the uv
-  # on PATH. Only `default-days` cooldown is supported for this ecosystem.
+  # hooks (ruff, mypy, ty, typos, uv-lock) are skipped: ruff, mypy, ty and typos
+  # come from uv.lock, which the "uv" entry above maintains, and uv-lock runs the
+  # uv on PATH. Only `default-days` cooldown is supported for this ecosystem.
   - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:
