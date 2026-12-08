@@ -12,13 +12,21 @@ Contract (the workflow depends on every line of this):
   vulnerable, and parse-failure alike. The workflow finds its previous comment
   by that prefix, so an output state that omitted it would post a second
   comment beside the stale one instead of replacing it.
-* Exit code is 0 for every input except a missing CLI argument (2). Garbage,
-  truncated JSON and empty files all still produce a complete marker-prefixed
-  body. The workflow only posts when this script exits 0, so failing on bad
-  input would silently strip the PR of its only signal.
+* Exit code is 0 for every input except a missing CLI argument (2), in every
+  mode but --gate. Garbage, truncated JSON and empty files all still produce a
+  complete marker-prefixed body. The workflow only posts when this script exits
+  0, so failing on bad input would silently strip the PR of its only signal.
+* --gate exits 1 on a fixable HIGH/CRITICAL advisory, on a scanner report it
+  cannot read, and on an expired or stale entry of the exception list, and 2
+  when the exception list cannot be used.
 * A pip-audit report that is missing, unreadable or incomplete never gates, but
   it is always named in the markdown and the Slack message, so a pip-audit that
   did not run can never read as a pip-audit that found nothing.
+* An advisory the exception list accepts (audit_exceptions.json, next to this
+  script) does not gate, and every output lists it with its reason, ticket and
+  expiry date, so an accepted advisory never reads as a clean tree. An expired
+  entry accepts nothing, so every output shows its advisory as it would without
+  the entry.
 
 Stdlib only: this runs on a bare actions/setup-python with nothing installed.
 """
@@ -27,11 +35,31 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
 MARKER = "<!-- permit-python:audit:deps -->"
+
+# Advisories the gate accepts, each for one package version on one Python, until a date
+# (CONTRIBUTING.md, "Dependencies").
+EXCEPTIONS_FILE = Path(__file__).with_name("audit_exceptions.json")
+
+# The Python each tree audit-deps.sh writes is resolved on. An exception names one Python and
+# matches a finding only in a tree listed here at that Python; a report under any other label
+# matches no exception.
+TREE_PYTHONS = {
+    "runtime-ceiling": "3.10",
+    "runtime-floor": "3.10",
+    "runtime-floor-pydantic-v2": "3.10",
+    "dev-ceiling": "3.10",
+    "runtime-ceiling-newest-python": "3.14",
+}
+
+EXCEPTION_FIELDS = ("id", "package", "installed", "python", "reason", "ticket", "expires")
+_TICKET = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 
 SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 BLOCKING_SEVERITIES = {"CRITICAL", "HIGH"}
@@ -72,6 +100,8 @@ class Finding:
         title: str,
         url: str,
         source: str,
+        *,
+        aliases: tuple[str, ...] = (),
     ) -> None:
         self.id = vuln_id
         self.package = package
@@ -81,6 +111,8 @@ class Finding:
         self.title = title
         self.url = url
         self.sources = {source}
+        # Every ID the advisory is known by, which an exception's id is compared against.
+        self.ids = frozenset({vuln_id, *aliases})
 
     @property
     def key(self) -> tuple[str, str]:
@@ -212,12 +244,12 @@ def parse_pip_audit(doc: object, source: str = "pip-audit") -> list[Finding]:
             # a different order on each run. The id is half of the merge key,
             # so an unsorted one would list the same advisory once per tree.
             aliases = vuln.get("aliases") or []
-            alias_str = ""
-            if isinstance(aliases, list) and aliases:
-                alias_str = f" ({', '.join(sorted(str(a) for a in aliases)[:3])})"
+            aliases = sorted(str(a) for a in aliases) if isinstance(aliases, list) else []
+            alias_str = f" ({', '.join(aliases[:3])})" if aliases else ""
+            vuln_id = str(vuln.get("id") or "UNKNOWN")
             findings.append(
                 Finding(
-                    vuln_id=str(vuln.get("id") or "UNKNOWN") + alias_str,
+                    vuln_id=vuln_id + alias_str,
                     package=name,
                     installed=version,
                     severity="UNKNOWN",
@@ -225,6 +257,7 @@ def parse_pip_audit(doc: object, source: str = "pip-audit") -> list[Finding]:
                     title=str(vuln.get("description") or ""),
                     url="",
                     source=source,
+                    aliases=(vuln_id, *aliases),
                 )
             )
     return findings
@@ -278,6 +311,202 @@ def merge(groups: list[list[Finding]]) -> list[Finding]:
     )
 
 
+def _normalize_name(name: str) -> str:
+    """Normalize a package name as PEP 503 does, so `DNSPython` and `dnspython` are equal."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def tree_of(label: str) -> str | None:
+    """Return the tree a report label names (`trivy:runtime-floor` names `runtime-floor`)."""
+    _, sep, tree = label.partition(":")
+    return tree if sep else None
+
+
+class AuditException:
+    """One entry of the exception list: an advisory accepted for one version on one Python."""
+
+    def __init__(self, entry: dict[str, str]) -> None:
+        self.id = entry["id"]
+        self.package = entry["package"]
+        self.installed = entry["installed"]
+        self.python = entry["python"]
+        self.reason = entry["reason"]
+        self.ticket = entry["ticket"]
+        # The last day the entry applies.
+        self.expires = date.fromisoformat(entry["expires"])
+        # The findings the entry accepted.
+        self.findings: list[Finding] = []
+        # Every report, as scanner:tree, that held a finding the entry matches, accepted or not.
+        self.matched_in: set[str] = set()
+
+    def expired(self, today: date) -> bool:
+        """Whether `today` is past the last day the entry applies."""
+        return today > self.expires
+
+    def matches(self, finding: Finding, tree: str | None) -> bool:
+        """Whether the finding is this advisory, in this package version, on this Python."""
+        return (
+            tree is not None
+            and TREE_PYTHONS.get(tree) == self.python
+            and self.id in finding.ids
+            and _normalize_name(finding.package) == _normalize_name(self.package)
+            and finding.installed == self.installed
+        )
+
+    @property
+    def severity(self) -> str:
+        """The worst severity among the findings this entry accepted."""
+        return min((f.severity for f in self.findings), key=SEVERITY_ORDER.index)
+
+    @property
+    def sources(self) -> list[str]:
+        """The reports, as scanner:tree, that held a finding this entry accepted."""
+        return sorted({source for finding in self.findings for source in finding.sources})
+
+    @property
+    def url(self) -> str:
+        """A link to the advisory, from the first finding that carries one."""
+        return next((f.url for f in self.findings if f.url.startswith("http")), "")
+
+    def describe(self) -> str:
+        """Name the entry the way every message about it does."""
+        return f"{self.id} in {self.package} {self.installed} on Python {self.python}"
+
+
+def _parse_date(text: str) -> date | None:
+    """Parse a YYYY-MM-DD date and nothing else (date.fromisoformat also takes 20270331)."""
+    try:
+        parsed = date.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == text else None
+
+
+def _entry_problem(raw: object) -> str | None:
+    """Return what is wrong with one entry of the exception list, or None."""
+    if not isinstance(raw, dict):
+        return "is not a JSON object"
+    missing = [field for field in EXCEPTION_FIELDS if field not in raw]
+    unknown = sorted(str(field) for field in set(raw) - set(EXCEPTION_FIELDS))
+    if missing or unknown:
+        return f"has missing fields {missing} and unknown fields {unknown}"
+    empty = [f for f in EXCEPTION_FIELDS if not isinstance(raw[f], str) or not raw[f].strip()]
+    if empty:
+        return f"needs non-empty strings for {', '.join(empty)}"
+    # A padded value can never equal what a scanner prints, so the entry would match nothing.
+    padded = [f for f in EXCEPTION_FIELDS if raw[f] != raw[f].strip()]
+    if padded:
+        return f"has leading or trailing whitespace in {', '.join(padded)}"
+    pythons = sorted(set(TREE_PYTHONS.values()))
+    valid = {
+        "python": raw["python"] in pythons,
+        "ticket": _TICKET.fullmatch(raw["ticket"]) is not None,
+        "expires": _parse_date(raw["expires"]) is not None,
+    }
+    invalid = [f"{field} {raw[field]!r}" for field, ok in valid.items() if not ok]
+    if invalid:
+        return (
+            f"has an invalid {', '.join(invalid)}: python must be one a tree is resolved on "
+            f"({', '.join(pythons)}), ticket an ID such as PER-123, expires a YYYY-MM-DD date"
+        )
+    return None
+
+
+def _no_repeated_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build a JSON object, refusing a key given twice (json.loads would keep the last)."""
+    obj: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in obj:
+            msg = f"the key {key!r} appears twice in one object"
+            raise ValueError(msg)
+        obj[key] = value
+    return obj
+
+
+def load_exceptions(path: Path) -> tuple[list[AuditException], str | None]:
+    """Read the exception list; return (entries, None), or ([], why it cannot be used).
+
+    Strict, so a typo cannot accept an advisory nobody decided on: no object repeats a key
+    (a reader would see the first value, json.loads keeps the last), each entry has exactly
+    the fields in EXCEPTION_FIELDS, all non-empty strings with no surrounding whitespace, a
+    Python some tree is resolved on, a ticket ID and a YYYY-MM-DD date, and no two entries
+    name the same finding.
+    """
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_repeated_keys)
+    # ValueError covers bad UTF-8, bad JSON and a repeated key.
+    except (OSError, ValueError) as exc:
+        return [], f"{path} could not be read: {exc}"
+    if not isinstance(doc, list):
+        return [], f"{path} must hold a JSON list of entries"
+    entries: list[AuditException] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for index, raw in enumerate(doc):
+        problem = _entry_problem(raw)
+        if problem is None:
+            key = (raw["id"], _normalize_name(raw["package"]), raw["installed"], raw["python"])
+            problem = "repeats an earlier entry" if key in seen else None
+            seen.add(key)
+        if problem is not None:
+            return [], f"{path.name}, entry {index}, {problem}"
+        entries.append(AuditException(raw))
+    return entries, None
+
+
+def apply_exceptions(
+    reports: list[tuple[str, list[Finding]]], exceptions: list[AuditException], today: date
+) -> list[list[Finding]]:
+    """Move each finding an unexpired exception accepts onto it; return the rest per report.
+
+    Matching happens per report, before merge() combines the trees, because the tree a
+    finding came from decides which Python it was resolved on. An expired entry accepts
+    nothing, so its findings block again, but it still records the reports it matched, so
+    exception_problems() calls it expired and not also stale.
+    """
+    remaining: list[list[Finding]] = []
+    for label, findings in reports:
+        tree = tree_of(label)
+        kept: list[Finding] = []
+        for finding in findings:
+            matching = [e for e in exceptions if e.matches(finding, tree)]
+            for entry in matching:
+                entry.matched_in.add(label)
+            accepting = next((e for e in matching if not e.expired(today)), None)
+            if accepting is None:
+                kept.append(finding)
+            else:
+                accepting.findings.append(finding)
+        remaining.append(kept)
+    return remaining
+
+
+def exception_problems(
+    exceptions: list[AuditException], trivy_trees: set[str], today: date
+) -> list[str]:
+    """Return what fails the gate about the exception list itself: expired and stale entries.
+
+    An entry is stale when no Trivy finding matched it although Trivy scanned every tree
+    resolved on its Python. Where one of those trees is not scanned, as in the release
+    gate, which scans the runtime trees only, an entry for a dev-only package would look
+    stale, so the check is left to the runs that scan them all.
+    """
+    problems: list[str] = []
+    for entry in exceptions:
+        if entry.expired(today):
+            problems.append(
+                f"The exception for {entry.describe()} ({entry.ticket}) expired on "
+                f"{entry.expires.isoformat()}. Renew it with a new date and reason, or remove it."
+            )
+        trees = {tree for tree, python in TREE_PYTHONS.items() if python == entry.python}
+        matched = any(source.startswith("trivy:") for source in entry.matched_in)
+        if not matched and trees <= trivy_trees:
+            problems.append(
+                f"The exception for {entry.describe()} ({entry.ticket}) matched no finding. "
+                "Remove it: the advisory is fixed or no longer reported for that version."
+            )
+    return problems
+
+
 def _annotation_escape(text: str) -> str:
     """Escape a value for a ::error:: workflow command.
 
@@ -309,6 +538,22 @@ def render_annotations(findings: list[Finding]) -> str:
     return "\n".join(lines)
 
 
+def render_exception_annotations(accepted: list[AuditException], problems: list[str]) -> str:
+    """Render a `::warning` per accepted advisory and an `::error` per exception problem."""
+    lines = []
+    for entry in accepted:
+        title = _annotation_escape(f"Accepted {entry.severity}: {entry.id} in {entry.package}")
+        body = _annotation_escape(
+            f"{entry.package} {entry.installed} on Python {entry.python}, accepted until "
+            f"{entry.expires.isoformat()} ({entry.ticket}): {entry.reason}"
+        )
+        lines.append(f"::warning title={title}::{body}")
+    lines.extend(
+        f"::error title=Audit exception list::{_annotation_escape(problem)}" for problem in problems
+    )
+    return "\n".join(lines)
+
+
 def _slack_escape(text: str) -> str:
     """Slack requires these three to be entity-escaped inside message text."""
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -321,15 +566,27 @@ def render_slack(
     repo: str,
     *,
     pip_audit_gaps: list[tuple[str, str]] | None = None,
+    accepted: list[AuditException] | None = None,
+    exception_problems: list[str] | None = None,
 ) -> str:
     """One line of Slack `text`, carrying the findings rather than a verdict.
 
     A scheduled run has no PR to comment on, so this is the only channel that
     reaches a person. Saying only "the audit failed" would make them open the
     run to learn anything at all, so the packages, counts and upgrade targets
-    go in the message itself -- and so does any tree pip-audit did not check.
+    go in the message itself -- and so do the advisories the exception list
+    accepts, any problem with that list, and any tree pip-audit did not check.
     """
-    lines = _slack_body(findings, errors, repo)
+    lines = _slack_body(
+        findings, errors, repo, accepted=bool(accepted), problems=bool(exception_problems)
+    )
+    lines.extend(f">:x: {_slack_escape(problem)}" for problem in exception_problems or [])
+    lines.extend(
+        f">• Accepted until {entry.expires.isoformat()} ({_slack_escape(entry.ticket)}): "
+        f"`{_slack_escape(entry.package)}` {_slack_escape(entry.installed)} "
+        f"{_slack_escape(entry.id)} ({entry.severity}) on Python {_slack_escape(entry.python)}"
+        for entry in accepted or []
+    )
     if pip_audit_gaps:
         # A gap label is "pip-audit:<tree>", and the line already names pip-audit.
         trees = ", ".join(sorted({label.split(":", 1)[-1] for label, _ in pip_audit_gaps}))
@@ -342,7 +599,9 @@ def render_slack(
     return "\n".join(lines)
 
 
-def _slack_body(findings: list[Finding], errors: list[str], repo: str) -> list[str]:
+def _slack_body(
+    findings: list[Finding], errors: list[str], repo: str, *, accepted: bool, problems: bool
+) -> list[str]:
     if errors:
         return [
             f":warning: *{_slack_escape(repo)} — weekly dependency audit could not complete*",
@@ -354,6 +613,16 @@ def _slack_body(findings: list[Finding], errors: list[str], repo: str) -> list[s
 
     blockers = [f for f in findings if f.blocking]
     severe = [f for f in findings if f.severity in BLOCKING_SEVERITIES]
+    if not findings and problems:
+        return [
+            f":x: *{_slack_escape(repo)} — weekly dependency audit: fix the exception list*",
+            ">No advisory blocks, but the audit fails until the entries below are fixed.",
+        ]
+    if not findings and accepted:
+        return [
+            f":white_check_mark: *{_slack_escape(repo)} — weekly dependency audit: nothing blocks*",
+            ">Every advisory found is accepted by the exception list, as listed below.",
+        ]
     if not findings:
         return [
             f":white_check_mark: *{_slack_escape(repo)} — weekly dependency audit clean*",
@@ -407,6 +676,73 @@ def _advisory_link(finding: Finding) -> str:
     return _md_cell(finding.id)
 
 
+def _fenced(headline: str, lines: list[str]) -> list[str]:
+    return [headline, "", FENCE, *lines, FENCE, ""]
+
+
+def _render_notices(
+    errors: list[str],
+    pip_audit_gaps: list[tuple[str, str]],
+    exception_problems: list[str],
+    *,
+    blocking: bool,
+) -> list[str]:
+    """Render what kept the audit from being complete or the exception list from applying."""
+    out: list[str] = []
+    if errors:
+        out.extend(
+            _fenced(
+                ":x: **One or more scanner reports could not be parsed.**\n\n"
+                "The audit did not complete cleanly, so this report may be incomplete.",
+                errors,
+            )
+        )
+    if pip_audit_gaps:
+        out.extend(
+            _fenced(
+                ":warning: **pip-audit did not check everything.** For the trees or packages "
+                "below, an advisory that only pip-audit reports could be missing from this "
+                "report. pip-audit is advisory-only, so this does not affect the gate.",
+                [message for _, message in pip_audit_gaps],
+            )
+        )
+    if exception_problems:
+        verb = "blocking this build" if blocking else "reported (gate is advisory)"
+        out.extend(
+            _fenced(f":x: **The exception list needs attention** -- {verb}.", exception_problems)
+        )
+    return out
+
+
+def _render_accepted(accepted: list[AuditException]) -> list[str]:
+    """Render the section that lists each accepted advisory with its reason and expiry."""
+    if not accepted:
+        return []
+    out = [
+        "### Accepted advisories",
+        "",
+        (
+            "Each matches an entry of `.github/scripts/audit_exceptions.json` for its advisory, "
+            "package, installed version and Python, so it does not block. From the day after an "
+            "entry expires, it accepts nothing: its advisory blocks again and the audit fails "
+            "until the entry is renewed or removed."
+        ),
+        "",
+    ]
+    for entry in accepted:
+        advisory = f"[{_md_cell(entry.id)}]({entry.url})" if entry.url else _md_cell(entry.id)
+        trees = ", ".join(_md_cell(source) for source in entry.sources)
+        out.append(
+            f"- {SEVERITY_EMOJI[entry.severity]} {entry.severity} {advisory} in "
+            f"`{_md_cell(entry.package)}` `{_md_cell(entry.installed)}` on Python "
+            f"{_md_cell(entry.python)}, accepted until {entry.expires.isoformat()} "
+            f"({_md_cell(entry.ticket)}). Found by: {trees}."
+        )
+        out.append(f"  Reason: {_truncate(entry.reason, 600).replace('`', chr(39))}")
+    out.append("")
+    return out
+
+
 def render(  # noqa: C901, PLR0915 - one linear pass appending each report section
     findings: list[Finding],
     errors: list[str],
@@ -414,44 +750,35 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
     *,
     blocking: bool,
     pip_audit_gaps: list[tuple[str, str]] | None = None,
+    accepted: list[AuditException] | None = None,
+    exception_problems: list[str] | None = None,
 ) -> str:
     """Render the markdown PR comment body."""
+    accepted = accepted or []
     out: list[str] = [MARKER, "", "## Dependency Security Audit", ""]
 
     if context:
         out.append(f"_Scanned: {context}_")
         out.append("")
 
-    if errors:
-        out.append(":x: **One or more scanner reports could not be parsed.**")
-        out.append("")
-        out.append("The audit did not complete cleanly, so this report may be incomplete.")
-        out.append("")
-        out.append(FENCE)
-        out.extend(errors)
-        out.append(FENCE)
-        out.append("")
-
-    if pip_audit_gaps:
-        out.append(
-            ":warning: **pip-audit did not check everything.** For the trees or packages "
-            "below, an advisory that only pip-audit reports could be missing from this "
-            "report. pip-audit is advisory-only, so this does not affect the gate."
-        )
-        out.append("")
-        out.append(FENCE)
-        out.extend(message for _, message in pip_audit_gaps)
-        out.append(FENCE)
-        out.append("")
+    out.extend(
+        _render_notices(errors, pip_audit_gaps or [], exception_problems or [], blocking=blocking)
+    )
 
     if not findings:
-        if not errors:
+        if not errors and accepted:
+            out.append(":white_check_mark: **No advisory blocks this build.**")
+            out.append("")
+            out.append("Every advisory found is accepted by the exception list, as listed below.")
+            out.append("")
+        elif not errors:
             out.append(":white_check_mark: **No known vulnerabilities found.**")
             out.append("")
             out.append(
                 "Both the resolved dependency set and the lowest versions the published "
                 "specs permit are clean at HIGH and CRITICAL."
             )
+        out.extend(_render_accepted(accepted))
         return "\n".join(out) + "\n"
 
     counts: dict[str, int] = {}
@@ -482,8 +809,8 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
         )
     else:
         out.append(
-            ":warning: Advisories found, but none at HIGH or CRITICAL. "
-            "This does not block the build."
+            ":warning: Advisories found, but none at HIGH or CRITICAL, so no advisory "
+            "blocks this build."
         )
     out.append("")
 
@@ -525,6 +852,8 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
     out.append("</details>")
     out.append("")
 
+    out.extend(_render_accepted(accepted))
+
     out.append("### How to fix")
     out.append("")
     out.append(
@@ -549,11 +878,66 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
         "files are deliberately not honoured: the scan runs with `--ignorefile "
         "/dev/null` so nothing can disappear from this report silently."
     )
+    out.append("")
+    out.append(
+        "When no fixed version installs on a supported Python, an entry in "
+        "`.github/scripts/audit_exceptions.json` can accept the advisory for that package "
+        "version on that Python, with a reason, a ticket and an expiry date "
+        '(CONTRIBUTING.md, "Dependencies"). Accepted advisories are listed in every report.'
+    )
 
     return "\n".join(out) + "\n"
 
 
-def main() -> int:  # noqa: C901 - argument handling, then one pass per output mode
+def load_trivy(specs: list[str]) -> tuple[list[tuple[str, list[Finding]]], list[str]]:
+    """Read LABEL=PATH Trivy reports into (label, findings) pairs and the read errors."""
+    reports: list[tuple[str, list[Finding]]] = []
+    errors: list[str] = []
+    for spec in specs:
+        label, path = _split_spec(spec, "trivy")
+        doc, err = _load(path, label)
+        if err:
+            errors.append(err)
+        elif trivy_scanned_nothing(doc):
+            errors.append(
+                f"{label}: the report contains no scanned package file. Trivy exits 0 when it "
+                "recognises nothing to scan, so this is an empty scan, not a clean one."
+            )
+        reports.append((label, parse_trivy(doc, source=label)))
+    return reports, errors
+
+
+def gate(
+    findings: list[Finding],
+    accepted: list[AuditException],
+    errors: list[str],
+    problems: list[str],
+    *,
+    exceptions_usable: bool,
+) -> int:
+    """Print what decides the gate to stderr and return its exit status."""
+    blockers = [f for f in findings if f.blocking]
+    for finding in blockers:
+        print(
+            f"{finding.severity} {finding.id} {finding.package} "
+            f"{finding.installed} -> {finding.fixed}",
+            file=sys.stderr,
+        )
+    for entry in accepted:
+        print(
+            f"accepted: {entry.severity} {entry.describe()} until "
+            f"{entry.expires.isoformat()} ({entry.ticket})",
+            file=sys.stderr,
+        )
+    if not exceptions_usable:
+        return 2
+    if errors:
+        print("refusing to pass: a scanner report could not be parsed", file=sys.stderr)
+        return 1
+    return 1 if blockers or problems else 0
+
+
+def main() -> int:
     """Parse the scanner reports and print the requested output; return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -599,30 +983,25 @@ def main() -> int:  # noqa: C901 - argument handling, then one pass per output m
         "--repo", default="permit-python", help="repository name for the Slack message"
     )
     parser.add_argument(
+        "--exceptions",
+        default=str(EXCEPTIONS_FILE),
+        help="the exception list to apply (default: audit_exceptions.json next to this script)",
+    )
+    parser.add_argument(
         "--gate",
         action="store_true",
         help=(
-            "exit 1 if any fixable HIGH/CRITICAL advisory is present, printing nothing. "
-            "Keeps the pass/fail decision in the same unit-tested place as the report, "
-            "so the comment and the check can never disagree."
+            "exit 1 if any fixable HIGH/CRITICAL advisory is present, a scanner report "
+            "cannot be read, or an exception has expired or matches nothing, and 2 if the "
+            "exception list cannot be used; the reasons go to stderr. Keeps the pass/fail "
+            "decision in the same unit-tested place as the report, so the comment and the "
+            "check can never disagree."
         ),
     )
     args = parser.parse_args()
 
-    errors: list[str] = []
-    groups: list[list[Finding]] = []
-
-    for spec in args.trivy_json:
-        label, path = _split_spec(spec, "trivy")
-        doc, err = _load(path, label)
-        if err:
-            errors.append(err)
-        elif trivy_scanned_nothing(doc):
-            errors.append(
-                f"{label}: the report contains no scanned package file. Trivy exits 0 when it "
-                "recognises nothing to scan, so this is an empty scan, not a clean one."
-            )
-        groups.append(parse_trivy(doc, source=label))
+    reports, errors = load_trivy(args.trivy_json)
+    trivy_trees = {tree for label, _ in reports if (tree := tree_of(label)) is not None}
 
     # pip-audit gaps are never errors. pip-audit is advisory-only and never
     # gates, so letting it fail the gate closed would mean an unrelated
@@ -631,44 +1010,64 @@ def main() -> int:  # noqa: C901 - argument handling, then one pass per output m
     pip_audit_gaps: list[tuple[str, str]] = []
     for spec in args.pip_audit_json:
         pip_findings, gaps = load_pip_audit(spec)
-        groups.append(pip_findings)
+        reports.append((_split_spec(spec, "pip-audit")[0], pip_findings))
         pip_audit_gaps.extend(gaps)
 
-    findings = merge(groups)
+    # An exception list that cannot be used accepts nothing, so every finding counts.
+    exceptions, exceptions_error = load_exceptions(Path(args.exceptions))
+    today = datetime.now(tz=timezone.utc).date()
+    findings = merge(apply_exceptions(reports, exceptions, today))
+    accepted = [entry for entry in exceptions if entry.findings]
+    problems = exception_problems(exceptions, trivy_trees, today)
+    if exceptions_error:
+        problems.insert(0, f"The exception list accepts nothing: {exceptions_error}")
 
     for err in errors:
         print(err, file=sys.stderr)
     for _, message in pip_audit_gaps:
         print(message, file=sys.stderr)
+    for problem in problems:
+        print(problem, file=sys.stderr)
 
     if args.slack:
         print(
-            render_slack(findings, errors, args.run_url, args.repo, pip_audit_gaps=pip_audit_gaps)
+            render_slack(
+                findings,
+                errors,
+                args.run_url,
+                args.repo,
+                pip_audit_gaps=pip_audit_gaps,
+                accepted=accepted,
+                exception_problems=problems,
+            )
         )
         return 0
 
     if args.gate:
-        blockers = [f for f in findings if f.blocking]
-        for finding in blockers:
-            print(
-                f"{finding.severity} {finding.id} {finding.package} "
-                f"{finding.installed} -> {finding.fixed}",
-                file=sys.stderr,
-            )
-        if errors:
-            print("refusing to pass: a scanner report could not be parsed", file=sys.stderr)
-            return 1
-        return 1 if blockers else 0
+        return gate(findings, accepted, errors, problems, exceptions_usable=not exceptions_error)
 
     if args.annotations:
-        rendered = render_annotations(findings)
+        rendered = "\n".join(
+            part
+            for part in (
+                render_annotations(findings),
+                render_exception_annotations(accepted, problems),
+            )
+            if part
+        )
         if rendered:
             print(rendered)
         return 0
 
     sys.stdout.write(
         render(
-            findings, errors, args.context, blocking=args.blocking, pip_audit_gaps=pip_audit_gaps
+            findings,
+            errors,
+            args.context,
+            blocking=args.blocking,
+            pip_audit_gaps=pip_audit_gaps,
+            accepted=accepted,
+            exception_problems=problems,
         )
     )
     return 0

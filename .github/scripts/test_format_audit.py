@@ -2,8 +2,10 @@
 
 These lock the parts the workflow silently depends on: the marker is always the
 first line, bad input still exits 0, untrusted advisory text cannot break out
-of a fence or a workflow command, and a pip-audit that did not check a tree is
-always named rather than passing for a clean result.
+of a fence or a workflow command, a pip-audit that did not check a tree is
+always named rather than passing for a clean result, and the exception list
+accepts exactly the findings it names and fails the gate when it is expired,
+stale or unusable.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_format_audit.py
@@ -12,20 +14,31 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_form
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
+import tempfile
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 SCRIPT = Path(__file__).parent / "format_audit.py"
+AUDIT_DEPS = Path(__file__).parent / "audit-deps.sh"
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from format_audit import (  # noqa: E402 - importable only once sys.path has its directory
+    EXCEPTIONS_FILE,
     MARKER,
+    TREE_PYTHONS,
+    AuditException,
     Finding,
+    apply_exceptions,
+    exception_problems,
+    load_exceptions,
     merge,
     parse_pip_audit,
     parse_trivy,
@@ -36,13 +49,24 @@ from format_audit import (  # noqa: E402 - importable only once sys.path has its
 )
 
 
-def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - runs the script under test with this interpreter
-        [sys.executable, str(SCRIPT), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def run(*args: str, exceptions: str | None = "[]") -> subprocess.CompletedProcess[str]:
+    """Run the script with the exception list given as JSON text; None reads the committed one.
+
+    Every other test gets an empty list, so none depends on the committed entries or on
+    today's date.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        options: list[str] = []
+        if exceptions is not None:
+            path = Path(tmp) / "audit_exceptions.json"
+            path.write_text(exceptions)
+            options = ["--exceptions", str(path)]
+        return subprocess.run(  # noqa: S603 - runs the script under test with this interpreter
+            [sys.executable, str(SCRIPT), *args, *options],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
 
 def trivy_report(*vulns: dict[str, Any]) -> dict[str, Any]:
@@ -649,3 +673,434 @@ def test_mixed_fixable_and_unfixable_reports_both_counts() -> None:
     out = render(findings, [], "", blocking=True)
     assert "1 fixable HIGH/CRITICAL" in out
     assert "no fix available yet" in out
+
+
+# --- the exception list -------------------------------------------------------
+
+DNS_ENTRY = {
+    "id": "CVE-2026-114605",
+    "package": "dnspython",
+    "installed": "2.8.0",
+    "python": "3.10",
+    "reason": "dnspython 2.9 and later need Python 3.11.",
+    "ticket": "PER-18024",
+    "expires": "2999-12-31",
+}
+
+
+def dns_vuln(**kwargs: Any) -> dict[str, Any]:
+    fields = {
+        "VulnerabilityID": "CVE-2026-114605",
+        "PkgName": "dnspython",
+        "InstalledVersion": "2.8.0",
+        "FixedVersion": "2.9.0",
+        "Title": "Denial of Service via excessive DNS compression pointer traversal",
+        "PrimaryURL": "https://avd.aquasec.com/nvd/cve-2026-114605",
+    }
+    return vuln(**(fields | kwargs))
+
+
+def tree_reports(tmp_path: Path, trees: dict[str, dict[str, Any]]) -> list[str]:
+    """Write one Trivy report per tree; return the LABEL=PATH arguments."""
+    specs = []
+    for tree, doc in trees.items():
+        path = tmp_path / f"trivy-{tree}.json"
+        path.write_text(json.dumps(doc))
+        specs.append(f"{tree}={path}")
+    return specs
+
+
+def every_tree(**overrides: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A report for every tree audit-deps.sh writes: dnspython 2.8.0 on Python 3.10."""
+    trees = {
+        tree: trivy_report(dns_vuln()) if python == "3.10" else clean_report()
+        for tree, python in TREE_PYTHONS.items()
+    }
+    trees.update(overrides)
+    return trees
+
+
+def entries(*overrides: dict[str, str]) -> str:
+    return json.dumps([{**DNS_ENTRY, **override} for override in overrides or ({},)])
+
+
+def test_an_accepted_finding_does_not_block_and_is_listed(tmp_path: Path) -> None:
+    specs = tree_reports(tmp_path, every_tree())
+
+    gate = run(*specs, "--gate", exceptions=entries())
+    assert gate.returncode == 0, gate.stderr
+    assert "accepted: HIGH CVE-2026-114605 in dnspython 2.8.0 on Python 3.10" in gate.stderr
+
+    report = run(*specs, "--blocking", exceptions=entries())
+    assert report.returncode == 0
+    assert report.stdout.split("\n")[0] == MARKER
+    assert "No advisory blocks this build" in report.stdout
+    assert "No known vulnerabilities found" not in report.stdout
+    accepted = report.stdout.split("### Accepted advisories", 1)[1]
+    assert "CVE-2026-114605" in accepted
+    assert "accepted until 2999-12-31 (PER-18024)" in accepted
+    assert "Reason: dnspython 2.9 and later need Python 3.11." in accepted
+    assert "trivy:runtime-floor" in accepted
+    assert "| :red_circle: HIGH | `dnspython`" not in report.stdout
+
+    slack = run(*specs, "--slack", exceptions=entries())
+    assert "nothing blocks" in slack.stdout
+    assert (
+        "Accepted until 2999-12-31 (PER-18024): `dnspython` 2.8.0 CVE-2026-114605" in slack.stdout
+    )
+
+    annotations = run(*specs, "--annotations", exceptions=entries())
+    assert annotations.stdout.startswith("::warning title=Accepted HIGH: CVE-2026-114605")
+    assert "::error" not in annotations.stdout
+
+
+def test_an_accepted_finding_is_listed_beside_blocking_ones(tmp_path: Path) -> None:
+    floor = trivy_report(dns_vuln(), vuln())
+    specs = tree_reports(tmp_path, every_tree(**{"runtime-floor": floor}))
+
+    gate = run(*specs, "--gate", exceptions=entries())
+    assert gate.returncode == 1
+    assert "CVE-2026-69244 aiohttp" in gate.stderr
+    assert "accepted: HIGH CVE-2026-114605" in gate.stderr
+
+    report = run(*specs, "--blocking", exceptions=entries())
+    assert "1 fixable HIGH/CRITICAL advisory** -- blocking this build" in report.stdout
+    assert "### Accepted advisories" in report.stdout
+
+
+def test_the_same_advisory_at_another_version_blocks_and_the_entry_is_stale(
+    tmp_path: Path,
+) -> None:
+    other = trivy_report(dns_vuln(InstalledVersion="2.7.0"))
+    trees = {tree: other for tree, python in TREE_PYTHONS.items() if python == "3.10"}
+    specs = tree_reports(tmp_path, every_tree(**trees))
+
+    gate = run(*specs, "--gate", exceptions=entries())
+    assert gate.returncode == 1
+    assert "HIGH CVE-2026-114605 dnspython 2.7.0 -> 2.9.0" in gate.stderr
+    assert "matched no finding" in gate.stderr
+
+    report = run(*specs, "--blocking", exceptions=entries())
+    assert "The exception list needs attention** -- blocking this build" in report.stdout
+    assert "### Accepted advisories" not in report.stdout
+
+
+def test_an_entry_does_not_accept_the_advisory_on_another_python(tmp_path: Path) -> None:
+    newest = trivy_report(dns_vuln())
+    specs = tree_reports(tmp_path, every_tree(**{"runtime-ceiling-newest-python": newest}))
+
+    gate = run(*specs, "--gate", exceptions=entries())
+
+    assert gate.returncode == 1
+    assert "HIGH CVE-2026-114605 dnspython 2.8.0 -> 2.9.0" in gate.stderr
+
+
+def on_every_310_tree(*vulns: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Every tree audit-deps.sh writes, each 3.10 tree reporting `vulns` and no other."""
+    report = trivy_report(*vulns)
+    return every_tree(**{tree: report for tree, python in TREE_PYTHONS.items() if python == "3.10"})
+
+
+def test_an_entry_does_not_accept_another_advisory_in_the_same_version(tmp_path: Path) -> None:
+    other = dns_vuln(VulnerabilityID="CVE-2026-128089", FixedVersion="2.9.2")
+    specs = tree_reports(tmp_path, on_every_310_tree(dns_vuln(), other))
+
+    gate = run(*specs, "--gate", exceptions=entries())
+
+    assert gate.returncode == 1
+    assert "HIGH CVE-2026-128089 dnspython 2.8.0 -> 2.9.2" in gate.stderr
+    assert "accepted: HIGH CVE-2026-114605 in dnspython 2.8.0" in gate.stderr
+
+
+def test_an_entry_does_not_accept_the_advisory_in_another_package(tmp_path: Path) -> None:
+    fork = dns_vuln(PkgName="dnspython-fork")
+    specs = tree_reports(tmp_path, on_every_310_tree(dns_vuln(), fork))
+
+    gate = run(*specs, "--gate", exceptions=entries())
+
+    assert gate.returncode == 1
+    assert "HIGH CVE-2026-114605 dnspython-fork 2.8.0 -> 2.9.0" in gate.stderr
+    assert "accepted: HIGH CVE-2026-114605 in dnspython 2.8.0" in gate.stderr
+
+
+def test_a_report_without_a_known_tree_matches_no_entry(tmp_path: Path) -> None:
+    unlabelled = tmp_path / "trivy.json"
+    unlabelled.write_text(json.dumps(trivy_report(dns_vuln())))
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(trivy_report(dns_vuln())))
+
+    for spec in (str(unlabelled), f"some-tree={other}"):
+        assert run(spec, "--gate", exceptions=entries()).returncode == 1, spec
+
+
+def test_an_expired_entry_accepts_nothing_and_fails_the_gate(tmp_path: Path) -> None:
+    specs = tree_reports(tmp_path, every_tree())
+    expired = entries({"expires": "2000-01-01"})
+
+    gate = run(*specs, "--gate", exceptions=expired)
+    assert gate.returncode == 1
+    assert "expired on 2000-01-01" in gate.stderr
+    assert "HIGH CVE-2026-114605 dnspython 2.8.0 -> 2.9.0" in gate.stderr
+    assert "accepted:" not in gate.stderr
+    assert "matched no finding" not in gate.stderr, "it matched; it is expired, not stale"
+
+    report = run(*specs, "--blocking", exceptions=expired)
+    assert report.returncode == 0
+    assert "The exception list needs attention** -- blocking this build" in report.stdout
+    assert "expired on 2000-01-01" in report.stdout
+    assert "1 fixable HIGH/CRITICAL advisory** -- blocking this build" in report.stdout
+    assert "| :red_circle: HIGH | `dnspython`" in report.stdout
+    assert "No advisory blocks this build" not in report.stdout
+    assert "### Accepted advisories" not in report.stdout
+
+    annotations = run(*specs, "--annotations", exceptions=expired)
+    assert "::error title=HIGH: CVE-2026-114605 in dnspython::" in annotations.stdout
+    assert "::error title=Audit exception list::" in annotations.stdout
+    assert "::warning" not in annotations.stdout
+
+    slack = run(*specs, "--slack", exceptions=expired)
+    assert "*1 fixable HIGH/CRITICAL* advisories" in slack.stdout
+    assert "`dnspython` 2.8.0" in slack.stdout
+    assert ">:x: The exception for CVE-2026-114605" in slack.stdout
+    assert "Accepted until" not in slack.stdout
+
+
+def test_an_expired_entry_beside_a_medium_advisory_does_not_read_as_harmless(
+    tmp_path: Path,
+) -> None:
+    medium = vuln(
+        VulnerabilityID="CVE-2026-2", PkgName="idna", Severity="MEDIUM", FixedVersion="3.12"
+    )
+    specs = tree_reports(tmp_path, on_every_310_tree(dns_vuln(), medium))
+    expired = entries({"expires": "2000-01-01"})
+
+    report = run(*specs, "--blocking", exceptions=expired)
+    assert "none at HIGH or CRITICAL" not in report.stdout
+    assert "1 fixable HIGH/CRITICAL advisory** -- blocking this build" in report.stdout
+
+    slack = run(*specs, "--slack", exceptions=expired)
+    assert "none HIGH/CRITICAL" not in slack.stdout
+    assert "*1 fixable HIGH/CRITICAL* advisories" in slack.stdout
+
+
+def test_a_stale_entry_beside_a_medium_advisory_does_not_read_as_harmless(
+    tmp_path: Path,
+) -> None:
+    medium = vuln(
+        VulnerabilityID="CVE-2026-2", PkgName="idna", Severity="MEDIUM", FixedVersion="3.12"
+    )
+    specs = tree_reports(tmp_path, on_every_310_tree(medium))
+
+    assert run(*specs, "--gate", exceptions=entries()).returncode == 1
+    report = run(*specs, "--blocking", exceptions=entries())
+    assert "The exception list needs attention** -- blocking this build" in report.stdout
+    assert "none at HIGH or CRITICAL, so no advisory blocks this build" in report.stdout
+    assert "This does not block the build" not in report.stdout
+
+
+def test_an_entry_applies_through_its_expiry_date() -> None:
+    entry = AuditException(DNS_ENTRY | {"expires": "2027-03-31"})
+    entry.findings.append(
+        Finding("CVE-2026-114605", "dnspython", "2.8.0", "HIGH", "2.9.0", "", "", "trivy:x")
+    )
+    assert exception_problems([entry], set(), date(2027, 3, 31)) == []
+    assert exception_problems([entry], set(), date(2027, 4, 1))
+
+
+def test_the_stale_check_waits_for_every_tree_on_the_entry_python(tmp_path: Path) -> None:
+    # The release gate scans the runtime trees only, so an entry for a package only the
+    # dev tree holds matches nothing there and must not fail the release.
+    runtime = {
+        tree: clean_report()
+        for tree in TREE_PYTHONS
+        if tree.startswith("runtime-") and tree != "runtime-ceiling-newest-python"
+    }
+    dev_only = entries({"id": "CVE-2026-1", "package": "pytest", "installed": "9.0.0"})
+
+    assert run(*tree_reports(tmp_path, runtime), "--gate", exceptions=dev_only).returncode == 0
+    everything = tree_reports(tmp_path, every_tree())
+    assert run(*everything, "--gate", exceptions=dev_only).returncode == 1
+
+
+def test_pip_audit_findings_are_accepted_by_their_id_or_alias(tmp_path: Path) -> None:
+    specs = tree_reports(tmp_path, every_tree())
+    pip_report = tmp_path / "pip-audit-runtime-floor.json"
+    pip_report.write_text(
+        json.dumps(
+            pip_audit_report(
+                {
+                    "name": "dnspython",
+                    "version": "2.8.0",
+                    "vulns": [
+                        {"id": "PYSEC-2026-1", "aliases": ["CVE-2026-114605"], "fix_versions": []}
+                    ],
+                }
+            )
+        )
+    )
+
+    report = run(*specs, "--pip-audit", f"runtime-floor={pip_report}", exceptions=entries())
+
+    assert "PYSEC-2026-1" not in report.stdout.split("### Accepted advisories", 1)[0]
+    assert "pip-audit:runtime-floor" in report.stdout.split("### Accepted advisories", 1)[1]
+
+
+def test_an_entry_only_pip_audit_matches_is_stale(tmp_path: Path) -> None:
+    # pip-audit never gates, so an entry no Trivy finding needs no longer unblocks anything.
+    clean = {tree: clean_report() for tree in TREE_PYTHONS}
+    specs = tree_reports(tmp_path, clean)
+    pip_report = tmp_path / "pip-audit-runtime-floor.json"
+    pip_report.write_text(
+        json.dumps(
+            pip_audit_report(
+                {
+                    "name": "dnspython",
+                    "version": "2.8.0",
+                    "vulns": [{"id": "CVE-2026-114605", "aliases": [], "fix_versions": ["2.9.0"]}],
+                }
+            )
+        )
+    )
+
+    gate = run(*specs, "--pip-audit", f"runtime-floor={pip_report}", "--gate", exceptions=entries())
+
+    assert gate.returncode == 1
+    assert "matched no finding" in gate.stderr
+
+
+def test_package_names_match_as_installers_compare_them() -> None:
+    entry = AuditException(DNS_ENTRY | {"package": "DNSPython"})
+    finding = Finding("CVE-2026-114605", "dnspython", "2.8.0", "HIGH", "2.9.0", "", "", "x")
+
+    remaining = apply_exceptions([("trivy:runtime-floor", [finding])], [entry], date(2027, 1, 1))
+
+    assert remaining == [[]]
+    assert entry.findings == [finding]
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("not json", "could not be read"),
+        ("{}", "must hold a JSON list"),
+        ('["entry"]', "entry 0, is not a JSON object"),
+        (entries({"expires": "2027-03-31", "extra": "x"}), "unknown fields ['extra']"),
+        (json.dumps([{k: v for k, v in DNS_ENTRY.items() if k != "ticket"}]), "['ticket']"),
+        (entries({"reason": "  "}), "non-empty strings for reason"),
+        (entries({"python": "3.11"}), "invalid python '3.11'"),
+        (entries({"ticket": "soon"}), "invalid ticket 'soon'"),
+        (entries({"expires": "20270331"}), "invalid expires '20270331'"),
+        (entries({"expires": "2027-02-30"}), "invalid expires '2027-02-30'"),
+        (entries({}, {"package": "DNSPython"}), "entry 1, repeats an earlier entry"),
+        (
+            json.dumps([DNS_ENTRY]).replace("}]", ', "id": "CVE-2026-128089"}]'),
+            "could not be read: the key 'id' appears twice in one object",
+        ),
+        (entries({"installed": "2.8.0 "}), "leading or trailing whitespace in installed"),
+        (entries({"id": "\tCVE-2026-114605"}), "leading or trailing whitespace in id"),
+    ],
+)
+def test_an_unusable_exception_list_exits_2_and_accepts_nothing(
+    tmp_path: Path, content: str, expected: str
+) -> None:
+    specs = tree_reports(tmp_path, every_tree())
+
+    gate = run(*specs, "--gate", exceptions=content)
+    assert gate.returncode == 2
+    assert expected in gate.stderr
+
+    report = run(*specs, "--blocking", exceptions=content)
+    assert report.returncode == 0, "the report must still be posted"
+    assert "The exception list accepts nothing" in report.stdout
+    assert expected in report.stdout
+    assert "| :red_circle: HIGH | `dnspython`" in report.stdout
+
+
+def test_a_missing_exception_list_exits_2(tmp_path: Path) -> None:
+    specs = tree_reports(tmp_path, every_tree())
+    result = subprocess.run(  # noqa: S603 - runs the script under test with this interpreter
+        [sys.executable, str(SCRIPT), *specs, "--gate", "--exceptions", str(tmp_path / "nope")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "could not be read" in result.stderr
+
+
+def test_the_committed_exception_list_is_usable_and_read_by_default(tmp_path: Path) -> None:
+    committed, error = load_exceptions(EXCEPTIONS_FILE)
+    assert error is None
+    assert committed, "the committed list holds entries"
+
+    report = tmp_path / "trivy.json"
+    report.write_text(json.dumps(clean_report()))
+    result = run(str(report), exceptions=None)
+    assert result.returncode == 0
+    assert "accepts nothing" not in result.stdout
+
+
+def test_the_tree_pythons_are_the_ones_audit_deps_resolves_on() -> None:
+    script = AUDIT_DEPS.read_text()
+    pythons = dict(re.findall(r'^(OLDEST_PYTHON|NEWEST_PYTHON)="([\d.]+)"$', script, re.MULTILINE))
+    compiled = re.findall(r'^compile_tree (\S+) "\$\{(\w+)\}"', script, re.MULTILINE)
+    trees = re.search(r"^TREES=\(\n(.*?)\n\)$", script, re.MULTILINE | re.DOTALL)
+
+    assert compiled, "found no compile_tree call"
+    assert {name: pythons[variable] for name, variable in compiled} == TREE_PYTHONS
+    assert trees is not None
+    assert trees.group(1).split() == list(TREE_PYTHONS)
+
+    # The oldest and newest Pythons pyproject.toml supports.
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text()
+    floor = re.search(r'^requires-python = ">=(3\.\d+)"$', pyproject, re.MULTILINE)
+    classifiers = re.findall(r'"Programming Language :: Python :: (3\.\d+)"', pyproject)
+    assert floor is not None
+    assert floor.group(1) == pythons["OLDEST_PYTHON"]
+    assert max(classifiers, key=lambda v: int(v.split(".")[1])) == pythons["NEWEST_PYTHON"]
+
+
+def format_audit_calls() -> list[tuple[str, list[str]]]:
+    """Return every format_audit.py command in the workflows and local actions, with its args."""
+    files = sorted(
+        [
+            *(REPO_ROOT / ".github" / "workflows").glob("*.yml"),
+            *(REPO_ROOT / ".github" / "actions").glob("*/action.yml"),
+        ]
+    )
+    calls = []
+    for path in files:
+        lines = path.read_text().splitlines()
+        for number, line in enumerate(lines):
+            if "python .github/scripts/format_audit.py" not in line:
+                continue
+            args = []
+            end = number
+            while lines[end].rstrip().endswith("\\"):
+                end += 1
+                args.append(lines[end].strip().removesuffix("\\").strip())
+            calls.append((f"{path.name}:{number + 1}", args))
+    return calls
+
+
+def test_every_audit_command_reads_every_tree() -> None:
+    calls = format_audit_calls()
+    assert {where.split(":")[0] for where, _ in calls} == {
+        "action.yml",
+        "security.yml",
+        "python-sdk-publish.yml",
+    }
+    runtime = {tree for tree in TREE_PYTHONS if tree.startswith("runtime-")}
+    for where, args in calls:
+        text = "\n".join(args)
+        trivy = re.findall(r'^"([\w.-]+)=/tmp/audit/trivy-\1\.json"$', text, re.MULTILINE)
+        pip_audit = re.findall(
+            r'^--pip-audit "([\w.-]+)=/tmp/audit/pip-audit-\1\.json"$', text, re.MULTILINE
+        )
+        # The release gate scans the runtime trees only; see python-sdk-publish.yml.
+        release_gate = where.startswith("python-sdk-publish.yml") and "--gate" in args
+        expected = runtime if release_gate else set(TREE_PYTHONS)
+        assert set(trivy) == expected, where
+        assert len(trivy) == len(expected), where
+        if pip_audit:
+            assert set(pip_audit) == expected, where

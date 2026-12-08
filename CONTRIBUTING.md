@@ -67,6 +67,29 @@ uv run --group pydantic-v1 mypy
   `--exclude-newer-package` to `uv lock` on the command line is not enough: `uv.lock`
   records the options it was locked with, so `uv lock --check` and `uv sync --locked` then
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
+- The dependency audit (`.github/scripts/audit-deps.sh`) resolves five trees: the runtime
+  dependencies at their current resolution and at their floors under each pydantic major, and
+  the runtime plus `dev` dependencies, all on Python 3.10, and the runtime dependencies on
+  Python 3.14. When the fixed version of an advisory cannot be installed on a supported
+  Python, `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry
+  has `id` (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
+  version), `python` (the Python of the trees it applies to: `3.10` or `3.14`), `reason`
+  (why the advisory cannot be fixed there, and why it does not reach permit), `ticket` and
+  `expires` (`YYYY-MM-DD`, the last day it applies). It matches a finding only when all of
+  `id`, `package`, `installed` and `python` match, so another version, another Python or
+  another advisory still blocks. Every report lists the accepted advisories with their reason,
+  ticket and expiry.
+  - **Add** an entry in the pull request that needs it, with the ticket that records the
+    decision and a date by which to decide again.
+  - **Renew** an entry before it expires by changing `expires` and, when the reason changed,
+    `reason`. From the day after `expires`, the entry accepts nothing: its advisory blocks
+    again, and the audit fails until the entry is renewed or removed.
+  - **Remove** an entry once the advisory no longer applies: the fix installs everywhere, the
+    package left the tree, or the Python was dropped. The audit fails on an entry that matches
+    no finding, wherever it scans every tree on that entry's Python (the pull request and
+    weekly audits; the release gate scans the runtime trees only). A value with leading or
+    trailing whitespace counts as malformed. A list that cannot be read or repeats a key,
+    or an entry with a missing, unknown or malformed field, fails the audit with exit code 2.
 
 ## Running the tests
 

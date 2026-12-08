@@ -4,10 +4,10 @@ The gate tests read the workflows and the local actions: no `if:` or `continue-o
 may skip the audit action's gate step or the steps and jobs that run the action, and no
 workflow but the release workflow may read RELEASE_SKIP_AUDIT_GATE.
 
-The CI job, the job-list check and the local actions' shellcheck are bash in a
-workflow `run:` block. These tests read each block and its `env:` from test.yml
-with yq, and run it the way GitHub runs a `shell: bash` step, against planted
-job results, planted workflows and planted actions. They need bash, jq, yq
+The CI job, the job-list check and the local actions' shellcheck are bash in a workflow
+`run:` block, and so is the dependency-audit action's gate step. These tests read each
+block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` step,
+against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
 
 Run with:
@@ -445,6 +445,7 @@ def test_needs_check_exits_2_when_no_job_is_read(
 # --- the dependency audit's gate ----------------------------------------------
 
 AUDIT_ACTION = "./.github/actions/dependency-audit"
+AUDIT_ACTION_FILE = REPO_ROOT / AUDIT_ACTION / "action.yml"
 AUDIT_GATE_STEP = "Gate on HIGH/CRITICAL"
 # CI reads job results, and a job whose gate step is skipped or allowed to fail succeeds.
 UNGATING_KEYS = {"if", "continue-on-error"}
@@ -466,7 +467,7 @@ def action_files() -> list[Path]:
 
 
 def test_the_audit_gate_step_has_no_condition() -> None:
-    steps = read_workflow(REPO_ROOT / AUDIT_ACTION / "action.yml")["runs"]["steps"]
+    steps = read_workflow(AUDIT_ACTION_FILE)["runs"]["steps"]
     gates = [step for step in steps if step.get("name") == AUDIT_GATE_STEP]
     assert len(gates) == 1, f"expected one {AUDIT_GATE_STEP!r} step in the action"
     assert not UNGATING_KEYS & gates[0].keys(), f"{AUDIT_GATE_STEP!r} must always run"
@@ -497,6 +498,60 @@ def test_only_the_release_workflow_reads_the_release_skip_variable() -> None:
         if RELEASE_SKIP_VARIABLE in json.dumps(read_workflow(path)).upper()
     ]
     assert readers == [".github/workflows/python-sdk-publish.yml"]
+
+
+def run_audit_gate_step(tmp_path: Path, gate_exit: int) -> subprocess.CompletedProcess[str]:
+    """Runs the step with a `python` on PATH that exits as `format_audit.py --gate` would."""
+    steps = [
+        step
+        for step in read_workflow(AUDIT_ACTION_FILE)["runs"]["steps"]
+        if step.get("name") == AUDIT_GATE_STEP
+    ]
+    assert len(steps) == 1, f"expected one step named {AUDIT_GATE_STEP!r} in {AUDIT_ACTION_FILE}"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python"
+    python.write_text(f"#!/bin/sh\nexit {gate_exit}\n", encoding="utf-8")
+    python.chmod(0o755)
+    return run_step(steps[0], tmp_path, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})
+
+
+def test_audit_gate_step_passes_when_the_gate_passes(tmp_path: Path) -> None:
+    completed = run_audit_gate_step(tmp_path, 0)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "::error" not in completed.stdout
+
+
+@pytest.mark.parametrize(
+    ("gate_exit", "message"),
+    [
+        (
+            1,
+            (
+                "::error title=Dependency audit failed::A fixable HIGH/CRITICAL advisory, a "
+                "scanner report that could not be read, or an expired or stale entry in "
+                ".github/scripts/audit_exceptions.json."
+            ),
+        ),
+        (
+            2,
+            (
+                "::error title=Dependency audit failed::.github/scripts/audit_exceptions.json "
+                "cannot be used, so it accepted no advisory."
+            ),
+        ),
+        (3, "::error title=Dependency audit failed::The gate exited 3 without a result."),
+    ],
+    ids=["exit 1", "exit 2", "exit 3"],
+)
+def test_audit_gate_step_names_why_the_gate_failed(
+    tmp_path: Path, gate_exit: int, message: str
+) -> None:
+    completed = run_audit_gate_step(tmp_path, gate_exit)
+    assert completed.returncode == gate_exit
+    errors = [line for line in completed.stdout.splitlines() if line.startswith("::error")]
+    assert len(errors) == 1, completed.stdout
+    assert errors[0].startswith(message)
 
 
 # --- the local actions' shellcheck in Workflow Hardening ----------------------

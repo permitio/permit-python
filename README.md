@@ -358,8 +358,15 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 ## Deprecations
 
 A future major release, permit 4.0, will remove the following. They still work in 3.x, and
-each one issues a `DeprecationWarning` that says what to do instead.
+each one but Python 3.10 support issues a `DeprecationWarning` that says what to do instead.
 
+- **Python 3.10 support.** Python 3.10 reached its end of life in October 2026, and permit
+  4.0 will require Python 3.11 or later. permit issues no warning for it. On Python 3.10,
+  dnspython stays at 2.8.0, the last release for 3.10, which has two HIGH advisories in its
+  DNS message and zone text parsers (CVE-2026-114605 and CVE-2026-128089). email-validator,
+  which pydantic uses for email fields, installs dnspython, but permit never calls the
+  affected code: pydantic validates email addresses without a DNS lookup. Python 3.11 and
+  later install the fixed release, so run 3.11 or later to get it.
 - **pydantic 1 support.** On pydantic 1, `import permit` warns once. Upgrade to pydantic 2.
   The SDK's models then come from `pydantic.v1`, so their methods stay the same, but
   invalid input raises `pydantic.v1.ValidationError` rather than `pydantic.ValidationError`.

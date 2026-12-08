@@ -1,0 +1,20 @@
+[
+  {
+    "id": "CVE-2026-114605",
+    "package": "dnspython",
+    "installed": "2.8.0",
+    "python": "3.10",
+    "reason": "dnspython 2.9 and later need Python 3.11; 2.8.0 is the last release for Python 3.10. permit does not call dnspython: pydantic validates email addresses without a DNS lookup.",
+    "ticket": "PER-18024",
+    "expires": "2027-03-31"
+  },
+  {
+    "id": "CVE-2026-128089",
+    "package": "dnspython",
+    "installed": "2.8.0",
+    "python": "3.10",
+    "reason": "dnspython 2.9 and later need Python 3.11; 2.8.0 is the last release for Python 3.10. permit does not call dnspython: pydantic validates email addresses without a DNS lookup.",
+    "ticket": "PER-18024",
+    "expires": "2027-03-31"
+  }
+]
