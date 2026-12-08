@@ -4,7 +4,7 @@ from permit.exceptions import PermitContextChangeError
 from permit.utils.sdk_logger import sdk_logger
 
 
-class ApiKeyAccessLevel(str, Enum):
+class ApiKeyAccessLevel(str, Enum):  # noqa: UP042 - StrEnum would change str() of the members
     """The `ApiKeyAccessLevel` enum represents the access level of a Permit API Key."""
 
     WAIT_FOR_INIT = "WAIT_FOR_INIT"

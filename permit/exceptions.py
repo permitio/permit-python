@@ -788,7 +788,7 @@ def _request_timed_out(
     """
     sdk_logger.error(message)
     if not scrub_request_info(timeout, handled=handled):
-        timeout = asyncio.TimeoutError(
+        timeout = TimeoutError(
             f"{type(timeout).__name__}, not attached: the API key could not be removed from it"
         )
     return _PermitTimeoutError(message), timeout

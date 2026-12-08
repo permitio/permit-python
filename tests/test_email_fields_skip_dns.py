@@ -7,7 +7,7 @@ parsers does not reach permit. These tests keep that true on both pydantic major
 built directly and for one the SDK builds from a request.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -59,7 +59,7 @@ def no_dns(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def user_read(key: str, email: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "key": key,
         "email": email,

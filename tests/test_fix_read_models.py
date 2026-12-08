@@ -12,7 +12,7 @@ PDP or network is involved.
 """
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,7 +26,7 @@ from permit.api.users import UsersApi
 from permit.config import PermitConfig
 from tests.utils import FACTS
 
-NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc).isoformat()
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).isoformat()
 
 
 def ids(*names: str) -> dict[str, str]:

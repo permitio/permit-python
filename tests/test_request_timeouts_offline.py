@@ -403,7 +403,7 @@ async def test_aiohttp_s_own_timeout_errors_stay_attached_as_the_original_error(
     """
 
     async def time_out(*_: object, **__: object) -> None:
-        raise asyncio.TimeoutError
+        raise TimeoutError
 
     monkeypatch.setattr(aiohttp.BaseConnector, "connect", time_out)
     with stalling_server(_FIRST_BYTES["silent"]) as server:
@@ -453,7 +453,7 @@ async def test_the_stand_in_for_an_aiohttp_timeout_error_left_out_is_a_timeout_e
     """
 
     async def time_out(*_: object, **__: object) -> None:
-        raise asyncio.TimeoutError
+        raise TimeoutError
 
     monkeypatch.setattr(aiohttp.BaseConnector, "connect", time_out)
     monkeypatch.setattr("permit.exceptions.scrub_request_info", lambda *_, **__: False)

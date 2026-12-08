@@ -64,7 +64,7 @@ class Ack(BaseModel):
     ok: bool
 
 
-class Tier(str, Enum):
+class Tier(str, Enum):  # noqa: UP042 - the str-mixin enum an application passes, not StrEnum
     PRO = "pro"
 
 

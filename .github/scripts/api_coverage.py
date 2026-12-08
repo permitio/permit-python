@@ -1224,7 +1224,7 @@ def snapshot_command(args: argparse.Namespace) -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     operations = sum(len(item) for item in snapshot["paths"].values())
-    fetched = args.fetched or dt.datetime.now(dt.timezone.utc).date().isoformat()
+    fetched = args.fetched or dt.datetime.now(dt.UTC).date().isoformat()
     source = {"source": args.source, "fetched": fetched, "operations": operations}
     _write(out_dir / f"{args.api}.json", snapshot)
     _write(out_dir / f"{args.api}.source.json", source)

@@ -576,7 +576,7 @@ def _download(url: str, target: Path) -> None:
             with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # noqa: S310
                 target.write_bytes(response.read())
         # A retry loop: one attempt per iteration, so the try belongs inside it.
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:  # noqa: PERF203
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             if attempt == FETCH_ATTEMPTS:
                 msg = (
                     f"could not fetch the API schema from {url} in {FETCH_ATTEMPTS} attempts: {exc}"

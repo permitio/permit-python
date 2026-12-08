@@ -37,7 +37,7 @@ import argparse
 import json
 import re
 import sys
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -1017,7 +1017,7 @@ def main() -> int:
 
     # An exception list that cannot be used accepts nothing, so every finding counts.
     exceptions, exceptions_error = load_exceptions(Path(args.exceptions))
-    today = datetime.now(tz=timezone.utc).date()
+    today = datetime.now(tz=UTC).date()
     findings = merge(apply_exceptions(reports, exceptions, today))
     accepted = [entry for entry in exceptions if entry.findings]
     problems = exception_problems(exceptions, trivy_trees, today)

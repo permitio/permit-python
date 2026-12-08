@@ -1,8 +1,6 @@
 import weakref
 from types import TracebackType
-from typing import Any
-
-from typing_extensions import Self
+from typing import Any, Self
 
 from permit.api.elements import SyncElementsApi
 from permit.api.sync_api_client import SyncPermitApiClient

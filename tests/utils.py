@@ -214,7 +214,11 @@ T = TypeVar("T")
 
 
 async def poll_for(
-    fetch: Callable[[], Awaitable[T]], expected: T, *, timeout: float, interval: float
+    fetch: Callable[[], Awaitable[T]],
+    expected: T,
+    *,
+    timeout: float,  # noqa: ASYNC109 - a polling deadline: past it, return the last answer
+    interval: float,
 ) -> T:
     """Poll ``fetch`` every ``interval`` seconds until it returns ``expected``.
 

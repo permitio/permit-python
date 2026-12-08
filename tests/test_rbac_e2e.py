@@ -48,7 +48,7 @@ PROPAGATION_INTERVAL: Final[float] = 0.5
 async def wait_until(
     condition: Callable[[], Awaitable[bool]],
     description: str,
-    timeout: float = PROPAGATION_TIMEOUT,
+    timeout: float = PROPAGATION_TIMEOUT,  # noqa: ASYNC109 - a polling deadline, not a cancellation
     interval: float = PROPAGATION_INTERVAL,
 ) -> None:
     """Poll ``condition`` until it is true, or fail the test.

@@ -11,9 +11,7 @@ import contextlib
 import json
 import threading
 from types import TracebackType
-from typing import NamedTuple
-
-from typing_extensions import Self
+from typing import NamedTuple, Self
 
 # How long the server's own startup and shutdown, and a test's wait, may take.
 _SERVER_TIMEOUT_SECONDS = 5.0
@@ -192,7 +190,7 @@ class KeepAliveServer:
         """
         try:
             head = await asyncio.wait_for(reader.readuntil(_HEADER_END), self._idle_timeout)
-        except (asyncio.IncompleteReadError, asyncio.TimeoutError):
+        except (TimeoutError, asyncio.IncompleteReadError):
             return False
         request_line, *header_lines = head.decode("latin-1").rstrip("\r\n").split("\r\n")
         method, target, _ = request_line.split(" ")
@@ -234,5 +232,5 @@ async def _closed_within(reader: asyncio.StreamReader, seconds: float) -> bool:
     """
     try:
         return await asyncio.wait_for(reader.read(1), seconds) == b""
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return False

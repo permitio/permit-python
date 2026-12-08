@@ -2118,10 +2118,10 @@ def application_error_never_raised() -> BaseException:
     return ValueError(f"the application's {SENTINEL}")
 
 
-def key_held_under_an_application_error() -> BaseException:
+def key_held_under_an_application_error() -> Exception:
     middle = aiohttp_double.calling(lambda: raise_(ValueError("the application's")))
     middle.__cause__ = aiohttp_double.raised(aiohttp.ClientError(f"under it {SENTINEL}"))
-    return cast("BaseException", middle)
+    return cast("Exception", middle)
 
 
 class _EchoClientError(aiohttp.ClientError):

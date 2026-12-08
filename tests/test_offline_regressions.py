@@ -11,7 +11,7 @@ import inspect
 import tomllib
 import warnings
 from collections.abc import AsyncIterator, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from operator import attrgetter
 from pathlib import Path
@@ -65,7 +65,7 @@ from tests.utils import FACTS, Call, call
 
 
 def role_assignment_read_payload() -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "id": str(uuid4()),
         "user": "user-1",
@@ -82,7 +82,7 @@ def role_assignment_read_payload() -> dict[str, Any]:
 
 
 def user_read_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "key": key,
         "id": str(uuid4()),
@@ -95,7 +95,7 @@ def user_read_payload(key: str) -> dict[str, Any]:
 
 
 def environment_read_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "key": key,
         "name": key,

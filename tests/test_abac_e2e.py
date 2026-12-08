@@ -57,7 +57,7 @@ def abac_user(user: UserCreate) -> dict[str, Any]:
 async def wait_until(
     condition: Callable[[], Awaitable[bool]],
     description: str,
-    timeout: float,
+    timeout: float,  # noqa: ASYNC109 - a polling deadline: past it, fail with `description`
     interval: float = PROPAGATION_INTERVAL,
 ) -> None:
     """Poll ``condition`` until it is true, or fail the test.

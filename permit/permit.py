@@ -1,9 +1,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from types import TracebackType
-from typing import Any, Literal
-
-from typing_extensions import Self
+from typing import Any, Literal, Self
 
 from permit.api.api_client import PermitApiClient
 from permit.api.elements import ElementsApi

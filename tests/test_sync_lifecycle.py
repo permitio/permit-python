@@ -23,7 +23,7 @@ import weakref
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -102,7 +102,7 @@ def check(client: SyncPermit) -> bool:
 
 
 def user_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     ids = {name: str(uuid4()) for name in ("id", "organization_id", "project_id", "environment_id")}
     return {"key": key, **ids, "created_at": now, "updated_at": now}
 
@@ -951,7 +951,7 @@ class Probe(metaclass=SyncClass):
 
     async def time_out(self) -> None:
         await asyncio.sleep(0)
-        raise asyncio.TimeoutError from LookupError("the cause")
+        raise TimeoutError from LookupError("the cause")
 
 
 def blocking(method: Callable[[], object]) -> object:

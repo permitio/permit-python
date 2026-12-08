@@ -323,7 +323,6 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic.v1.BaseModel"]
     "C901",
     "PLR0912",
     "PLR0915",
-    "PERF203", # try/except in retry and cleanup loops; speed is not what tests measure
     "T201",    # progress output for long e2e runs; pytest captures it
     "BLE001",  # e2e tests turn any unexpected exception into a readable pytest.fail
     "S603",    # subprocesses run the interpreter under test with the test's own arguments

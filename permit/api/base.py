@@ -1,4 +1,3 @@
-import asyncio
 import sys
 from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
 
@@ -310,7 +309,7 @@ class SimpleHttpClient:
             # Before the timeout below: aiohttp's own timeout errors, such as a
             # ConnectionTimeoutError, are asyncio.TimeoutErrors too.
             raise
-        except asyncio.TimeoutError as err:
+        except TimeoutError as err:
             timed_out = _timed_out_after(request_options.get("timeout"), client.timeout)
             message = (
                 f"The request {method} {without_userinfo(str(target))} {timed_out} before its "

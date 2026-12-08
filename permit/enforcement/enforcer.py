@@ -4,11 +4,11 @@ import sys
 import time
 from http import HTTPStatus
 from pprint import pformat
-from typing import TYPE_CHECKING, Any, TypeVar, Union
+from typing import TYPE_CHECKING, Any, NotRequired, TypeVar, Union
 
 import aiohttp
 from aiohttp import ClientTimeout
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import TypedDict
 
 from permit.config import PermitConfig
 from permit.enforcement.interfaces import (
@@ -472,7 +472,7 @@ class Enforcer:
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
             cause: BaseException | None = error.original_error
-        except asyncio.TimeoutError as timeout_error:
+        except TimeoutError as timeout_error:
             error, cause = self._timed_out(
                 "permit.authorized_users()",
                 "/authorized_users",
@@ -610,7 +610,7 @@ class Enforcer:
             sdk_logger.error(msg)
             error = PermitConnectionError(msg, error=err, handled=handled)
             cause: BaseException | None = error.original_error
-        except asyncio.TimeoutError as timeout_error:
+        except TimeoutError as timeout_error:
             error, cause = self._timed_out(
                 "permit.bulk_check()",
                 "/allowed/bulk",
@@ -748,7 +748,7 @@ class Enforcer:
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
             cause: BaseException | None = error.original_error
-        except asyncio.TimeoutError as timeout_error:
+        except TimeoutError as timeout_error:
             error, cause = self._timed_out(
                 "permit.check()", "/allowed", timeout_error, session=session, handled=handled
             )
@@ -851,7 +851,7 @@ class Enforcer:
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
             cause: BaseException | None = error.original_error
-        except asyncio.TimeoutError as timeout_error:
+        except TimeoutError as timeout_error:
             error, cause = self._timed_out(
                 "permit.check_url()",
                 "/allowed_url",
@@ -943,7 +943,7 @@ class Enforcer:
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
             cause: BaseException | None = error.original_error
-        except asyncio.TimeoutError as timeout_error:
+        except TimeoutError as timeout_error:
             error, cause = self._timed_out(
                 "permit.get_user_permissions()",
                 "/user-permissions",
@@ -1031,7 +1031,7 @@ class Enforcer:
             )
             error = PermitConnectionError(msg, error=err, handled=handled)
             cause: BaseException | None = error.original_error
-        except asyncio.TimeoutError as timeout_error:
+        except TimeoutError as timeout_error:
             error, cause = self._timed_out(
                 "permit.get_user_tenants()",
                 "/user-tenants",

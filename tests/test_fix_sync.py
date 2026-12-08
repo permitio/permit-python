@@ -17,7 +17,7 @@ import types
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -49,7 +49,7 @@ def sync_wrapper_depth(func: Callable[..., object]) -> int:
 
 
 def user_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "key": key,
         "id": str(uuid4()),

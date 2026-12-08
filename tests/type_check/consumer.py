@@ -8,10 +8,8 @@ errors: with warn_unused_ignores, the check fails if one of them stops being rep
 
 import ssl
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, assert_type
 from uuid import UUID
-
-from typing_extensions import assert_type
 
 import permit as permit_package
 from permit import (

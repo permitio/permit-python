@@ -10,7 +10,7 @@ Each test parses a model directly: no SDK method returns these models, or the wi
 already cover the method. No API key, PDP or network is involved.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -19,7 +19,7 @@ import pytest
 import permit
 from permit.api import models
 
-NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc).isoformat()
+NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).isoformat()
 
 # The old name of each class the spec renamed, and the name it has now. Each new name
 # replaces two old ones.
