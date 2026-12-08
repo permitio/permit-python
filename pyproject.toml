@@ -35,12 +35,10 @@ dependencies = [
     "aiohttp>=3.14.5,<4",
     # Imported directly (permit/exceptions.py, permit/api/base.py). aiohttp requires it
     # too, from 4.5; aiohttp 3.14.5 allows up to <8, so the <7 cap keeps multidict at 6.x
-    # until permit is tested on 7. The floor is aiohttp's: permit uses
-    # only CIMultiDict and CIMultiDictProxy, and its tests pass on 4.5.0. So the floor
-    # lanes (--resolution lowest-direct) run multidict 4.5.0, which has no C extension
-    # build for Python 3.10+ and runs as pure Python there; the other lanes run the
-    # compiled 6.x.
-    "multidict>=4.5,<7",
+    # until permit is tested on 7. The floor is 6.9.1, the release Dependabot proposed:
+    # 6.7.0 to 6.9.0 are affected by CVE-2026-104874, a reference leak in the items-view
+    # union and subtraction, and 6.9.1 has wheels for every supported Python.
+    "multidict>=6.9.1,<7",
     # 0.7.3 is the first loguru release that imports without a DeprecationWarning on
     # Python 3.14: earlier ones call asyncio.iscoroutinefunction, which 3.16 removes.
     "loguru>=0.7.3,<1",

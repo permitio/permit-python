@@ -702,6 +702,17 @@ def test_runtime_floor_excludes_versions_broken_on_a_supported_python(
     assert not runtime_requirement(name, python_version).specifier.contains(broken)
 
 
+def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
+    # multidict 6.7.0 to 6.9.0 leak references in the items-view union and subtraction
+    # (CVE-2026-104874, GHSA-54p9-h82j-f925), fixed in 6.9.1. The dependency audit scans
+    # the floor, so it cannot see an advisory that affects only releases above it.
+    specifier = runtime_requirement("multidict", "3.10").specifier
+
+    for affected in ("6.7.0", "6.8.0", "6.9.0"):
+        assert not specifier.contains(affected), affected
+    assert specifier.contains("6.9.1")
+
+
 def test_deprecated_decorator_keeps_async_functions_async() -> None:
     async def fetch() -> None:
         return None

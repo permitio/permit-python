@@ -4,23 +4,24 @@ updates:
   # dependency groups) plus uv.lock, which Dependabot re-locks in the same PR.
   #
   # Consumers never see uv.lock -- this package publishes open `>=` ranges --
-  # so a Dependabot PR here raises the *floor* consumers are allowed to install
-  # on, not just the version CI happens to resolve. That is the whole point:
-  # the floor is the exposure, and the dependency audit (test.yml on every PR,
-  # security.yml weekly) scans it explicitly. pydantic's floors are the
-  # exception: they are kept by hand (see `ignore` below).
+  # so the floor of each range is the exposure, and the dependency audit
+  # (test.yml on every PR, security.yml weekly) scans it explicitly.
+  # Dependabot's uv updates move uv.lock and the exact `==` pins of the dev
+  # group. They leave a `>=` range as it is when the range already allows the
+  # new version (#160, #161 and #171 changed uv.lock only), so a runtime floor
+  # is raised by hand, in the pull request that takes the update. pydantic is
+  # the exception: Dependabot does not update it at all, not even in uv.lock
+  # (see `ignore` below).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
     open-pull-requests-limit: 5
-    # REQUIRED, not cosmetic. Left at `auto`, Dependabot may classify this
-    # published package as a library and default to `widen`, which only
-    # relaxes upper bounds and would never raise a `>=` floor -- so the
-    # automation would silently never do the one thing this file exists to
-    # do. `increase` raises the lower bound instead (and moves the exact `==`
-    # pins in the dev group).
+    # Left at `auto`, Dependabot may classify this published package as a
+    # library and default to `widen`, which only relaxes upper bounds.
+    # `increase` moves the exact `==` pins in the dev group; it does not raise
+    # a `>=` floor that already allows the new version.
     versioning-strategy: increase
     # Wait 7 days before proposing a release, 14 for a major. A brand-new
     # version is the window in which a compromised or yanked package is most
@@ -38,15 +39,15 @@ updates:
       # Listed first, since a dependency joins the first group it matches. A new
       # lint rule or type-check error in one of these, or a prek release that
       # changes how the hooks run (prek is 0.x, where a minor release may break),
-      # must not hold up the runtime floor bumps grouped below, so they get a PR
-      # of their own.
+      # must not hold up the runtime dependency updates grouped below, so they
+      # get a PR of their own.
       lint-tools:
         patterns: ["ruff", "mypy", "typos", "prek"]
       # The docs group's site builder, the API reference plugin and parser, and
       # the Markdown extensions mkdocs.yml enables (PER-16775). Zensical is
       # alpha, so any release can change what the docs job's gate sees; a bump
       # that breaks the site build gets a PR of its own rather than holding up
-      # the runtime floor bumps.
+      # the runtime dependency updates.
       docs-tools:
         patterns: ["zensical", "mkdocstrings*", "griffe*", "pymdown-extensions"]
       minor-and-patch:
