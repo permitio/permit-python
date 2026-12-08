@@ -9,9 +9,11 @@ import sys
 import threading
 import weakref
 from collections.abc import AsyncGenerator
-from typing import NamedTuple
+from http import HTTPStatus
+from typing import NamedTuple, Self
 
 import aiohttp
+from aiohttp.connector import Connection
 
 
 def require_verifying_client_context(context: object) -> None:
@@ -62,6 +64,38 @@ def require_verifying_client_context(context: object) -> None:
         raise ValueError(msg)
 
 
+class _Response(aiohttp.ClientResponse):
+    """A response whose connection is not used again when the server answered 5xx.
+
+    A server may close its connection after an error answer without sending
+    ``Connection: close``, as uvicorn does when the application raises after its error
+    answer. The next request sent on that connection fails, and aiohttp sends only a GET,
+    PUT or DELETE again, never a POST or PATCH. So the connection of a 5xx answer is closed,
+    and the next request opens a new one.
+
+    aiohttp itself closes the connection of an answer that says ``Connection: close``, and
+    of one whose body could not be read, or was left unread.
+    """
+
+    async def start(self, connection: Connection) -> Self:
+        """Read the answer's status line and headers, and close its connection after a 5xx.
+
+        The connection closes as soon as the answer has arrived, when its body came with the
+        headers, and once the body has been read otherwise, so the body can still be read.
+        """
+        protocol = connection.protocol
+        await super().start(connection)
+        if protocol is not None and self.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            if self.connection is None:
+                # The whole body came with the headers, so aiohttp has put the connection
+                # back in the pool already. Nothing has taken it out since: no await ran.
+                protocol.close()
+            else:
+                # aiohttp closes the connection, rather than pool it, once it is released.
+                protocol.force_close()
+        return self
+
+
 class _LoopSession(NamedTuple):
     """A loop's session, and the async generator that closes it when the loop shuts down."""
 
@@ -97,7 +131,9 @@ class LoopSessions:
 
     The sessions carry no headers, base URL or timeout: each request brings its own, so one
     session serves every request sent from its loop. They keep no cookies either, so a
-    request carries exactly the headers it would carry through a session of its own.
+    request carries exactly the headers it would carry through a session of its own. A
+    connection is used again for the next request, unless the server answered 5xx on it,
+    since a server may close a connection after an error answer without saying so.
 
     Every session's connections use ``ssl_context`` for TLS, so every HTTPS request sent
     through these sessions verifies the server against it; None uses aiohttp's default,
@@ -134,6 +170,9 @@ class LoopSessions:
     async def current(self) -> aiohttp.ClientSession:
         """The session of the running event loop, created by the first call from that loop.
 
+        Its connections are closed after a 5xx answer rather than used again (see
+        ``_Response``).
+
         Returns:
             The session to send the request through.
         """
@@ -154,6 +193,7 @@ class LoopSessions:
                     ssl=True if self._ssl_context is None else self._ssl_context,
                 ),
                 cookie_jar=aiohttp.DummyCookieJar(),
+                response_class=_Response,
             )
             closer = _close_with_loop(weakref.ref(self), loop, session)
             self._sessions[loop] = _LoopSession(session, closer)

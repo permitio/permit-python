@@ -29,12 +29,13 @@ from yarl import URL
 
 from permit import Permit, PermitConfig
 from permit.api.base import BasePermitApi, SimpleHttpClient
-from permit.exceptions import PermitConnectionError
+from permit.exceptions import PermitApiError, PermitConnectionError
 from permit.pdp_api.base import BasePdpPermitApi
 from permit.sync import Permit as SyncPermit
 from permit.utils import http_sessions
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.sdk_logger import sdk_logger
+from tests.facts_methods import USER
 from tests.keepalive_server import KeepAliveServer, ServedRequest
 from tests.utils import FACTS, offline_config
 
@@ -592,6 +593,106 @@ async def test_an_idle_connection_is_not_reused_after_the_keep_alive_timeout(
     await client.close()
 
     assert (server.opened, server.wait_until_closed(2)) == (2, 2)
+
+
+# --- the connection of an error answer -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body_delay",
+    [pytest.param(0.0, id="body-with-the-status"), pytest.param(0.1, id="body-after-the-status")],
+)
+async def test_an_api_write_after_a_5xx_answer_goes_out_on_a_new_connection(
+    body_delay: float,
+) -> None:
+    """A server may close its connection after an error answer, without ``Connection: close``.
+
+    uvicorn does, when the application raises after its error answer. The server here keeps
+    the connection after its 500, and closes it, unanswered, when the next request arrives on
+    it: a client that reused it would lose that POST, which it does not send again.
+    """
+    with KeepAliveServer(answers_per_connection=1) as server:
+        server.respond(
+            f"{FACTS}/users/alice", {"detail": "boom"}, status=500, body_delay=body_delay
+        )
+        server.respond(f"{FACTS}/users", USER)
+        client = Permit(offline_config(server.url))
+
+        with pytest.raises(PermitApiError) as raised:
+            await client.api.users.update("alice", {"attributes": {"plan": "pro"}})
+        created = await client.api.users.create({"key": "alice"})
+        await client.close()
+
+    assert raised.value.status_code == 500
+    assert created.key == "alice"
+    assert [request.method for request in server.requests] == ["PATCH", "POST"]
+    assert server.opened == 2
+
+
+async def test_a_decision_query_after_a_5xx_answer_is_sent_once_on_a_new_connection() -> None:
+    """The query is not sent on the connection of the 500 first, and then again."""
+    with KeepAliveServer(answers_per_connection=1) as server:
+        server.respond("/allowed/bulk", {"detail": "boom"}, status=500)
+        client = Permit(offline_config(server.url))
+
+        with pytest.raises(PermitConnectionError, match="500"):
+            await client.bulk_check([{"user": "user-1", "action": "read", "resource": "doc"}])
+        allowed = await check(client)
+        await client.close()
+
+    assert allowed
+    assert [request.path for request in server.requests] == ["/allowed/bulk", "/allowed"]
+    assert server.opened == 2
+
+
+async def test_a_4xx_answer_leaves_its_connection_open_for_the_next_request(
+    server: KeepAliveServer, client: Permit
+) -> None:
+    server.respond(f"{FACTS}/users/alice", {"detail": "no such user"}, status=404)
+    server.respond(f"{FACTS}/users", USER)
+
+    with pytest.raises(PermitApiError) as raised:
+        await client.api.users.update("alice", {"attributes": {"plan": "pro"}})
+    created = await client.api.users.create({"key": "alice"})
+    await client.close()
+
+    assert raised.value.status_code == 404
+    assert created.key == "alice"
+    assert server.opened == 1
+
+
+async def test_an_answer_that_says_connection_close_is_not_reused() -> None:
+    """The SDK leaves this to aiohttp, which closes the connection of such an answer."""
+    with KeepAliveServer(answers_per_connection=1) as server:
+        server.respond(f"{FACTS}/users", USERS_PAGE, headers={"Connection": "close"})
+        client = Permit(offline_config(server.url))
+
+        await client.api.users.list()
+        server.respond(f"{FACTS}/users", USER)
+        created = await client.api.users.create({"key": "alice"})
+        await client.close()
+
+    assert created.key == "alice"
+    assert server.opened == 2
+
+
+async def test_the_connection_of_an_answer_whose_body_could_not_be_read_is_not_reused() -> None:
+    """The SDK leaves this to aiohttp, which closes a connection it failed to read from."""
+    with KeepAliveServer(answers_per_connection=1) as server:
+        server.respond(f"{FACTS}/users/alice", USER, body_delay=5.0)
+        server.respond(f"{FACTS}/users", USER)
+        config = offline_config(server.url)
+        config.api_timeout = 1
+        client = Permit(config)
+
+        with pytest.raises(PermitConnectionError, match="timed out after 1 s"):
+            await client.api.users.update("alice", {"attributes": {"plan": "pro"}})
+        created = await client.api.users.create({"key": "alice"})
+        await client.close()
+
+    assert created.key == "alice"
+    assert [request.method for request in server.requests] == ["PATCH", "POST"]
+    assert server.opened == 2
 
 
 # --- close() and the context manager -------------------------------------------

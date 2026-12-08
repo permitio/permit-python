@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import threading
+from http import HTTPStatus
 from types import TracebackType
 from typing import NamedTuple, Self
 
@@ -27,12 +28,14 @@ class ServedRequest(NamedTuple):
 
 
 class _Response(NamedTuple):
+    status: int
     body: bytes
     headers: dict[str, str]
     delay: float
+    body_delay: float
 
 
-_ALLOW = _Response(b'{"allow": true}', {}, 0.0)
+_ALLOW = _Response(HTTPStatus.OK, b'{"allow": true}', {}, 0.0, 0.0)
 
 
 class KeepAliveServer:
@@ -129,15 +132,22 @@ class KeepAliveServer:
         path: str,
         body: object,
         *,
+        status: int = HTTPStatus.OK,
         headers: dict[str, str] | None = None,
         delay: float = 0.0,
+        body_delay: float = 0.0,
     ) -> None:
-        """Answer requests to ``path`` with ``body`` as JSON, after ``delay`` seconds.
+        """Answer requests to ``path``: ``status``, and ``body`` as JSON, after ``delay`` seconds.
 
-        A client that closes the connection during the delay gets no answer, and the
-        connection counts as closed then.
+        The body follows the status line and headers ``body_delay`` seconds after them, so a
+        client reads the answer's status before its body has arrived. A client that closes
+        the connection during either delay gets no more of the answer, and the connection
+        counts as closed then. No status makes the server close the connection, or send
+        ``Connection: close``.
         """
-        self._responses[path] = _Response(json.dumps(body).encode(), headers or {}, delay)
+        self._responses[path] = _Response(
+            status, json.dumps(body).encode(), headers or {}, delay, body_delay
+        )
 
     def wait_until_closed(self, count: int, timeout: float = _SERVER_TIMEOUT_SECONDS) -> int:
         """Wait until ``count`` connections were closed, and return how many were.
@@ -208,11 +218,20 @@ class KeepAliveServer:
         if self._answers_per_connection is not None and answered >= self._answers_per_connection:
             return False
         extra_headers = "".join(f"{name}: {value}\r\n" for name, value in response.headers.items())
-        writer.write(
-            f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+        status = HTTPStatus(response.status)
+        head = (
+            f"HTTP/1.1 {status.value} {status.phrase}\r\nContent-Type: application/json\r\n"
             f"Content-Length: {len(response.body)}\r\n{extra_headers}\r\n".encode("latin-1")
-            + response.body
         )
+        if response.body_delay:
+            writer.write(head)
+            await writer.drain()
+            if await _closed_within(reader, response.body_delay):
+                return False
+            writer.write(response.body)
+        else:
+            # In one write, so the client reads the head and the body at once.
+            writer.write(head + response.body)
         await writer.drain()
         return True
 

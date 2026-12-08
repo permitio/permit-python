@@ -32,7 +32,7 @@ import pytest
 from pytest_httpserver import HTTPServer
 
 from permit.config import PermitConfig
-from permit.exceptions import PermitConnectionError
+from permit.exceptions import PermitApiError, PermitConnectionError
 from permit.sync import Permit as SyncPermit
 from permit.utils.deprecation import deprecated
 from permit.utils.http_sessions import LoopSessions
@@ -1218,3 +1218,41 @@ def test_a_check_after_the_server_closed_the_idle_connection_opens_a_new_one() -
 
     assert (first, second) == (True, True)
     assert (len(server.requests), server.opened) == (2, 2)
+
+
+def test_an_api_write_after_a_5xx_answer_goes_out_on_a_new_connection() -> None:
+    """The server closes the connection of its 500, unanswered, when the next request arrives.
+
+    As uvicorn may close it after an error answer, without ``Connection: close``.
+    """
+    with KeepAliveServer(answers_per_connection=1) as server:
+        server.respond(f"{FACTS}/users/alice", {"detail": "boom"}, status=500)
+        server.respond(f"{FACTS}/users", user_payload("alice"))
+        client = SyncPermit(offline_config(server.url))
+        try:
+            with pytest.raises(PermitApiError) as raised:
+                client.api.users.update("alice", {"attributes": {"plan": "pro"}})
+            created = client.api.users.create({"key": "alice"})
+        finally:
+            close_within(client)
+
+    assert raised.value.status_code == 500
+    assert created.key == "alice"
+    assert [request.method for request in server.requests] == ["PATCH", "POST"]
+    assert server.opened == 2
+
+
+def test_a_check_after_a_5xx_answer_is_sent_once_on_a_new_connection() -> None:
+    with KeepAliveServer(answers_per_connection=1) as server:
+        server.respond("/allowed/bulk", {"detail": "boom"}, status=500)
+        client = SyncPermit(offline_config(server.url))
+        try:
+            with pytest.raises(PermitConnectionError, match="500"):
+                client.bulk_check([{"user": "user", "action": "read", "resource": "document"}])
+            allowed = check(client)
+        finally:
+            close_within(client)
+
+    assert allowed
+    assert [request.path for request in server.requests] == ["/allowed/bulk", "/allowed"]
+    assert server.opened == 2

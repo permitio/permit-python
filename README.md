@@ -94,7 +94,9 @@ with Permit(token="<YOUR_API_KEY>") as permit:
   opens its own; the blocking client starts a thread of its own in the child.
 - The number of connections open at once is not capped, as before. A connection idle for 4
   seconds is closed rather than used again, so the client stops using it before a server
-  with a common idle timeout, such as uvicorn's or Node's 5 seconds, closes it.
+  with a common idle timeout, such as uvicorn's or Node's 5 seconds, closes it. A connection
+  that brought a 5xx answer is closed too, since a server may close it after the error
+  without saying so.
 - A server, or a proxy in between, that closes idle connections sooner, or closes one for
   another reason such as a restart, may close a connection just as a request goes out on it.
   The PDP's decision queries (`check()`, `bulk_check()`, `filter_objects()`, `check_url()`,
