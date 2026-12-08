@@ -194,6 +194,20 @@ for it, and the error says to check the PDP's logs. `authorized_users()`,
 shape they return. The SDK logs such an answer at ERROR, with every API key replaced, cut to
 1,000 characters.
 
+`check_url()` reads its decision as `check()` does. It asks whether a user may send an HTTP
+request to a URL in a tenant:
+
+```py
+await permit.check_url("alice", "GET", "https://app.example.com/documents/1", "default")
+```
+
+The PDP finds the URL mapping rule that matches the method and the full URL, and decides
+whether the user may perform the rule's action on the rule's resource in the tenant. Mapping
+rules belong to the environment's proxy configs, which you set up in Permit. When no rule
+matches, the answer is False. Only the container PDP serves this query: the cloud PDP answers
+404, which the SDK raises as a `PermitConnectionError` that says so. The blocking client has
+the same method.
+
 ## Groups
 
 `permit.api.groups` manages groups. A group is a resource instance, of the `group` resource
@@ -292,6 +306,101 @@ print(refreshed.update_id, refreshed.pdp_ids)
 - It needs an environment-level API key with write or admin access, or a broader key with
   the SDK's API context set to the environment. The API rejects a read-only key with 403,
   and answers 404 for an environment with no PDP configuration.
+- `permit.api.pdps.refresh_pdp(pdp_id)` refreshes the PDPs of one PDP configuration, by its
+  id: one of the `pdp_ids` that `refresh()` returns. It takes the same `reason`, and a
+  `shard_id` keyword to refresh one shard of a sharded PDP. It needs the same key, and the
+  API answers 404 for an id that is not a PDP configuration of the environment.
+
+## Environment copy tasks
+
+`permit.api.environments.copy()` holds its request open until the copy ends, which can take
+longer than an HTTP request lasts for a large environment. `copy_async()` takes the same
+arguments, starts the copy as a task and returns it; `get_copy_result()` reports on the task,
+through the project and environment the copy was started from:
+
+```py
+task = await permit.api.environments.copy_async(
+    "my-project", "production", {"target_env": {"new": {"key": "staging", "name": "Staging"}}}
+)
+while task.status == "processing":
+    task = await permit.api.environments.get_copy_result(
+        "my-project", "production", task.task_id, wait=30
+    )
+if task.status == "success":
+    print(task.result.key)
+else:
+    print(task.status, task.error)
+```
+
+- The status is `processing` until the copy ends, then `success`, with the target
+  environment in `result`, or `failure`, with the API's error details in `error`. A failed
+  copy is returned, not raised.
+- `wait`, a keyword argument of both methods, makes the API wait up to that many seconds,
+  at most 60, for the copy to end before it answers. Without it the API answers at once.
+  Keep it below `api_timeout`, if you set one.
+- Both need a project-level API key, or an organization-level one, as `copy()` does. The
+  API checks the key's permissions on the target on every call, and answers 404 for a task
+  that was not started from the environment it is asked through. The blocking client has
+  the same methods.
+
+## User attributes
+
+`permit.api.user_attributes` manages the attributes defined on users, which ABAC policies
+read: each one's key, type and description. The values a user has for them are part of the
+user, in the `attributes` that `permit.api.users` sets.
+
+```py
+attributes = permit.api.user_attributes
+await attributes.create({"key": "department", "type": "string"})
+await attributes.update("department", {"description": "The team the user works in"})
+print([attribute.key for attribute in await attributes.list()])
+await attributes.delete("department")
+```
+
+- `get()`, `update()` and `delete()` take the attribute's key or id. One with a character
+  other than an ASCII letter, a digit, `-` or `_` raises `ValueError` before anything is
+  sent. `update()` sends only the fields you set. Setting `description` to `None` clears
+  it; `type` cannot be cleared.
+- The API keeps the users' attributes on the built-in `__user` resource, so the methods take
+  and return the resource attribute models: `ResourceAttributeCreate`,
+  `ResourceAttributeUpdate` and `ResourceAttributeRead`. `permit.api.resource_attributes`
+  manages the attributes of the other resources.
+- They need an environment-level API key, or a broader key with the SDK's API context set to
+  the environment. The blocking client has the same methods.
+
+## Replacing roles in bulk
+
+`permit.api.roles.bulk_replace()` creates or replaces roles in one request. A role that does
+not exist, by its `key` and `resource`, is created; one that exists is replaced by the
+definition you pass, so one that leaves out `permissions` loses the actions it grants, though
+not its action groups. The exception is `extends`: a role whose definition leaves it out, or
+sets it to `None`, keeps the roles it extends now, and `"extends": []` removes them. It returns
+the roles created and the roles replaced, a tenant role by its key and a resource role as
+`"<resource>#<role>"`:
+
+```py
+report = await permit.api.roles.bulk_replace(
+    [
+        {"key": "auditor", "name": "Auditor", "permissions": ["document:read"]},
+        {"key": "editor", "name": "Editor", "resource": "document", "permissions": ["edit"]},
+    ]
+)
+print(report.created, report.updated)
+```
+
+It needs an environment-level API key, or a broader key with the SDK's API context set to the
+environment. The blocking client has it too.
+
+## Updating a user invite
+
+`permit.api.user_invites.update(user_invite_id, user_invite_data)` changes a user invite. The
+API requires every field of the invite (`key`, `status`, `email`, `first_name`, `last_name`,
+`role_id`, `tenant_id` and `resource_instance_id`), so pass the fields you keep with the ones
+you change. An invite that lacks one raises pydantic's `ValidationError` before anything is
+sent.
+It needs an environment-level API key, or a broader key with the SDK's API context set to the
+environment, and goes to the Permit REST API even with `proxy_facts_via_pdp`. The blocking
+client has it too.
 
 ## Read-your-writes through the PDP
 

@@ -27,6 +27,7 @@ local ``pytest_httpserver``, so no API key or PDP is needed.
 import asyncio
 import inspect
 import json
+import re
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from operator import attrgetter
@@ -122,6 +123,11 @@ PDP_ROUTES = {
         call("get_user_permissions", "alice"), "POST", "/user-permissions"
     ),
     "get_user_tenants": Route(call("get_user_tenants", "alice"), "POST", "/user-tenants"),
+    "check_url": Route(
+        call("check_url", "alice", "GET", "https://app.example.com/documents/1", "t1"),
+        "POST",
+        "/allowed_url",
+    ),
 }
 
 
@@ -288,7 +294,7 @@ def test_a_pdp_answer_that_is_not_json_raises_a_connection_error_with_its_text(
         assert f"permit.{route.call.path}() got status 200 from the PDP at" in str(error)
         assert "so the SDK cannot read an answer from it" in str(error)
     else:
-        assert "status code: 500" in str(error)
+        assert re.search(r"status code:? 500\b", str(error))
     # get_user_permissions() does not show the body of an error status.
     shows_body = status == 200 or route.call.path != "get_user_permissions"
     assert_holds_no_key_or_raw_body(error, shows_body=shows_body)
@@ -365,4 +371,5 @@ def test_every_case_table_holds_the_cases_the_ticket_names() -> None:
     assert {"not-json", "truncated-json", "invalid-utf-8"} <= set(UNDECODABLE)
     assert {"get", "post", "put", "patch", "delete", "pdp-api", "facts-via-pdp"} <= set(API_ROUTES)
     assert {"check", "bulk_check", "authorized_users", "get_user_permissions"} <= set(PDP_ROUTES)
+    assert {"get_user_tenants", "check_url"} <= set(PDP_ROUTES)
     assert all(SECRET.encode() in answer.body for answer in UNDECODABLE.values())

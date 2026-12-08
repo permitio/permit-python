@@ -1,4 +1,4 @@
-"""Offline tests of how the SDK reads the PDP's 200 answers (PER-17033).
+"""Offline tests of how the SDK reads the PDP's 200 answers (PER-17033, PER-16737).
 
 A decision is True only when the answer's ``allow`` is the JSON boolean ``true``, and False
 only when it is the JSON boolean ``false``. Any other 200 answer raises
@@ -35,6 +35,7 @@ from tests.utils import Call, call
 
 FLAVOURS = ["async", "sync"]
 CHECK = "/allowed"
+CHECK_URL = "/allowed_url"
 BULK = "/allowed/bulk"
 AUTHORIZED_USERS = "/authorized_users"
 USER_PERMISSIONS = "/user-permissions"
@@ -99,10 +100,13 @@ def assert_unreadable(
     return raised.value
 
 
-# --- check() ------------------------------------------------------------------------
+# --- check() and check_url() ---------------------------------------------------------
 
 
 CHECK_CALL = call("check", "alice", "read", "document:readme")
+CHECK_URL_CALL = call("check_url", "alice", "GET", "https://app.example.com/documents/1", "t1")
+# The methods that read one decision, the top-level ``allow`` of their answer, and their routes.
+ONE_DECISION = {"check": (CHECK, CHECK_CALL), "check_url": (CHECK_URL, CHECK_URL_CALL)}
 
 CHECK_DECISIONS = {
     "allow-true": (json_answer({"allow": True}), True),
@@ -148,28 +152,43 @@ CHECK_UNREADABLE = {
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(("path", "target"), ONE_DECISION.values(), ids=ONE_DECISION.keys())
 @pytest.mark.parametrize(
     ("answer", "decision"), CHECK_DECISIONS.values(), ids=CHECK_DECISIONS.keys()
 )
 def test_check_returns_the_boolean_the_pdp_answered(
-    *, httpserver: HTTPServer, config: PermitConfig, answer: Answer, decision: bool, flavour: str
+    *,
+    httpserver: HTTPServer,
+    config: PermitConfig,
+    path: str,
+    target: Call,
+    answer: Answer,
+    decision: bool,
+    flavour: str,
 ) -> None:
-    serve(httpserver, CHECK, answer)
+    serve(httpserver, path, answer)
 
-    assert invoke(config, flavour, CHECK_CALL) is decision
+    assert invoke(config, flavour, target) is decision
     assert len(httpserver.log) == 1
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(("path", "target"), ONE_DECISION.values(), ids=ONE_DECISION.keys())
 @pytest.mark.parametrize("answer", CHECK_UNREADABLE.values(), ids=CHECK_UNREADABLE.keys())
 def test_check_raises_for_an_answer_that_is_not_a_boolean_decision(
-    httpserver: HTTPServer, config: PermitConfig, answer: Answer, flavour: str
+    *,
+    httpserver: HTTPServer,
+    config: PermitConfig,
+    path: str,
+    target: Call,
+    answer: Answer,
+    flavour: str,
 ) -> None:
-    serve(httpserver, CHECK, answer)
+    serve(httpserver, path, answer)
 
-    error = assert_unreadable(httpserver, config, flavour, CHECK_CALL)
+    error = assert_unreadable(httpserver, config, flavour, target)
 
-    assert "permit.check()" in str(error)
+    assert f"permit.{target.path}()" in str(error)
 
 
 # --- bulk_check() -------------------------------------------------------------------

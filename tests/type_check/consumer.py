@@ -26,6 +26,8 @@ from permit import (
 from permit.api.elements import UserLoginAsResponse
 from permit.api.models import (
     BulkRoleAssignmentReport,
+    ElementsUserInviteRead,
+    ElementsUserInviteUpdate,
     GroupAddRole,
     GroupCreate,
     GroupRead,
@@ -36,13 +38,21 @@ from permit.api.models import (
     PaginatedResultRoleAssignmentDetailedRead,
     PaginatedResultUserRead,
     PDPDataRefreshResponse,
+    ResourceAttributeCreate,
+    ResourceAttributeRead,
+    ResourceAttributeUpdate,
     RoleAssignmentCreate,
     RoleAssignmentRead,
     RoleCreate,
+    RoleCreateBulk,
+    RoleCreateBulkOperationResult,
     RoleRead,
+    TaskResultEnvironmentRead,
+    TaskStatus,
     TenantCreate,
     TenantRead,
     UserCreateBulkOperationResult,
+    UserInviteStatus,
 )
 from permit.enforcement.enforcer import CheckQuery
 
@@ -83,6 +93,17 @@ async def async_client() -> None:
             {"key": "u", "attributes": {"dept": "eng"}},
             "read",
             {"type": "document", "tenant": "t1"},
+        ),
+        bool,
+    )
+    assert_type(await permit.check_url("u", "GET", "https://app.example.com/d/1", "t1"), bool)
+    assert_type(
+        await permit.check_url(
+            {"key": "u", "attributes": {"dept": "eng"}},
+            "post",
+            "https://app.example.com/d",
+            "t1",
+            {"ip": "10.0.0.1"},
         ),
         bool,
     )
@@ -166,12 +187,53 @@ async def async_client() -> None:
     refreshed = await permit.api.pdps.refresh("nightly import")
     assert_type(refreshed, PDPDataRefreshResponse)
     assert_type(refreshed.pdp_ids, list[UUID])
+    user_attributes = permit.api.user_attributes
+    assert_type(await user_attributes.list(page=2), list[ResourceAttributeRead])
+    assert_type(
+        await user_attributes.create({"key": "dept", "type": "string"}), ResourceAttributeRead
+    )
+    assert_type(await user_attributes.get("dept"), ResourceAttributeRead)
+    assert_type(
+        await user_attributes.update("dept", ResourceAttributeUpdate(description="Team")),
+        ResourceAttributeRead,
+    )
+    assert_type(await user_attributes.delete("dept"), None)
+    bulk_role = RoleCreateBulk(key="admin", name="Admin", permissions=["document:read"])
+    assert_type(
+        await permit.api.roles.bulk_replace([bulk_role, {"key": "viewer", "name": "Viewer"}]),
+        RoleCreateBulkOperationResult,
+    )
+    invite_update = ElementsUserInviteUpdate(
+        key=None,
+        status=UserInviteStatus.pending,
+        email="u@example.com",
+        first_name=None,
+        last_name=None,
+        role_id=UUID(int=1),
+        tenant_id=UUID(int=2),
+        resource_instance_id=None,
+    )
+    assert_type(await permit.api.user_invites.update("i1", invite_update), ElementsUserInviteRead)
+    # One PDP configuration, by the UUID refresh() returns or by its string form.
+    assert_type(await permit.api.pdps.refresh_pdp(refreshed.pdp_ids[0]), PDPDataRefreshResponse)
+    assert_type(
+        await permit.api.pdps.refresh_pdp(str(refreshed.pdp_ids[0]), "import", shard_id=0),
+        PDPDataRefreshResponse,
+    )
+    copy = {"target_env": {"new": {"key": "staging", "name": "Staging"}}}
+    task = await permit.api.environments.copy_async("web", "dev", copy, wait=30)
+    assert_type(task, TaskResultEnvironmentRead)
+    assert_type(task.status, TaskStatus)
+    polled = await permit.api.environments.get_copy_result("web", "dev", task.task_id, wait=0.5)
+    assert_type(polled, TaskResultEnvironmentRead)
 
     # A list built before a bulk call is accepted too, whether of models or of dicts.
     users = [UserCreate(key=key) for key in ("u4", "u5")]
     await permit.api.users.bulk_create(users)
     tenant_dicts: list[dict[str, Any]] = [{"key": "t3", "name": "T3"}]
     await permit.api.tenants.bulk_create(tenant_dicts)
+    bulk_roles = [RoleCreateBulk(key=key, name=key) for key in ("r1", "r2")]
+    await permit.api.roles.bulk_replace(bulk_roles)
     assignments = [
         RoleAssignmentCreate(user=key, role="admin", tenant="t1") for key in ("u4", "u5")
     ]
@@ -203,6 +265,10 @@ def dict_parameters(query: CheckQuery) -> None:
     assert_type(parameter_type(sync_permit.api.users.sync), UserCreate | dict[str, Any])
     assert_type(parameter_type(sync_permit.api.create_tenant), TenantCreate | dict[str, Any])
     assert_type(parameter_type(sync_permit.api.groups.create), GroupCreate | dict[str, Any])
+    assert_type(
+        parameter_type(sync_permit.api.user_attributes.create),
+        ResourceAttributeCreate | dict[str, Any],
+    )
 
 
 def sync_client() -> None:
@@ -211,6 +277,7 @@ def sync_client() -> None:
     SyncPermit(PermitConfig(token="permit_key_x", ssl_context=ssl.create_default_context()))
 
     assert_type(permit.check("user", "read", "document"), bool)
+    assert_type(permit.check_url("u", "GET", "https://app.example.com/d/1", "t1"), bool)
     assert_type(permit.get_user_permissions("u"), dict[str, Any])
     assert_type(permit.get_user_permissions("u", context={"ip": "10.0.0.1"}), dict[str, Any])
     assert_type(permit.get_user_tenants("u"), list[TenantDetails])
@@ -243,7 +310,40 @@ def sync_client() -> None:
     )
     assert_type(permit.api.pdps.refresh(), PDPDataRefreshResponse)
     assert_type(permit.api.pdps.refresh(reason="sync").update_id, UUID)
+    assert_type(permit.api.pdps.refresh_pdp("pdp-config-id").pdp_ids, list[UUID])
+    task = permit.api.environments.copy_async("web", "dev", {"target_env": {"existing": "prod"}})
+    assert_type(task, TaskResultEnvironmentRead)
+    assert_type(
+        permit.api.environments.get_copy_result("web", "dev", task.task_id),
+        TaskResultEnvironmentRead,
+    )
     assert_type(permit.api.groups.assign_user("eng", "u", "t1"), GroupRead)
+    assert_type(permit.api.user_attributes.list(), list[ResourceAttributeRead])
+    assert_type(permit.api.user_attributes.get("dept"), ResourceAttributeRead)
+    assert_type(
+        permit.api.user_attributes.update("dept", {"description": None}), ResourceAttributeRead
+    )
+    assert_type(permit.api.user_attributes.delete("dept"), None)
+    assert_type(
+        permit.api.roles.bulk_replace([{"key": "admin", "name": "Admin"}]),
+        RoleCreateBulkOperationResult,
+    )
+    assert_type(
+        permit.api.user_invites.update(
+            "i1",
+            {
+                "key": "u",
+                "status": "pending",
+                "email": "u@example.com",
+                "first_name": None,
+                "last_name": None,
+                "role_id": "00000000-0000-4000-8000-000000000001",
+                "tenant_id": "00000000-0000-4000-8000-000000000002",
+                "resource_instance_id": None,
+            },
+        ),
+        ElementsUserInviteRead,
+    )
     assert_type(
         permit.api.groups.assign_group("group:leads", {"group_instance_key": "eng"}), GroupRead
     )
@@ -284,9 +384,19 @@ async def mistakes_stay_errors() -> None:
     # Accepting dicts does not mean accepting anything.
     await permit.api.users.create("u")  # type: ignore[arg-type]
     await permit.api.tenants.create_user("t1", "u")  # type: ignore[arg-type]
+    # The users' attributes are not those of another resource: no resource argument.
+    await permit.api.user_attributes.get("__user", "dept")  # type: ignore[call-arg]
+    # A bulk replace takes a list of roles, not one role, and a role of its own model.
+    await permit.api.roles.bulk_replace({"key": "admin", "name": "Admin"})  # type: ignore[arg-type]
+    await permit.api.roles.bulk_replace([RoleCreate(key="a", name="A")])  # type: ignore[list-item]
     # The detailed lists take their filters as keywords only.
     await permit.api.role_assignments.list_detailed("u")  # type: ignore[call-arg]
     sync_permit.api.resource_instances.list_detailed(1, 100)  # type: ignore[call-arg]
+    # So do a copy task's wait and a PDP refresh's shard.
+    await permit.api.environments.get_copy_result("web", "dev", "t", 5)  # type: ignore[call-arg]
+    sync_permit.api.pdps.refresh_pdp("pdp-config-id", None, 0)  # type: ignore[call-arg]
+    # check_url() needs the tenant: the PDP has no default for it.
+    await permit.check_url("u", "GET", "https://app.example.com/d/1")  # type: ignore[call-arg]
     # SDK models are pydantic v1 models, so the pydantic v2 API does not exist on them.
     UserCreate(key="u").model_dump()  # type: ignore[attr-defined]
     # The blocking client returns values, not awaitables.

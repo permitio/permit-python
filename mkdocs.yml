@@ -63,6 +63,7 @@ nav:
           - Role assignments: reference/api/role-assignments.md
           - Roles: reference/api/roles.md
           - Tenants: reference/api/tenants.md
+          - User attributes: reference/api/user-attributes.md
           - User invites: reference/api/user-invites.md
           - Users: reference/api/users.md
           - Deprecated methods: reference/api/deprecated.md

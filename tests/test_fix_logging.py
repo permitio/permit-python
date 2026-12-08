@@ -184,6 +184,8 @@ def serve(httpserver: HTTPServer) -> None:
 
 
 BULK: list[CheckQuery] = [{"user": "user-1", "action": "read", "resource": "document"}]
+# The URL the tests ask permit.check_url() about.
+CHECKED_URL = "https://app.example.com/d-1"
 
 
 async def use_async_client(permit: Permit) -> None:
@@ -338,7 +340,7 @@ async def test_an_api_key_the_pdp_echoes_back_is_redacted(
 async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
     httpserver: HTTPServer,
 ) -> None:
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants"):
+    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants", "/allowed_url"):
         httpserver.expect_request(path, method="POST").respond_with_handler(echo_the_key)
     permit = Permit(make_config(httpserver))
     sync_permit = SyncPermit(make_config(httpserver))
@@ -349,6 +351,7 @@ async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_tenants("user-1"),
+        lambda: permit.check_url("user-1", "GET", "https://app.example.com/d-1", "default"),
     ):
         with pytest.raises(PermitConnectionError) as error:
             await call()
@@ -1401,6 +1404,7 @@ async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
         "/authorized_users",
         "/user-permissions",
         "/user-tenants",
+        "/allowed_url",
     ):
         httpserver.expect_request(path, method="POST").respond_with_handler(
             answer_with_the_key_in_the_content_type
@@ -1414,6 +1418,7 @@ async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_permissions("user-1"),
         lambda: permit.get_user_tenants("user-1"),
+        lambda: permit.check_url("user-1", "GET", CHECKED_URL, "t1"),
     ]
     raised: list[PermitConnectionError] = []
     for call in calls:
@@ -1424,7 +1429,7 @@ async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
         sync_permit.check("user-1", "read", "document")
     raised.append(caught.value)
 
-    assert len(raised) == 6
+    assert len(raised) == 7
     for error in raised:
         assert "the answer is labelled text/html, not JSON" in str(error)
         assert "Response body: not json" in str(error)
@@ -1492,6 +1497,9 @@ LAZY_DEBUG_CALLS: list[Any] = [
     pytest.param(lambda permit: permit.authorized_users("read", "document"), id="authorized_users"),
     pytest.param(lambda permit: permit.get_user_permissions("user-1"), id="get_user_permissions"),
     pytest.param(lambda permit: permit.get_user_tenants("user-1"), id="get_user_tenants"),
+    pytest.param(
+        lambda permit: permit.check_url("user-1", "GET", CHECKED_URL, "t1"), id="check_url"
+    ),
 ]
 
 
@@ -1518,6 +1526,7 @@ def test_a_record_loguru_drops_is_not_built_or_scrubbed(
     )
     httpserver.expect_request("/user-permissions", method="POST").respond_with_json({})
     httpserver.expect_request("/user-tenants", method="POST").respond_with_json([])
+    httpserver.expect_request("/allowed_url", method="POST").respond_with_json({"allow": True})
     calls: list[str] = []
     real_scrub = sdk_logger.scrub
 
@@ -1566,7 +1575,7 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         body = b"\xff rejected key: " + request.headers["Authorization"].encode()
         return Response(body, status=403, content_type="text/plain; charset=utf-8")
 
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants"):
+    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants", "/allowed_url"):
         httpserver.expect_request(path, method="POST").respond_with_handler(handler)
     permit = client_class(make_config(httpserver))
 
@@ -1575,6 +1584,7 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_tenants("user-1"),
+        lambda: permit.check_url("user-1", "GET", CHECKED_URL, "t1"),
     ):
         with pytest.raises(PermitConnectionError) as caught:
             await resolved(call())

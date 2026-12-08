@@ -29,6 +29,7 @@ show them in use.
 | `permit.api.role_assignments` | [Role assignments](role-assignments.md) |
 | `permit.api.roles` | [Roles](roles.md) |
 | `permit.api.tenants` | [Tenants](tenants.md) |
+| `permit.api.user_attributes` | [User attributes](user-attributes.md) |
 | `permit.api.user_invites` | [User invites](user-invites.md) |
 | `permit.api.users` | [Users](users.md) |
 | `permit.api.get_user()` and the other flat methods | [Deprecated methods](deprecated.md) |

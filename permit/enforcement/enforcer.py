@@ -756,6 +756,113 @@ class Enforcer:
         # when it isn't attached.
         raise error from cause
 
+    async def check_url(
+        self,
+        user: User,
+        http_method: str,
+        url: str,
+        tenant: str,
+        context: Context | None = None,
+    ) -> bool:
+        """Checks if a user is authorized to send an HTTP request to a URL, in a tenant.
+
+        The PDP finds the URL mapping rule that matches ``http_method`` and ``url``, and
+        decides whether the user may perform the rule's action on the rule's resource in
+        ``tenant``, as ``check()`` decides. URL mapping rules are set up in Permit, in the
+        mapping rules of a proxy config. When no rule matches, the PDP answers that the user
+        is not authorized.
+
+        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
+        this method raises as a ``PermitConnectionError`` that says so.
+
+        Args:
+            user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
+                ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
+            http_method: The request's HTTP method, such as ``"GET"``, in any case.
+            url: The request's full URL, with its scheme and host, such as
+                ``"https://app.example.com/documents/1"``. The PDP rejects a URL without
+                them with 422.
+            tenant: The key of the tenant the request is sent in.
+            context: The query's context, merged over the context store's base context.
+                Defaults to None.
+
+        Returns:
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``), which it also answers when
+                no URL mapping rule matches.
+
+        Raises:
+            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
+                other error status, answers without a boolean ``allow``, or cannot be reached.
+        """
+        normalized_user: UserInput = (
+            UserInput(key=user) if isinstance(user, str) else UserInput(**user)
+        )
+        body = {
+            "user": normalized_user.dict(exclude_unset=True),
+            "http_method": http_method,
+            "url": url,
+            "tenant": tenant,
+            "context": self._context_store.get_derived_context(context or {}),
+        }
+        handled = sys.exc_info()[1]  # the application's, if any: left as it is
+        session = await self._sessions.current()
+        try:
+            async with await self._send_query(
+                session, f"{self._base_url}/allowed_url", json.dumps(body)
+            ) as response:
+                if response.status == HTTPStatus.NOT_FOUND:
+                    msg = container_pdp_only_message(
+                        "permit.check_url()", "/allowed_url", self._shown_pdp_url
+                    )
+                    raise PermitConnectionError(msg)
+                if response.status != HTTPStatus.OK:
+                    error_body = await read_error_body(response)
+                    msg = (
+                        f"permit.check_url() got status code {response.status} from the PDP "
+                        f"at {self._shown_pdp_url}.\n"
+                        f"Response body: {error_body}\n"
+                        f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+                    )
+                    sdk_logger.error(msg)
+                    raise PermitConnectionError(msg)
+
+                content = await self._read_answer("permit.check_url()", response)
+                sdk_logger.debug(
+                    lambda: (
+                        f"permit.check_url() response:\n"
+                        f"body: {pformat(body, indent=2)}\n"
+                        f"response data: {pformat(content, indent=2)}"
+                    )
+                )
+                decision = _read_decision(content)
+                if decision is None:
+                    raise await self._unreadable_answer(
+                        "permit.check_url()", f"the answer is not {_DECISION}", response
+                    )
+                return decision
+        except aiohttp.ClientError as err:
+            sdk_logger.error(f"Error in permit.check_url(): {err}")
+            msg = (
+                f"Permit SDK got error: {err}, \n"
+                f"and cannot connect to the PDP container, please check your configuration "
+                f"and make sure it's running at {self._shown_pdp_url} and accepting requests. \n"
+                f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+            )
+            error = PermitConnectionError(msg, error=err, handled=handled)
+            cause: BaseException | None = error.original_error
+        except asyncio.TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.check_url()",
+                "/allowed_url",
+                timeout_error,
+                session=session,
+                handled=handled,
+            )
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
+
     async def get_user_permissions(
         self,
         user: dict[str, Any] | str,

@@ -34,6 +34,7 @@ one of them, with each field's constraints.
         - ElementsUserInviteApprove
         - ElementsUserInviteCreate
         - ElementsUserInviteRead
+        - ElementsUserInviteUpdate
         - EnvironmentCopy
         - EnvironmentCreate
         - EnvironmentRead
@@ -90,8 +91,11 @@ one of them, with each field's constraints.
         - RoleAssignmentRead
         - RoleAssignmentRemove
         - RoleCreate
+        - RoleCreateBulk
+        - RoleCreateBulkOperationResult
         - RoleRead
         - RoleUpdate
+        - TaskResultEnvironmentRead
         - TenantCreate
         - TenantCreateBulkOperationResult
         - TenantDeleteBulkOperationResult

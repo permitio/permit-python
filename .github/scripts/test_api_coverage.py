@@ -644,14 +644,14 @@ def run_with_defaults(tmp_path: Path, *extra: str) -> Outcome:
     )
 
 
-def test_the_default_minimum_of_offline_requests_is_400(tmp_path: Path) -> None:
+def test_the_default_minimum_of_offline_requests_is_2000(tmp_path: Path) -> None:
     small_specs = ("--min-operations", "control-plane=1", "--min-operations", "pdp=1")
-    report(tmp_path, requests=[COVERING[index % len(COVERING)] for index in range(399)])
+    report(tmp_path, requests=[COVERING[index % len(COVERING)] for index in range(1999)])
     assert_did_not_run(
         run_with_defaults(tmp_path, *small_specs),
-        "holds 399 offline requests, fewer than the minimum of 400",
+        "holds 1999 offline requests, fewer than the minimum of 2000",
     )
-    report(tmp_path, requests=[COVERING[index % len(COVERING)] for index in range(400)])
+    report(tmp_path, requests=[COVERING[index % len(COVERING)] for index in range(2000)])
     outcome = run_with_defaults(tmp_path, *small_specs)
     assert outcome.code == 0, outcome.summary
 

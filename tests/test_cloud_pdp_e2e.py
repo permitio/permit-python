@@ -9,10 +9,11 @@ the policy, then asserts the exact answers of ``check``, ``bulk_check``,
 RBAC decides on the resource type and tenant alone, so the resources these tests ask
 about need not exist as resource instances.
 
-``get_user_tenants``, ``permit.pdp_api`` and the facts methods with ``proxy_facts_via_pdp``
-on need no policy: only the container PDP serves their routes, and their tests check that
-the cloud PDP's 404 for each reaches the caller as the error that says so. They only read,
-so they write nothing even if the cloud PDP ever serves those routes.
+``get_user_tenants``, ``check_url``, ``permit.pdp_api`` and the facts methods with
+``proxy_facts_via_pdp`` on need no policy: only the container PDP serves their routes, and
+their tests check that the cloud PDP's 404 for each reaches the caller as the error that
+says so. They only read, so they write nothing even if the cloud PDP ever serves those
+routes.
 """
 
 import functools
@@ -284,6 +285,18 @@ async def test_get_user_tenants_is_not_served(permit_cloud: Permit) -> None:
     message = str(raised.value)
     assert "got status code 404 from the PDP" in message
     assert "only the container PDP serves /user-tenants" in message
+    assert raised.value.original_error is None
+
+
+async def test_check_url_is_not_served(permit_cloud: Permit) -> None:
+    with pytest.raises(PermitConnectionError) as raised:
+        await permit_cloud.check_url(
+            unique_key("cloud-user"), "GET", "https://app.example.com/documents/1", "default"
+        )
+
+    message = str(raised.value)
+    assert "got status code 404 from the PDP" in message
+    assert "only the container PDP serves /allowed_url" in message
     assert raised.value.original_error is None
 
 

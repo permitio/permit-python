@@ -18,10 +18,13 @@ from permit.api.models import (
     AddRolePermissions,
     RemoveRolePermissions,
     RoleCreate,
+    RoleCreateBulk,
+    RoleCreateBulkOperation,
+    RoleCreateBulkOperationResult,
     RoleRead,
     RoleUpdate,
 )
-from permit.utils.model_input import ModelInput
+from permit.utils.model_input import ModelInput, ModelListInput
 
 
 class RolesApi(BasePermitApi):
@@ -31,6 +34,12 @@ class RolesApi(BasePermitApi):
     def __roles(self) -> SimpleHttpClient:
         return self._build_http_client(
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/roles"
+        )
+
+    @property
+    def __bulk_roles(self) -> SimpleHttpClient:
+        return self._build_http_client(
+            f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/bulk/roles"
         )
 
     @validate_arguments
@@ -222,4 +231,45 @@ class RolesApi(BasePermitApi):
             f"/{role_key}/permissions",
             model=RoleRead,
             json=RemoveRolePermissions(permissions=permissions),
+        )
+
+    @validate_arguments
+    async def bulk_replace(
+        self, roles: ModelListInput[RoleCreateBulk]
+    ) -> RoleCreateBulkOperationResult:
+        """Creates or replaces roles in bulk, in one request.
+
+        Each role that does not exist is created. Each role that exists, by its ``key`` and
+        ``resource``, is replaced by the definition given here, so one that leaves out
+        ``permissions`` loses the actions it grants, though not its action groups.
+        ``extends`` is the exception: a role whose definition leaves it out, or sets it to
+        None, keeps the roles it extends now, and ``"extends": []`` removes them.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            roles: The roles, as ``RoleCreateBulk`` models or equivalent dicts. Each has a
+                ``key`` and a ``name``. A tenant role has no ``resource``, and its
+                ``permissions`` are ``"<resource>:<action>"`` keys; a resource role names its
+                ``resource``, and its ``permissions`` are that resource's action keys. Action
+                group keys are not accepted in ``permissions``, and the action groups a role
+                already grants are kept.
+
+        Returns:
+            The report: the roles created and the roles replaced. The API names a tenant role
+                by its key and a resource role by ``"<resource>#<role>"``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 422 for a
+                role the API rejects.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        return await self.__bulk_roles.put(
+            "",
+            model=RoleCreateBulkOperationResult,
+            json=RoleCreateBulkOperation(operations=roles),
         )

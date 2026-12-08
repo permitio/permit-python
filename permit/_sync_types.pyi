@@ -23,6 +23,7 @@ from permit.api.models import (
     ElementsUserInviteApprove,
     ElementsUserInviteCreate,
     ElementsUserInviteRead,
+    ElementsUserInviteUpdate,
     EnvironmentCopy,
     EnvironmentCreate,
     EnvironmentRead,
@@ -77,8 +78,11 @@ from permit.api.models import (
     RoleAssignmentRead,
     RoleAssignmentRemove,
     RoleCreate,
+    RoleCreateBulk,
+    RoleCreateBulkOperationResult,
     RoleRead,
     RoleUpdate,
+    TaskResultEnvironmentRead,
     TenantCreate,
     TenantCreateBulkOperationResult,
     TenantDeleteBulkOperationResult,
@@ -490,6 +494,83 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+    def copy_async(
+        self,
+        project_key: str,
+        environment_key: str,
+        copy_params: ModelInput[EnvironmentCopy],
+        *,
+        wait: float | None = None,
+    ) -> TaskResultEnvironmentRead:
+        """Starts copying an environment as a task, and returns the task.
+
+        It copies what ``copy()`` copies, but runs the copy as a task on Permit's servers
+        instead of holding the request open until the copy ends, which can take longer
+        than an HTTP request lasts for a large environment. Poll the task with
+        ``get_copy_result()``, through the same project and environment.
+
+        Needs a project-level API key, or an organization-level one, as ``copy()`` does. The
+        API also checks the key's permissions on the target: write access to the project
+        to copy into a new environment, or to the target environment to copy into an
+        existing one.
+
+        Args:
+            project_key: The key or id of the project.
+            environment_key: The key or id of the environment to copy from.
+            copy_params: What to copy, and where to: a new environment or an existing one
+                (``target_env``), and what to do on a conflict.
+            wait: How many seconds the API waits for the copy to finish before it answers.
+                Not sent when None: the API then answers at once. The API waits at most 60
+                seconds, however large the value. A request that takes longer than
+                ``api_timeout``, when it is set, raises ``PermitConnectionError``.
+
+        Returns:
+            The copy task: its ``task_id`` and ``status``, which is ``processing`` while
+                the copy waits for a worker or runs. Once the copy has ended within
+                ``wait``, ``result`` holds the target environment on success and ``error``
+                the API's error details on failure.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 403 when
+                the key may not write to the target, or 503 when the target is protected by
+                a policy guard whose decision point cannot be reached. Nothing is copied
+                then.
+            PermitContextError: If the API key is narrower than project level.
+            ValueError: If ``wait`` is negative, infinite or NaN. Nothing is sent then.
+        """
+    def get_copy_result(
+        self, project_key: str, environment_key: str, task_id: str, *, wait: float | None = None
+    ) -> TaskResultEnvironmentRead:
+        """Retrieves the state of a copy task that ``copy_async()`` started.
+
+        Ask through the project and environment the copy was started from. A copy that
+        failed is returned with its error, not raised.
+
+        Needs a project-level API key, or an organization-level one, as ``copy_async()``
+        does. The API checks the key's permissions on the copy's target again on every
+        call.
+
+        Args:
+            project_key: The key or id of the project.
+            environment_key: The key or id of the environment the copy was started from.
+            task_id: The ``task_id`` that ``copy_async()`` returned.
+            wait: How many seconds the API waits for the copy to finish before it answers.
+                Not sent when None: the API then answers at once. The API waits at most 60
+                seconds, however large the value. A request that takes longer than
+                ``api_timeout``, when it is set, raises ``PermitConnectionError``.
+
+        Returns:
+            The copy task: its ``status`` is ``processing`` while the copy waits for a
+                worker or runs, then ``success``, with the target environment in
+                ``result``, or ``failure``, with the API's error details in ``error``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when
+                no copy task with this id was started from this environment, or its record
+                has expired.
+            PermitContextError: If the API key is narrower than project level.
+            ValueError: If ``wait`` is negative, infinite or NaN. Nothing is sent then.
+        """
     def delete(self, project_key: str, environment_key: str) -> None:
         """Deletes an environment.
 
@@ -834,6 +915,45 @@ class SyncPdpsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code, such as 403 for a
                 read-only API key, 404 when the environment has no PDP configuration, or 422
                 when it has more PDP configurations than one refresh can reach.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def refresh_pdp(
+        self, pdp_id: str | UUID, reason: str | None = None, *, shard_id: int | None = None
+    ) -> PDPDataRefreshResponse:
+        """Triggers a data refresh on the PDPs of one of the environment's PDP configurations.
+
+        The PDPs of the PDP configuration ``pdp_id`` fetch all of their authorization data
+        from Permit again now, instead of at their next periodic update. ``refresh()``
+        does the same for every PDP configuration of the environment.
+
+        The call returns once Permit has triggered the refresh, not once the PDPs have
+        finished it: they fetch the data in the background, so a check sent right after
+        this returns may still be answered from the old data.
+
+        Needs an environment-level API key, or a project- or organization-level key with the
+        SDK's API context set to the environment. The key needs write or admin access: the
+        API rejects a read-only key with 403.
+
+        Args:
+            pdp_id: The id of the PDP configuration, one of the ``pdp_ids`` that
+                ``refresh()`` returns, or the ``id`` of one of the ``pdp_configs`` that
+                ``permit.api.environments.get_stats()`` returns.
+            reason: Why the refresh was triggered, at most 512 characters. The PDPs show it
+                in their logs. Not sent when None.
+            shard_id: For a sharded PDP, the one shard to refresh, from 0. Not sent when
+                None: every shard is refreshed then.
+
+        Returns:
+            The id of the data update that carries the refresh, and the id of the PDP
+                configuration it was sent to.
+
+        Raises:
+            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters or
+                ``shard_id`` is negative. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 403 for a
+                read-only API key, or 404 when the environment has no PDP configuration
+                with this id.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
@@ -2456,6 +2576,36 @@ class SyncRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+    def bulk_replace(self, roles: ModelListInput[RoleCreateBulk]) -> RoleCreateBulkOperationResult:
+        """Creates or replaces roles in bulk, in one request.
+
+        Each role that does not exist is created. Each role that exists, by its ``key`` and
+        ``resource``, is replaced by the definition given here, so one that leaves out
+        ``permissions`` loses the actions it grants, though not its action groups.
+        ``extends`` is the exception: a role whose definition leaves it out, or sets it to
+        None, keeps the roles it extends now, and ``"extends": []`` removes them.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            roles: The roles, as ``RoleCreateBulk`` models or equivalent dicts. Each has a
+                ``key`` and a ``name``. A tenant role has no ``resource``, and its
+                ``permissions`` are ``"<resource>:<action>"`` keys; a resource role names its
+                ``resource``, and its ``permissions`` are that resource's action keys. Action
+                group keys are not accepted in ``permissions``, and the action groups a role
+                already grants are kept.
+
+        Returns:
+            The report: the roles created and the roles replaced. The API names a tenant role
+                by its key and a resource role by ``"<resource>#<role>"``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 422 for a
+                role the API rejects.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
 
 class SyncTenantsApi(BasePermitApi):
     """Manage tenants and the users in them."""
@@ -2724,6 +2874,128 @@ class SyncTenantsApi(BasePermitApi):
                 context.
         """
 
+class SyncUserAttributesApi(BasePermitApi):
+    """Manage the attributes defined on users, such as a department, for ABAC policies.
+
+    An attribute here is part of the schema: its key, its type and a description. The values
+    a user has for these attributes are part of the user, in the ``attributes`` that
+    ``permit.api.users`` sets and reads, not here.
+
+    The API keeps the attributes of users on the built-in ``__user`` resource, so these
+    methods take and return the resource attribute models. They always act on the users'
+    attributes: they never send the API's ``resource_id`` query parameter, which would
+    select another resource, and an ``attribute_key`` with a character no attribute key or
+    id has, such as ``?`` or ``/``, raises ``ValueError`` before anything is sent.
+    ``permit.api.resource_attributes`` manages the attributes of the other resources.
+
+    Every method needs an environment-level API key, or a project- or organization-level
+    key with the SDK's API context set to the environment. Each request goes to the Permit
+    REST API, also with ``proxy_facts_via_pdp`` on.
+    """
+    def list(self, page: int = 1, per_page: int = 100) -> list[ResourceAttributeRead]:
+        """Lists the attributes defined on users.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many attributes to fetch per page, at most 100 (default: 100).
+
+        Returns:
+            One page of the users' attributes. The API sends no total count.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 422 for a
+                ``per_page`` above 100.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def get(self, attribute_key: str) -> ResourceAttributeRead:
+        """Retrieves an attribute defined on users.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_key: The key or the id of the attribute.
+
+        Returns:
+            The attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                users have no such attribute.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
+                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+        """
+    def create(self, attribute_data: ModelInput[ResourceAttributeCreate]) -> ResourceAttributeRead:
+        """Defines a new attribute on users.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_data: The attribute: its ``key``, its ``type`` and, optionally, a
+                ``description``.
+
+        Returns:
+            The created attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 409 when the
+                users already have an attribute with that key.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def update(
+        self, attribute_key: str, attribute_data: ModelInput[ResourceAttributeUpdate]
+    ) -> ResourceAttributeRead:
+        """Updates an attribute defined on users.
+
+        Only the fields set in ``attribute_data`` are sent, and the API overwrites each of
+        them. ``{"description": None}`` clears the description; ``type`` cannot be cleared.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_key: The key or the id of the attribute.
+            attribute_data: The fields to change: ``type`` and ``description``.
+
+        Returns:
+            The updated attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                users have no such attribute.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
+                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+        """
+    def delete(self, attribute_key: str) -> None:
+        """Deletes an attribute defined on users, and the data related to it.
+
+        A policy that uses the attribute then reads it as undefined.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_key: The key or the id of the attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                users have no such attribute.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``attribute_key`` has a character other than an ASCII letter, a
+                digit, ``-`` or ``_``, or is empty. Nothing is sent then.
+        """
+
 class SyncUserInvitesApi(BasePermitApi):
     """Manage user invites."""
     def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultElementsUserInviteRead:
@@ -2768,6 +3040,32 @@ class SyncUserInvitesApi(BasePermitApi):
 
         Raises:
             PermitApiError: If the API returns an error HTTP status code.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def update(
+        self, user_invite_id: str, user_invite_data: ModelInput[ElementsUserInviteUpdate]
+    ) -> ElementsUserInviteRead:
+        """Updates a user invite.
+
+        The API requires every field of the invite, so the update sets them all: pass the
+        fields you keep as well as those you change. ``key``, ``first_name``, ``last_name``
+        and ``resource_instance_id`` may be None, which clears them.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment. The request goes to the Permit REST API, also with
+        ``proxy_facts_via_pdp`` on.
+
+        Args:
+            user_invite_id: The ID of the user invite to update.
+            user_invite_data: The invite's fields, every one of them.
+
+        Returns:
+            The updated user invite.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when no
+                such invite exists.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
@@ -3189,6 +3487,40 @@ class SyncEnforcer:
             # (in a multi tenant application)
             permit.check(user, "close", {"type": "issue", "tenant": "t1"})
             ```
+        """
+    def check_url(
+        self, user: User, http_method: str, url: str, tenant: str, context: Context | None = None
+    ) -> bool:
+        """Checks if a user is authorized to send an HTTP request to a URL, in a tenant.
+
+        The PDP finds the URL mapping rule that matches ``http_method`` and ``url``, and
+        decides whether the user may perform the rule's action on the rule's resource in
+        ``tenant``, as ``check()`` decides. URL mapping rules are set up in Permit, in the
+        mapping rules of a proxy config. When no rule matches, the PDP answers that the user
+        is not authorized.
+
+        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
+        this method raises as a ``PermitConnectionError`` that says so.
+
+        Args:
+            user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
+                ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
+            http_method: The request's HTTP method, such as ``"GET"``, in any case.
+            url: The request's full URL, with its scheme and host, such as
+                ``"https://app.example.com/documents/1"``. The PDP rejects a URL without
+                them with 422.
+            tenant: The key of the tenant the request is sent in.
+            context: The query's context, merged over the context store's base context.
+                Defaults to None.
+
+        Returns:
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``), which it also answers when
+                no URL mapping rule matches.
+
+        Raises:
+            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
+                other error status, answers without a boolean ``allow``, or cannot be reached.
         """
     def get_user_permissions(
         self,

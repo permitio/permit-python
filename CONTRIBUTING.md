@@ -215,8 +215,8 @@ passed or not:
   both `pytest` jobs pass, it runs `tests/test_cloud_pdp_e2e.py` against the hosted cloud
   PDP, `https://cloudpdp.api.permit.io`, with no container. Its tests create a small RBAC
   policy in the scratch environment, wait for the cloud PDP to apply it, and check the exact
-  answers of `check`, `bulk_check`, `get_user_permissions` and `filter_objects`. Three more
-  check that `get_user_tenants`, `permit.pdp_api` and the facts methods with
+  answers of `check`, `bulk_check`, `get_user_permissions` and `filter_objects`. Four more
+  check that `get_user_tenants`, `check_url`, `permit.pdp_api` and the facts methods with
   `proxy_facts_via_pdp` on, whose routes the cloud PDP does not serve, raise the SDK's error
   for its 404. The module runs only against the cloud PDP and skips anywhere else, so this
   job fails if any of its tests is skipped.
@@ -227,13 +227,15 @@ The jobs set:
 - `PDP_URL`: `http://localhost:7766`, the PDP container, or `https://cloudpdp.api.permit.io`
   in `e2e (cloud PDP)`. When it is unset, `tests/test_cloud_pdp_e2e.py` uses the cloud PDP
   and every other test `http://localhost:7766`, or the cloud PDP with `CLOUD_PDP=true`. The
-  tests of what only a container PDP serves (`get_user_tenants`, `permit.pdp_api`, and facts
-  written with `proxy_facts_via_pdp`) need a PDP container, because the cloud PDP answers 404
-  for those routes. They use the `container_pdp` fixture of `tests/conftest.py`, so they skip,
-  with the reason, when the PDP they would call is the cloud PDP.
+  tests of what only a container PDP serves (`get_user_tenants`, `check_url`, `permit.pdp_api`,
+  and facts written with `proxy_facts_via_pdp`) need a PDP container, because the cloud PDP
+  answers 404 for those routes. They use the `container_pdp` fixture of `tests/conftest.py`,
+  so they skip, with the reason, when the PDP they would call is the cloud PDP.
 - `API_TIER=prod`: sends the SDK's API calls to `https://api.permit.io`.
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
-  `tests/endpoints/test_envs.py`.
+  `tests/endpoints/test_envs.py`. `tests/test_environment_copy_e2e.py` reads
+  `PROJECT_PDP_API_KEY` too, and skips, with the reason, unless it is a project-level key, so
+  it does not run in these jobs.
 - `PERMIT_API_COVERAGE_RECORD`, in the `pytest` jobs only: where the request recorder writes
   the requests the tests send. The `API Coverage` job reads the e2e tests' requests from
   it (see "API coverage report").

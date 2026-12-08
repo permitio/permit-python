@@ -98,9 +98,10 @@ PARAMETER = re.compile(r"\{[^/{}]*\}")
 
 # The request record format tests/api_coverage_recorder.py writes.
 RECORD_VERSION = 1
-# Far below what the suite sends today (about 940 requests), so the sentinel only trips
-# when the record is truncated or the recorder stopped seeing requests.
-DEFAULT_MIN_RECORDS = 400
+# Well below what the suite sends today (about 3500 requests), so ordinary test changes
+# do not trip the sentinel, but a record that lost nearly half of them does: the recorder
+# stopped seeing requests, or the run was narrowed to part of the suite.
+DEFAULT_MIN_RECORDS = 2000
 # Far below today's counts (263 and 34), for the same reason.
 DEFAULT_MIN_OPERATIONS = {CONTROL_PLANE: 200, PDP: 20}
 # How many test ids the JSON report keeps per operation.

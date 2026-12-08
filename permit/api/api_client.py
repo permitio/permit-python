@@ -16,6 +16,7 @@ from permit.api.resources import ResourcesApi
 from permit.api.role_assignments import RoleAssignmentsApi
 from permit.api.roles import RolesApi
 from permit.api.tenants import TenantsApi
+from permit.api.user_attributes import UserAttributesApi
 from permit.api.user_invites import UserInvitesApi
 from permit.api.users import UsersApi
 from permit.config import PermitConfig
@@ -49,6 +50,7 @@ class PermitApiClient(DeprecatedApi):
         self._relationship_tuples = RelationshipTuplesApi(config)
         self._roles = RolesApi(config)
         self._tenants = TenantsApi(config)
+        self._user_attributes = UserAttributesApi(config)
         self._user_invites = UserInvitesApi(config)
         self._users = UsersApi(config)
 
@@ -187,6 +189,14 @@ class PermitApiClient(DeprecatedApi):
         See: https://api.permit.io/v2/redoc#tag/Tenants
         """
         return self._tenants
+
+    @property
+    def user_attributes(self) -> UserAttributesApi:
+        """API for managing the attributes defined on users.
+
+        See: https://api.permit.io/v2/redoc#tag/User-Attributes
+        """
+        return self._user_attributes
 
     @property
     def user_invites(self) -> UserInvitesApi:

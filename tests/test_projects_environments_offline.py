@@ -1,4 +1,4 @@
-"""Offline wire tests for permit.api.projects and permit.api.environments (PER-16177).
+"""Offline wire tests for permit.api.projects and permit.api.environments (PER-16177, PER-16737).
 
 Every public method is called through the async and the blocking client, each closed once
 the call returns, with an API key of the narrowest level the method accepts. The test checks
@@ -22,8 +22,12 @@ from permit.api.models import (
     APIKeyRead,
     EnvironmentRead,
     EnvironmentStats,
+    ErrorCode,
+    ErrorDetails,
     ProjectCreate,
     ProjectRead,
+    TaskResultEnvironmentRead,
+    TaskStatus,
 )
 from permit.api.projects import ProjectsApi
 from permit.config import PermitConfig
@@ -135,6 +139,27 @@ API_KEY = {
     "created_at": TIMESTAMP,
 }
 COPY = {"target_env": {"existing": "staging"}, "conflict_strategy": "overwrite"}
+COPY_TO_NEW = {"target_env": {"new": {"key": "staging", "name": "Staging"}}}
+TASK_ID = "6a1b2c3d-0000-4000-8000-000000000090"
+COPY_TASK = f"{ENVS}/dev/copy/async"
+COPY_RESULT = f"{COPY_TASK}/{TASK_ID}/result"
+# What the API answers a copy task's start or poll with, at each stage of the copy.
+TASK_PROCESSING = {"task_id": TASK_ID, "status": "processing"}
+TASK_SUCCEEDED = {
+    "task_id": TASK_ID,
+    "status": "success",
+    "result": {**ENVIRONMENT_READ, "key": "staging", "name": "Staging"},
+}
+TASK_FAILED = {
+    "task_id": TASK_ID,
+    "status": "failure",
+    "error": {
+        "id": "6a1b2c3d0000400080000000000000ef",
+        "title": "Conflict",
+        "error_code": "DUPLICATE_ENTITY",
+        "message": "Role 'admin' already exists in the target environment.",
+    },
+}
 
 CASES = {
     # projects
@@ -349,6 +374,64 @@ CASES = {
         model=EnvironmentRead,
         error=DUPLICATE,
     ),
+    # The copy task is started and polled with the key copy() needs (PER-11413): the API
+    # checks the copy's permissions again on every poll.
+    "environments.copy_async": Case(
+        call=call("environments.copy_async", "web", "dev", COPY),
+        key=PROJECT_KEY,
+        method="POST",
+        path=COPY_TASK,
+        query=[],
+        body=COPY,
+        response=TASK_PROCESSING,
+        model=TaskResultEnvironmentRead,
+        error=FORBIDDEN,
+    ),
+    "environments.copy_async-new-environment-and-wait": Case(
+        call=call("environments.copy_async", "web", "dev", COPY_TO_NEW, wait=30),
+        key=PROJECT_KEY,
+        method="POST",
+        path=COPY_TASK,
+        query=[("wait", "30.0")],
+        body=COPY_TO_NEW,
+        response=TASK_SUCCEEDED,
+        model=TaskResultEnvironmentRead,
+        error=DUPLICATE,
+    ),
+    "environments.get_copy_result": Case(
+        call=call("environments.get_copy_result", "web", "dev", TASK_ID),
+        key=PROJECT_KEY,
+        method="GET",
+        path=COPY_RESULT,
+        query=[],
+        body=None,
+        response=TASK_SUCCEEDED,
+        model=TaskResultEnvironmentRead,
+        error=NOT_FOUND,
+    ),
+    "environments.get_copy_result-wait": Case(
+        call=call("environments.get_copy_result", "web", "dev", TASK_ID, wait=0.5),
+        key=PROJECT_KEY,
+        method="GET",
+        path=COPY_RESULT,
+        query=[("wait", "0.5")],
+        body=None,
+        response=TASK_FAILED,
+        model=TaskResultEnvironmentRead,
+        error=NOT_FOUND,
+    ),
+    # 0, the least wait, is sent: the API then answers at once, as with no wait.
+    "environments.get_copy_result-zero-wait": Case(
+        call=call("environments.get_copy_result", "web", "dev", TASK_ID, wait=0),
+        key=PROJECT_KEY,
+        method="GET",
+        path=COPY_RESULT,
+        query=[("wait", "0.0")],
+        body=None,
+        response=TASK_PROCESSING,
+        model=TaskResultEnvironmentRead,
+        error=NOT_FOUND,
+    ),
     "environments.delete": Case(
         call=call("environments.delete", "web", "dev"),
         key=ENVIRONMENT_KEY,
@@ -396,7 +479,7 @@ def test_every_public_method_has_a_case() -> None:
     )
 
     assert {case.call.path for case in CASES.values()} == public
-    assert len(public) == 17
+    assert len(public) == 19
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -457,3 +540,137 @@ def test_a_narrower_api_key_is_refused_before_sending(
         invoke(config, flavour, case.call)
 
     assert httpserver.log == []
+
+
+# --- copy tasks ------------------------------------------------------------------------
+
+
+def project_config(base_url: str) -> PermitConfig:
+    return scoped_config(base_url, PROJECT_KEY)
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_copy_async_reads_the_202_the_api_answers_a_started_copy_with(
+    httpserver: HTTPServer, flavour: str
+) -> None:
+    httpserver.expect_request(COPY_TASK, method="POST").respond_with_json(
+        TASK_PROCESSING, status=202
+    )
+
+    task = invoke(
+        project_config(httpserver.url_for("").rstrip("/")),
+        flavour,
+        call("environments.copy_async", "web", "dev", COPY),
+    )
+
+    assert type(task) is TaskResultEnvironmentRead
+    assert task.task_id == TASK_ID
+    assert task.status is TaskStatus.processing
+    assert task.result is None
+    assert task.error is None
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_get_copy_result_returns_the_copied_environment_once_the_copy_succeeded(
+    httpserver: HTTPServer, flavour: str
+) -> None:
+    httpserver.expect_request(COPY_RESULT, method="GET").respond_with_json(TASK_SUCCEEDED)
+
+    task = invoke(
+        project_config(httpserver.url_for("").rstrip("/")),
+        flavour,
+        call("environments.get_copy_result", "web", "dev", TASK_ID),
+    )
+
+    assert type(task) is TaskResultEnvironmentRead
+    assert task.status is TaskStatus.success
+    assert type(task.result) is EnvironmentRead
+    assert (task.result.key, task.result.name) == ("staging", "Staging")
+    assert task.error is None
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_get_copy_result_returns_a_failed_copy_with_its_error_rather_than_raising(
+    httpserver: HTTPServer, flavour: str
+) -> None:
+    """The poll succeeds; the copy it reports on failed, so its error is in the result."""
+    httpserver.expect_request(COPY_RESULT, method="GET").respond_with_json(TASK_FAILED)
+
+    task = invoke(
+        project_config(httpserver.url_for("").rstrip("/")),
+        flavour,
+        call("environments.get_copy_result", "web", "dev", TASK_ID),
+    )
+
+    assert type(task) is TaskResultEnvironmentRead
+    assert task.status is TaskStatus.failure
+    assert task.result is None
+    assert type(task.error) is ErrorDetails
+    assert task.error.error_code is ErrorCode.DUPLICATE_ENTITY
+    assert task.error.message == "Role 'admin' already exists in the target environment."
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_get_copy_result_keeps_fields_the_sdk_does_not_know(
+    httpserver: HTTPServer, flavour: str
+) -> None:
+    httpserver.expect_request(COPY_RESULT, method="GET").respond_with_json(
+        {**TASK_PROCESSING, "progress": 0.4}
+    )
+
+    task = invoke(
+        project_config(httpserver.url_for("").rstrip("/")),
+        flavour,
+        call("environments.get_copy_result", "web", "dev", TASK_ID),
+    )
+
+    assert type(task) is TaskResultEnvironmentRead
+    assert task.status is TaskStatus.processing
+    assert task.dict()["progress"] == 0.4
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(
+    "wait",
+    [-1, -0.5, float("inf"), float("-inf"), float("nan")],
+    ids=["negative", "negative-fraction", "infinity", "negative-infinity", "nan"],
+)
+@pytest.mark.parametrize("method", ["environments.copy_async", "environments.get_copy_result"])
+def test_a_wait_that_is_negative_or_not_finite_is_refused_before_sending(
+    httpserver: HTTPServer, method: str, wait: float, flavour: str
+) -> None:
+    """Each is a float pydantic accepts but no wait, and no query can hold inf or nan."""
+    argument = COPY if method == "environments.copy_async" else TASK_ID
+    target = call(method, "web", "dev", argument, wait=wait)
+
+    with pytest.raises(ValueError, match="wait must be a finite number of seconds") as raised:
+        invoke(project_config(httpserver.url_for("").rstrip("/")), flavour, target)
+
+    assert type(raised.value) is ValueError
+    assert repr(wait) in str(raised.value)
+    assert httpserver.log == []
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(
+    "target",
+    [
+        call("environments.copy_async", "web", "dev", COPY),
+        call("environments.get_copy_result", "web", "dev", TASK_ID),
+    ],
+    ids=["copy_async", "get_copy_result"],
+)
+def test_a_copy_task_call_goes_to_the_api_even_with_proxy_facts_via_pdp(
+    httpserver: HTTPServer, httpserver_ipv4: HTTPServer, target: Call, flavour: str
+) -> None:
+    config = project_config(httpserver.url_for("").rstrip("/"))
+    config.pdp = httpserver_ipv4.url_for("").rstrip("/")
+    config.proxy_facts_via_pdp = True
+    httpserver.expect_request(COPY_TASK, method="POST").respond_with_json(TASK_PROCESSING)
+    httpserver.expect_request(COPY_RESULT, method="GET").respond_with_json(TASK_PROCESSING)
+
+    invoke(config, flavour, target)
+
+    assert len(httpserver.log) == 1
+    assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
+    assert httpserver_ipv4.log == []

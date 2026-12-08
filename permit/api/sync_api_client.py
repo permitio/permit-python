@@ -18,6 +18,7 @@ from permit.api.resources import ResourcesApi
 from permit.api.role_assignments import RoleAssignmentsApi
 from permit.api.roles import RolesApi
 from permit.api.tenants import TenantsApi
+from permit.api.user_attributes import UserAttributesApi
 from permit.api.user_invites import UserInvitesApi
 from permit.api.users import UsersApi
 from permit.config import PermitConfig
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
     from permit._sync_types import SyncRoleAssignmentsApi as SyncRoleAssignmentsApi
     from permit._sync_types import SyncRolesApi as SyncRolesApi
     from permit._sync_types import SyncTenantsApi as SyncTenantsApi
+    from permit._sync_types import SyncUserAttributesApi as SyncUserAttributesApi
     from permit._sync_types import SyncUserInvitesApi as SyncUserInvitesApi
     from permit._sync_types import SyncUsersApi as SyncUsersApi
 else:
@@ -102,6 +104,9 @@ else:
     class SyncTenantsApi(TenantsApi, metaclass=SyncClass):
         """Blocking variant of `TenantsApi`."""
 
+    class SyncUserAttributesApi(UserAttributesApi, metaclass=SyncClass):
+        """Blocking variant of `UserAttributesApi`."""
+
     class SyncUserInvitesApi(UserInvitesApi, metaclass=SyncClass):
         """Blocking variant of `UserInvitesApi`."""
 
@@ -137,6 +142,7 @@ class SyncPermitApiClient(SyncDeprecatedApi):
         self._role_assignments = SyncRoleAssignmentsApi(config)
         self._roles = SyncRolesApi(config)
         self._tenants = SyncTenantsApi(config)
+        self._user_attributes = SyncUserAttributesApi(config)
         self._user_invites = SyncUserInvitesApi(config)
         self._users = SyncUsersApi(config)
 
@@ -275,6 +281,14 @@ class SyncPermitApiClient(SyncDeprecatedApi):
         See: https://api.permit.io/v2/redoc#tag/Tenants
         """
         return self._tenants
+
+    @property
+    def user_attributes(self) -> SyncUserAttributesApi:
+        """API for managing the attributes defined on users.
+
+        See: https://api.permit.io/v2/redoc#tag/User-Attributes
+        """
+        return self._user_attributes
 
     @property
     def user_invites(self) -> SyncUserInvitesApi:

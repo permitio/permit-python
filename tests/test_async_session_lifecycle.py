@@ -85,6 +85,7 @@ async def test_the_api_calls_share_one_connection_and_the_pdp_calls_another(
     server.respond("/allowed/bulk", {"allow": [{"allow": True}]})
     server.respond("/user-permissions", {})
     server.respond("/user-tenants", [])
+    server.respond("/allowed_url", {"allow": True})
     server.respond("/local/role_assignments", [])
     server.respond("/v2/auth/elements_login_as", {"redirect_url": "http://elements.test/login"})
     server.respond(f"{FACTS}/tenants", [])
@@ -93,13 +94,14 @@ async def test_the_api_calls_share_one_connection_and_the_pdp_calls_another(
     assert await client.bulk_check([{"user": "user-1", "action": "read", "resource": "doc"}])
     await client.get_user_permissions("user-1")
     await client.get_user_tenants("user-1")
+    assert await client.check_url("user-1", "GET", "https://app.example.com/d-1", "t1")
     await client.pdp_api.role_assignments.list()
     pdp_connections = server.opened
     await client.api.users.list()
     await client.api.tenants.list()
     await client.elements.login_as("user-1", "tenant-1")
 
-    assert (len(server.requests), pdp_connections, server.opened) == (8, 1, 2)
+    assert (len(server.requests), pdp_connections, server.opened) == (9, 1, 2)
 
 
 @pytest.mark.parametrize(
@@ -424,6 +426,7 @@ async def outcome(resolve: Callable[[], Coroutine[Any, Any, URL]]) -> URL | tupl
 DECISION_ANSWERS = {
     "/allowed": {"allow": True},
     "/allowed/bulk": {"allow": [{"allow": True}]},
+    "/allowed_url": {"allow": True},
     "/authorized_users": {"resource": "document:*", "tenant": "default", "users": {}},
     "/user-permissions": {},
     "/user-tenants": [],
@@ -431,9 +434,14 @@ DECISION_ANSWERS = {
 RETRY_RECORD = "sending the query again"
 
 
+async def call_check_url(client: Permit) -> object:
+    return await client.check_url("user-1", "GET", "https://app.test/documents/1", "default")
+
+
 DECISION_QUERIES = [
     pytest.param(call_check, id="check"),
     pytest.param(call_bulk_check, id="bulk_check"),
+    pytest.param(call_check_url, id="check_url"),
     pytest.param(call_authorized_users, id="authorized_users"),
     pytest.param(call_get_user_permissions, id="get_user_permissions"),
     pytest.param(call_get_user_tenants, id="get_user_tenants"),

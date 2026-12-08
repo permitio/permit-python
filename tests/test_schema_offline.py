@@ -1,7 +1,8 @@
-"""Offline tests for the schema APIs of permit.api (PER-16177).
+"""Offline tests for the schema APIs of permit.api (PER-16177, PER-16737).
 
-The APIs are ``resources``, ``resource_attributes``, ``resource_relations``,
-``resource_roles``, ``roles``, ``condition_sets`` and ``condition_set_rules``. Every public
+The APIs are ``resources``, ``resource_attributes``, ``user_attributes``,
+``resource_relations``, ``resource_roles``, ``roles``, ``condition_sets`` and
+``condition_set_rules``. Every public
 method is called through the async and the blocking client, each closed once the call
 returns, and the test checks the request it puts on the wire (method, path, query string,
 headers and JSON body), the type the response parses into, and the error that an API error
@@ -16,7 +17,7 @@ no API key and no ``/v2/api-key/scope`` lookup are needed.
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel
+from pydantic.v1 import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.condition_set_rules import ConditionSetRulesApi
@@ -48,6 +49,8 @@ from permit.api.models import (
     ResourceRoleUpdate,
     ResourceUpdate,
     RoleCreate,
+    RoleCreateBulk,
+    RoleCreateBulkOperationResult,
     RoleRead,
     RoleUpdate,
 )
@@ -56,13 +59,21 @@ from permit.api.resource_relations import ResourceRelationsApi
 from permit.api.resource_roles import ResourceRolesApi
 from permit.api.resources import ResourcesApi
 from permit.api.roles import RolesApi
+from permit.api.user_attributes import UserAttributesApi
 from permit.config import PermitConfig
-from permit.exceptions import PermitApiDetailedError, PermitApiError, PermitValidationError
+from permit.exceptions import (
+    PermitApiDetailedError,
+    PermitApiError,
+    PermitContextError,
+    PermitValidationError,
+)
 from tests.utils import (
     DUPLICATE,
     FACTS,
     JSON_HEADERS,
     NOT_FOUND,
+    ORG,
+    PROJECT,
     SCHEMA,
     ApiError,
     Call,
@@ -80,6 +91,7 @@ FLAVOURS = ["async", "sync"]
 SCHEMA_APIS: dict[str, type] = {
     "resources": ResourcesApi,
     "resource_attributes": ResourceAttributesApi,
+    "user_attributes": UserAttributesApi,
     "resource_relations": ResourceRelationsApi,
     "resource_roles": ResourceRolesApi,
     "roles": RolesApi,
@@ -89,7 +101,9 @@ SCHEMA_APIS: dict[str, type] = {
 
 RESOURCES = f"{SCHEMA}/resources"
 DOCUMENT = f"{RESOURCES}/document"
+USER_ATTRIBUTES = f"{SCHEMA}/users/attributes"
 ROLES = f"{SCHEMA}/roles"
+BULK_ROLES = f"{SCHEMA}/bulk/roles"
 CONDITION_SETS = f"{SCHEMA}/condition_sets"
 SET_RULES = f"{FACTS}/set_rules"
 
@@ -102,6 +116,8 @@ RELATION_ID = "6a1b2c3d-0000-4000-8000-000000000105"
 ROLE_ID = "6a1b2c3d-0000-4000-8000-000000000106"
 CONDITION_SET_ID = "6a1b2c3d-0000-4000-8000-000000000107"
 RULE_ID = "6a1b2c3d-0000-4000-8000-000000000108"
+USER_RESOURCE_ID = "6a1b2c3d-0000-4000-8000-000000000109"
+USER_ATTRIBUTE_ID = "6a1b2c3d-0000-4000-8000-000000000110"
 
 DEFAULT_PAGE = [("page", "1"), ("per_page", "100")]
 SECOND_PAGE = [("page", "2"), ("per_page", "10")]
@@ -136,6 +152,15 @@ ATTRIBUTE = read(
     resource_key="document",
     built_in=False,
 )
+# The API keeps the attributes of users on the built-in ``__user`` resource.
+USER_ATTRIBUTE = read(
+    USER_ATTRIBUTE_ID,
+    key="department",
+    type="string",
+    resource_id=USER_RESOURCE_ID,
+    resource_key="__user",
+    built_in=False,
+)
 RELATION = read(
     RELATION_ID,
     key="parent",
@@ -165,6 +190,8 @@ DERIVATION = {
 }
 DERIVATION_SETTINGS = {"no_direct_roles_on_object": True}
 ROLE = read(ROLE_ID, key="admin", name="Admin", permissions=["document:read"])
+# A tenant role is named by its key, a resource role by "<resource>#<role>".
+BULK_ROLES_REPORT = {"created": ["admin"], "updated": ["document#editor"]}
 CONDITIONS = {"allOf": [{"user.location": {"equals": "US"}}]}
 CONDITION_SET = read(
     CONDITION_SET_ID, key="us_employees", name="US employees", type="userset", conditions=CONDITIONS
@@ -192,6 +219,7 @@ REPLACEMENT = {
     "relations": {"parent": "folder"},
 }
 NEW_ATTRIBUTE = {"key": "owner", "type": "string", "description": "Who owns the document"}
+NEW_USER_ATTRIBUTE = {"key": "department", "type": "string", "description": "Where they work"}
 NEW_RELATION = {"key": "parent", "name": "Parent", "subject_resource": "folder"}
 NEW_RESOURCE_ROLE = {"key": "editor", "name": "Editor", "permissions": ["read", "write"]}
 DERIVED_RESOURCE_ROLE = {
@@ -206,6 +234,16 @@ DERIVED_RESOURCE_ROLE = {
 }
 DERIVATION_RULE = {"role": "editor", "on_resource": "folder", "linked_by_relation": "parent"}
 NEW_ROLE = {"key": "admin", "name": "Admin", "permissions": ["document:read"]}
+BULK_ROLES_SENT = [
+    NEW_ROLE,
+    {
+        "key": "editor",
+        "name": "Editor",
+        "resource": "document",
+        "permissions": ["read", "write"],
+        "extends": ["viewer"],
+    },
+]
 NEW_USER_SET = {"key": "us_employees", "name": "US employees", "type": "userset"}
 NEW_RESOURCE_SET = {
     "key": "private_docs",
@@ -450,6 +488,120 @@ CASES = {
         call=call("resource_attributes.delete", "document", "owner"),
         method="DELETE",
         path=f"{DOCUMENT}/attributes/owner",
+        query=[],
+        body=None,
+        response=None,
+        model=None,
+    ),
+    # user_attributes: the API's resource_id query parameter is never sent, so the requests
+    # act on the users' attributes and no other resource's.
+    "user_attributes.list": Case(
+        call=call("user_attributes.list"),
+        method="GET",
+        path=USER_ATTRIBUTES,
+        query=DEFAULT_PAGE,
+        body=None,
+        response=[USER_ATTRIBUTE],
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.list-page": Case(
+        call=call("user_attributes.list", page=2, per_page=10),
+        method="GET",
+        path=USER_ATTRIBUTES,
+        query=SECOND_PAGE,
+        body=None,
+        response=[],
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.get": Case(
+        call=call("user_attributes.get", "department"),
+        method="GET",
+        path=f"{USER_ATTRIBUTES}/department",
+        query=[],
+        body=None,
+        response=USER_ATTRIBUTE,
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.get-by-id": Case(
+        call=call("user_attributes.get", USER_ATTRIBUTE_ID),
+        method="GET",
+        path=f"{USER_ATTRIBUTES}/{USER_ATTRIBUTE_ID}",
+        query=[],
+        body=None,
+        response=USER_ATTRIBUTE,
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.create": Case(
+        call=call(
+            "user_attributes.create",
+            ResourceAttributeCreate(
+                key="department", type=AttributeType.string, description="Where they work"
+            ),
+        ),
+        method="POST",
+        path=USER_ATTRIBUTES,
+        query=[],
+        body=NEW_USER_ATTRIBUTE,
+        response=USER_ATTRIBUTE,
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.create-dict": Case(
+        call=call("user_attributes.create", NEW_USER_ATTRIBUTE),
+        method="POST",
+        path=USER_ATTRIBUTES,
+        query=[],
+        body=NEW_USER_ATTRIBUTE,
+        response=USER_ATTRIBUTE,
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.create-no-description": Case(
+        call=call(
+            "user_attributes.create",
+            ResourceAttributeCreate(key="level", type=AttributeType.number),
+        ),
+        method="POST",
+        path=USER_ATTRIBUTES,
+        query=[],
+        body={"key": "level", "type": "number"},
+        response={**USER_ATTRIBUTE, "key": "level", "type": "number"},
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.update": Case(
+        call=call(
+            "user_attributes.update",
+            "department",
+            ResourceAttributeUpdate(description="The team they belong to"),
+        ),
+        method="PATCH",
+        path=f"{USER_ATTRIBUTES}/department",
+        query=[],
+        body={"description": "The team they belong to"},
+        response=USER_ATTRIBUTE,
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.update-clears-a-field": Case(
+        call=call("user_attributes.update", USER_ATTRIBUTE_ID, {"description": None}),
+        method="PATCH",
+        path=f"{USER_ATTRIBUTES}/{USER_ATTRIBUTE_ID}",
+        query=[],
+        body={"description": None},
+        response=USER_ATTRIBUTE,
+        model=ResourceAttributeRead,
+    ),
+    "user_attributes.delete": Case(
+        call=call("user_attributes.delete", "department"),
+        method="DELETE",
+        path=f"{USER_ATTRIBUTES}/department",
+        query=[],
+        body=None,
+        response=None,
+        model=None,
+    ),
+    # Every character the API allows in an attribute key.
+    "user_attributes.delete-key-of-every-allowed-character": Case(
+        call=call("user_attributes.delete", "Cost-Center_2"),
+        method="DELETE",
+        path=f"{USER_ATTRIBUTES}/Cost-Center_2",
         query=[],
         body=None,
         response=None,
@@ -832,6 +984,27 @@ CASES = {
         response=ROLE,
         model=RoleRead,
     ),
+    "roles.bulk_replace": Case(
+        call=call("roles.bulk_replace", BULK_ROLES_SENT),
+        method="PUT",
+        path=BULK_ROLES,
+        query=[],
+        body={"operations": BULK_ROLES_SENT},
+        response=BULK_ROLES_REPORT,
+        model=RoleCreateBulkOperationResult,
+    ),
+    "roles.bulk_replace-models": Case(
+        call=call(
+            "roles.bulk_replace",
+            (RoleCreateBulk(**NEW_ROLE), RoleCreateBulk(key="viewer", name="Viewer")),
+        ),
+        method="PUT",
+        path=BULK_ROLES,
+        query=[],
+        body={"operations": [NEW_ROLE, {"key": "viewer", "name": "Viewer"}]},
+        response={"created": [], "updated": ["admin", "viewer"]},
+        model=RoleCreateBulkOperationResult,
+    ),
     # condition_sets
     "condition_sets.list": Case(
         call=call("condition_sets.list"),
@@ -1033,7 +1206,7 @@ def test_every_public_method_has_a_case() -> None:
 
     assert {case.call.path for case in CASES.values()} == public
     assert set(BASIC_CASES) == public
-    assert len(public) == 52
+    assert len(public) == 58
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -1077,12 +1250,14 @@ INVALID_PAGE = validation_error(
     ["query", "per_page"], "Input should be less than or equal to 100", "less_than_equal"
 )
 INVALID_BODY = validation_error(["body", "actions"], "Field required", "missing")
+INVALID_BULK = validation_error(["body", "operations", "0", "name"], "Field required", "missing")
 
 # The error each method's test answers with, by the method's name, so that each error class
 # the SDK raises for an API error response is checked. Every other method gets NOT_FOUND.
 METHOD_ERRORS = {
     "list": INVALID_PAGE,
     "replace": INVALID_BODY,
+    "bulk_replace": INVALID_BULK,
     "create": DUPLICATE,
     "create_role_derivation": DUPLICATE,
     "assign_permissions": INVALID_PERMISSION,
@@ -1110,6 +1285,139 @@ def test_an_api_error_raises_the_matching_permit_api_error(
     assert raised.value.status_code == error.status
     assert raised.value.details == error.body
     assert [sent(request) for request, _ in httpserver.log] == [case.request]
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(
+    ("body", "raises"),
+    [
+        ("Internal Server Error", PermitApiError),
+        (error_details("UNEXPECTED_ERROR", "Internal server error"), PermitApiDetailedError),
+    ],
+    ids=["text", "error-details"],
+)
+def test_a_server_error_from_user_attributes_update_raises_after_one_request(
+    httpserver: HTTPServer,
+    config: PermitConfig,
+    body: str | dict[str, Any],
+    raises: type[PermitApiError],
+    flavour: str,
+) -> None:
+    """The API can answer 500 to a valid body (PER-17228); the SDK raises it as it came.
+
+    It does not send the request again: after a 500 the attribute may have changed or not,
+    which only reading it back tells.
+    """
+    case = CASES["user_attributes.update"]
+    handler = httpserver.expect_request(case.path, method=case.method)
+    if isinstance(body, str):
+        handler.respond_with_data(body, status=500, content_type="text/plain")
+    else:
+        handler.respond_with_json(body, status=500)
+
+    with pytest.raises(PermitApiError) as raised:
+        invoke(config, flavour, case.call)
+
+    assert type(raised.value) is raises
+    assert raised.value.status_code == 500
+    assert raised.value.details == (body if isinstance(body, dict) else {"details": body})
+    assert [sent(request) for request, _ in httpserver.log] == [case.request]
+
+
+# --- what is checked before a request is sent ------------------------------------------
+
+# The methods PER-16737 added to these APIs.
+P2_CASES = {
+    name: case
+    for name, case in BASIC_CASES.items()
+    if name.startswith("user_attributes.") or name == "roles.bulk_replace"
+}
+
+
+def test_every_method_added_by_per_16737_is_checked_before_sending() -> None:
+    assert sorted(P2_CASES) == [
+        "roles.bulk_replace",
+        "user_attributes.create",
+        "user_attributes.delete",
+        "user_attributes.get",
+        "user_attributes.list",
+        "user_attributes.update",
+    ]
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("case", P2_CASES.values(), ids=P2_CASES.keys())
+def test_a_project_context_is_refused_before_sending(
+    httpserver: HTTPServer, config: PermitConfig, case: Case, flavour: str
+) -> None:
+    """They need an environment-level key, or a broader one with an environment context."""
+    config.api_context._save_api_key_accessible_scope(org=ORG, project=PROJECT)
+    config.api_context.set_project_level_context(ORG, PROJECT)
+
+    with pytest.raises(PermitContextError):
+        invoke(config, flavour, case.call)
+
+    assert httpserver.log == []
+
+
+# An argument the method's model rejects, for each method PER-16737 added that takes one.
+INVALID_INPUTS = {
+    "user_attributes.create-no-type": call("user_attributes.create", {"key": "department"}),
+    "user_attributes.create-bad-key": call(
+        "user_attributes.create", {"key": "the department", "type": "string"}
+    ),
+    "user_attributes.update-unknown-type": call(
+        "user_attributes.update", "department", {"type": "colour"}
+    ),
+    "roles.bulk_replace-no-name": call("roles.bulk_replace", [NEW_ROLE, {"key": "viewer"}]),
+    "roles.bulk_replace-bad-key": call("roles.bulk_replace", [{"key": "a b", "name": "A B"}]),
+}
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("target", INVALID_INPUTS.values(), ids=INVALID_INPUTS.keys())
+def test_an_invalid_argument_is_rejected_before_sending(
+    httpserver: HTTPServer, config: PermitConfig, target: Call, flavour: str
+) -> None:
+    with pytest.raises(ValidationError):
+        invoke(config, flavour, target)
+
+    assert httpserver.log == []
+
+
+# Keys no user attribute has, each of which would change the request if it went into the
+# path as it is: a "?" starts a query, where the API's resource_id selects another
+# resource, a "/" or a dot segment reaches another route, and a "#" cuts the path short.
+UNSENDABLE_ATTRIBUTE_KEYS = {
+    "resource-id-query": "department?resource_id=document",
+    "another-resource": "../../resources/document/attributes/owner",
+    "encoded-dot-segments": "%2e%2e/%2e%2e/resources/document/attributes/owner",
+    "slash": "department/owner",
+    "fragment": "department#owner",
+    "dot-dot": "..",
+    "empty": "",
+    "trailing-newline": "department\n",
+}
+UNSENDABLE_ATTRIBUTE_CALLS = {
+    f"user_attributes.{method}-{name}": call(f"user_attributes.{method}", key, *rest)
+    for method, rest in [("get", ()), ("update", ({"description": "x"},)), ("delete", ())]
+    for name, key in UNSENDABLE_ATTRIBUTE_KEYS.items()
+}
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(
+    "target", UNSENDABLE_ATTRIBUTE_CALLS.values(), ids=UNSENDABLE_ATTRIBUTE_CALLS.keys()
+)
+def test_a_user_attribute_key_that_would_change_the_request_is_refused_before_sending(
+    httpserver: HTTPServer, config: PermitConfig, target: Call, flavour: str
+) -> None:
+    """The methods act on the users' attributes only, whatever key they are given."""
+    with pytest.raises(ValueError, match="attribute_key must be the key or the id") as raised:
+        invoke(config, flavour, target)
+
+    assert repr(target.args[0]) in str(raised.value)
+    assert httpserver.log == []
 
 
 # --- proxy_facts_via_pdp ---------------------------------------------------------------

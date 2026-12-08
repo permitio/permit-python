@@ -202,6 +202,12 @@ CASES = [
         "/facts/users",
         proxied=True,
     ),
+    Case(
+        "check_url",
+        lambda p: p.check_url("user-1", "GET", "https://app.example.com/d-1", "default"),
+        "POST",
+        "/allowed_url",
+    ),
 ]
 # users.delete() reads no body from a 2xx answer, so a body that never comes cannot hold it up.
 STALLED_BODY_CASES = [case for case in CASES if case.id != "api-delete"]

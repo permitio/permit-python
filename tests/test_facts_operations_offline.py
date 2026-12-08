@@ -16,13 +16,14 @@ pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel
+from pydantic.v1 import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.models import (
     BulkRoleAssignmentReport,
     BulkRoleUnAssignmentReport,
     ElementsUserInviteRead,
+    ElementsUserInviteUpdate,
     PaginatedResultElementsUserInviteRead,
     PaginatedResultUserRead,
     RelationshipTupleCreateBulkOperationResult,
@@ -42,7 +43,7 @@ from permit.api.models import (
 )
 from permit.api.user_invites import UserInvitesApi
 from permit.config import PermitConfig
-from permit.exceptions import PermitApiError, PermitValidationError
+from permit.exceptions import PermitApiError, PermitContextError, PermitValidationError
 from tests.facts_methods import (
     ASSIGNMENT,
     INSTANCE,
@@ -62,6 +63,8 @@ from tests.utils import (
     FORBIDDEN,
     JSON_HEADERS,
     NOT_FOUND,
+    ORG,
+    PROJECT,
     ApiError,
     Call,
     call,
@@ -98,6 +101,11 @@ ROUTINGS = {
 INVALID = ApiError(
     422,
     {"detail": [{"loc": ["body", "operations"], "msg": "field required", "type": "missing"}]},
+    PermitValidationError,
+)
+INVALID_INVITE = ApiError(
+    422,
+    {"detail": [{"loc": ["body", "role_id"], "msg": "value is not a valid uuid", "type": "uuid"}]},
     PermitValidationError,
 )
 
@@ -145,6 +153,15 @@ NEW_INVITE = {
 }
 INVITE = read(**NEW_INVITE, id=INVITE_ID)
 INVITES_PAGE = {"data": [INVITE], "total_count": 1, "page_count": 1}
+# An update sends every field of the invite: the API requires them all.
+INVITE_UPDATE = {
+    **NEW_INVITE,
+    "email": "robert@example.com",
+    "first_name": "Robert",
+    "last_name": None,
+    "resource_instance_id": None,
+}
+UPDATED_INVITE = read(**INVITE_UPDATE, id=INVITE_ID)
 APPROVAL = {"email": "bob@example.com", "key": "bob", "attributes": {"dept": "eng"}}
 INVITES = f"{FACTS}/user_invites"
 
@@ -452,6 +469,32 @@ CASES = {
         model=None,
         error=NOT_FOUND,
     ),
+    "user_invites.update": Case(
+        call=call("user_invites.update", INVITE_ID, INVITE_UPDATE),
+        method="PATCH",
+        api_path=f"{INVITES}/{INVITE_ID}",
+        pdp_path=None,
+        query=[],
+        body=INVITE_UPDATE,
+        response=UPDATED_INVITE,
+        model=ElementsUserInviteRead,
+        error=NOT_FOUND,
+    ),
+    "user_invites.update-model": Case(
+        call=call(
+            "user_invites.update",
+            user_invite_id="bob",
+            user_invite_data=ElementsUserInviteUpdate(**NEW_INVITE),
+        ),
+        method="PATCH",
+        api_path=f"{INVITES}/bob",
+        pdp_path=None,
+        query=[],
+        body=NEW_INVITE,
+        response=INVITE,
+        model=ElementsUserInviteRead,
+        error=INVALID_INVITE,
+    ),
     "user_invites.approve": Case(
         call=call("user_invites.approve", INVITE_ID, APPROVAL),
         method="POST",
@@ -509,7 +552,7 @@ def test_every_public_user_invites_method_has_a_case() -> None:
     }
 
     assert {case.call.path for case in CASES.values() if case.pdp_path is None} == public
-    assert len(public) == 5
+    assert len(public) == 6
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -563,3 +606,46 @@ def test_an_api_error_raises_the_matching_permit_api_error(
     assert raised.value.details == case.error.body
     assert len(server.log) == 1
     assert other.log == []
+
+
+# --- user_invites.update() (PER-16737): what is checked before the request is sent ------
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_user_invites_update_refuses_a_project_context_before_sending(
+    httpserver: HTTPServer, flavour: str
+) -> None:
+    """It needs an environment-level key, or a broader one with an environment context."""
+    config = offline_config(httpserver.url_for("").rstrip("/"))
+    config.api_context._save_api_key_accessible_scope(org=ORG, project=PROJECT)
+    config.api_context.set_project_level_context(ORG, PROJECT)
+
+    with pytest.raises(PermitContextError):
+        invoke(config, flavour, CASES["user_invites.update"].call)
+
+    assert httpserver.log == []
+
+
+PARTIAL_INVITE_UPDATES = {
+    "one-field": {"first_name": "Robert"},
+    "no-resource-instance": {
+        name: value for name, value in NEW_INVITE.items() if name != "resource_instance_id"
+    },
+    "unknown-status": {**NEW_INVITE, "status": "archived"},
+}
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize(
+    "invite_data", PARTIAL_INVITE_UPDATES.values(), ids=PARTIAL_INVITE_UPDATES.keys()
+)
+def test_user_invites_update_rejects_an_incomplete_invite_before_sending(
+    httpserver: HTTPServer, invite_data: dict[str, Any], flavour: str
+) -> None:
+    """The API requires every field of the invite, so a partial update never reaches it."""
+    config = offline_config(httpserver.url_for("").rstrip("/"))
+
+    with pytest.raises(ValidationError):
+        invoke(config, flavour, call("user_invites.update", INVITE_ID, invite_data))
+
+    assert httpserver.log == []

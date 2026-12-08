@@ -2,8 +2,8 @@
 
 The cloud PDP serves the decision routes (``/allowed``, ``/allowed/bulk``,
 ``/authorized_users``, ``/user-permissions`` and AuthZEN) and ``/health``. A container PDP
-serves those too, and also the routes the cloud PDP does not: ``/user-tenants``, the
-``/local`` routes of ``permit.pdp_api``, and the ``/facts`` routes that
+serves those too, and also the routes the cloud PDP does not: ``/user-tenants``,
+``/allowed_url``, the ``/local`` routes of ``permit.pdp_api``, and the ``/facts`` routes that
 ``proxy_facts_via_pdp`` sends the facts methods of ``permit.api`` to.
 
 The cloud PDP answers a route it does not serve with a 404 that has an empty body. A

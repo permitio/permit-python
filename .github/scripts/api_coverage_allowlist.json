@@ -478,7 +478,7 @@
       "stage": "GA",
       "status": "excluded",
       "ticket": "PER-16337",
-      "reason": "One-time setup (Permit proxy configs), which the CLI and Terraform cover; revisit together with check_url (PER-16737) if there is demand."
+      "reason": "One-time setup (Permit proxy configs, whose mapping rules check_url() reads), which the CLI and Terraform cover; revisit if there is demand."
     },
     {
       "api": "control-plane",
@@ -486,7 +486,7 @@
       "stage": "GA",
       "status": "excluded",
       "ticket": "PER-16337",
-      "reason": "One-time setup (Permit proxy configs), which the CLI and Terraform cover; revisit together with check_url (PER-16737) if there is demand."
+      "reason": "One-time setup (Permit proxy configs, whose mapping rules check_url() reads), which the CLI and Terraform cover; revisit if there is demand."
     },
     {
       "api": "control-plane",
@@ -494,7 +494,7 @@
       "stage": "GA",
       "status": "excluded",
       "ticket": "PER-16337",
-      "reason": "One-time setup (Permit proxy configs), which the CLI and Terraform cover; revisit together with check_url (PER-16737) if there is demand."
+      "reason": "One-time setup (Permit proxy configs, whose mapping rules check_url() reads), which the CLI and Terraform cover; revisit if there is demand."
     },
     {
       "api": "control-plane",
@@ -502,7 +502,7 @@
       "stage": "GA",
       "status": "excluded",
       "ticket": "PER-16337",
-      "reason": "One-time setup (Permit proxy configs), which the CLI and Terraform cover; revisit together with check_url (PER-16737) if there is demand."
+      "reason": "One-time setup (Permit proxy configs, whose mapping rules check_url() reads), which the CLI and Terraform cover; revisit if there is demand."
     },
     {
       "api": "control-plane",
@@ -510,15 +510,7 @@
       "stage": "GA",
       "status": "excluded",
       "ticket": "PER-16337",
-      "reason": "One-time setup (Permit proxy configs), which the CLI and Terraform cover; revisit together with check_url (PER-16737) if there is demand."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PATCH /v2/facts/{proj_id}/{env_id}/user_invites/{user_invite_id}",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: user_invites.update()."
+      "reason": "One-time setup (Permit proxy configs, whose mapping rules check_url() reads), which the CLI and Terraform cover; revisit if there is demand."
     },
     {
       "api": "control-plane",
@@ -794,14 +786,6 @@
     },
     {
       "api": "control-plane",
-      "operation": "POST /v2/pdps/{proj_id}/{env_id}/configs/{pdp_id}/refresh",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: pdps.refresh_pdp()."
-    },
-    {
-      "api": "control-plane",
       "operation": "POST /v2/pdps/{proj_id}/{env_id}/configs/{pdp_id}/rotate-api-key",
       "stage": "GA",
       "status": "excluded",
@@ -890,22 +874,6 @@
     },
     {
       "api": "control-plane",
-      "operation": "POST /v2/projects/{proj_id}/envs/{env_id}/copy/async",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: environments.copy_async() and get_copy_result()."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/projects/{proj_id}/envs/{env_id}/copy/async/{task_id}/result",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: environments.copy_async() and get_copy_result()."
-    },
-    {
-      "api": "control-plane",
       "operation": "POST /v2/projects/{proj_id}/envs/{env_id}/test_jwks",
       "stage": "GA",
       "status": "excluded",
@@ -991,14 +959,6 @@
       "status": "excluded",
       "ticket": "PER-16337",
       "reason": "One-time project setup (OPAL scope configuration), which the CLI and Terraform cover."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/schema/{proj_id}/{env_id}/bulk/roles",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: roles.bulk_replace()."
     },
     {
       "api": "control-plane",
@@ -1097,60 +1057,12 @@
       "reason": "Hierarchy helper for the dashboard, derivable from extends and parent_id; no SDK has it and nobody has asked."
     },
     {
-      "api": "control-plane",
-      "operation": "GET /v2/schema/{proj_id}/{env_id}/users/attributes",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: a permit.api.user_attributes module."
-    },
-    {
-      "api": "control-plane",
-      "operation": "POST /v2/schema/{proj_id}/{env_id}/users/attributes",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: a permit.api.user_attributes module."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/schema/{proj_id}/{env_id}/users/attributes/{attribute_id}",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: a permit.api.user_attributes module."
-    },
-    {
-      "api": "control-plane",
-      "operation": "DELETE /v2/schema/{proj_id}/{env_id}/users/attributes/{attribute_id}",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: a permit.api.user_attributes module."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PATCH /v2/schema/{proj_id}/{env_id}/users/attributes/{attribute_id}",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: a permit.api.user_attributes module."
-    },
-    {
       "api": "pdp",
       "operation": "POST /allowed/all-tenants",
       "stage": "GA",
       "status": "excluded",
       "ticket": "PER-16015",
       "reason": "Being retired; get_user_permissions() without a tenant filter is the replacement."
-    },
-    {
-      "api": "pdp",
-      "operation": "POST /allowed_url",
-      "stage": "GA",
-      "status": "deferred",
-      "ticket": "PER-16737",
-      "reason": "P2: check_url(), container PDP only."
     },
     {
       "api": "pdp",
