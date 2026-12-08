@@ -512,7 +512,7 @@ def scrub_request_info(holder: object, *, handled: BaseException | None = None) 
 
     Returns:
         False if the key may still be in what `holder` keeps: a value that holds it could
-        not be replaced, or an exception left as it is holds it. It never raises.
+            not be replaced, or an exception left as it is holds it. It never raises.
     """
     try:
         if isinstance(holder, BaseException):
