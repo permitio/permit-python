@@ -433,19 +433,24 @@ async def test_assign_role_creates_a_missing_instance_in_the_group_tenant(
     # resource_instance is read as a key, so an instance's id names no instance yet.
     new_key = str(existing.id)
     new_document = f"{policy.document_type}:{new_key}"
-    teardown.push_async_callback(
-        delete_quietly,
-        functools.partial(permit.api.resource_instances.delete, new_document),
-        f"resource instance '{new_document}'",
-    )
+    # PER-20610: the API answers 500 to DELETE resource_instances/<type>:<key> when the key
+    # is the id of another instance of the type, as new_key is, so this test does not
+    # delete new_document itself. Deleting the document type, which group_policy
+    # registered, deletes the instance with it. Un-skip when PER-20610 ships: register
+    # resource_instances.delete(new_document) here again, before assign_role creates it.
 
     granted = await permit.api.groups.assign_role(policy.group(key), policy.viewer_on(new_key))
 
     assert f"{new_document}#{VIEWER}" in (granted.assigned_roles or [])
-    created = await permit.api.resource_instances.get(new_document)
-    assert created.key == new_key
-    assert created.id != existing.id
-    assert created.tenant == policy.tenant
+    # PER-20610: GET resource_instances/<type>:<key> may answer with existing, whose id is
+    # new_key, so the test finds the new instance by its key in the type's listing.
+    listed = await permit.api.resource_instances.list(
+        tenant_key=policy.tenant, resource_key=policy.document_type
+    )
+    created = [instance for instance in listed if instance.key == new_key]
+    assert len(created) == 1
+    assert created[0].id != existing.id
+    assert created[0].tenant == policy.tenant
 
 
 async def test_assign_role_on_an_instance_in_another_tenant_is_a_conflict(
