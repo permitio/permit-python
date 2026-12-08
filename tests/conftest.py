@@ -77,18 +77,19 @@ def permit(permit_config: PermitConfig) -> Permit:
 def container_pdp(permit_config: PermitConfig) -> None:
     """Skip the test when the PDP the ``permit`` fixtures call is the hosted cloud PDP.
 
-    For the tests of what only a container PDP serves: ``get_user_tenants``, ``check_url``,
-    the routes of ``permit.pdp_api``, and the ``/facts`` routes that ``proxy_facts_via_pdp``
-    sends facts to, for which the cloud PDP answers 404, and ABAC decisions, which the cloud
-    PDP does not evaluate. That PDP is the one PDP_URL names, or with PDP_URL unset and
-    CLOUD_PDP=true, the cloud PDP. The CI jobs that run these tests start a container PDP
-    and point PDP_URL at it.
+    That PDP is the one PDP_URL names, or with PDP_URL unset and CLOUD_PDP=true, the cloud
+    PDP. The CI jobs that run these tests start a container PDP and point PDP_URL at it.
+
+    For the tests of what only a container PDP serves: ``check_url``, the routes of
+    ``permit.pdp_api``, and the ``/facts`` routes that ``proxy_facts_via_pdp`` sends facts
+    to, for which the cloud PDP answers 404, and ABAC decisions, which the cloud PDP does not
+    evaluate. The tenant membership tests use it too: they pin the container PDP's answer to
+    ``get_user_tenants``, and ``tests/test_cloud_pdp_e2e.py`` checks the cloud PDP's.
     """
     if permit_config.pdp.startswith(CLOUD_PDP_URL):
         pytest.skip(
             f"container-PDP-only test: the PDP in use is the cloud PDP ({permit_config.pdp}), "
-            "which does not serve get_user_tenants, check_url, permit.pdp_api or the /facts "
-            "routes of proxy_facts_via_pdp, and does not evaluate ABAC policies. "
+            "and this test checks what a container PDP answers. "
             "Point PDP_URL at a container PDP."
         )
 

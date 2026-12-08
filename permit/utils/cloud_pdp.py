@@ -1,8 +1,8 @@
 """Tell the hosted cloud PDP from a container PDP, for the routes only a container PDP serves.
 
 The cloud PDP serves the decision routes (``/allowed``, ``/allowed/bulk``,
-``/authorized_users``, ``/user-permissions`` and AuthZEN) and ``/health``. A container PDP
-serves those too, and also the routes the cloud PDP does not: ``/user-tenants``,
+``/authorized_users``, ``/user-permissions``, ``/user-tenants`` and AuthZEN) and ``/health``.
+A container PDP serves those too, and also the routes the cloud PDP does not:
 ``/allowed_url``, the ``/local`` routes of ``permit.pdp_api``, and the ``/facts`` routes that
 ``proxy_facts_via_pdp`` sends the facts methods of ``permit.api`` to.
 
@@ -83,8 +83,8 @@ def container_pdp_only_message(
     before it gives ``advice``.
 
     Args:
-        caller: What sent the request, such as ``permit.get_user_tenants()``.
-        route: The route the PDP answered 404 for, such as ``/user-tenants``.
+        caller: What sent the request, such as ``permit.check_url()``.
+        route: The route the PDP answered 404 for, such as ``/allowed_url``.
         pdp_url: The address of that PDP, as the SDK's ``pdp`` setting gives it. The
             message shows it without a user name or password.
         advice: What to do instead.

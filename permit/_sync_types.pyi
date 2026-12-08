@@ -3883,9 +3883,6 @@ class SyncEnforcer:
         The PDP answers from the data it has synced, so a change made through the API shows
         up once the PDP has it.
 
-        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
-        this method raises as a ``PermitConnectionError`` that says so.
-
         Args:
             user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
                 ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
@@ -3897,9 +3894,8 @@ class SyncEnforcer:
                 tenant-level role or the PDP does not know the user.
 
         Raises:
-            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
-                other error status, answers with a body that is not a JSON list of tenants, or
-                cannot be reached.
+            PermitConnectionError: If the PDP answers an error status, answers with a body
+                that is not a JSON list of tenants, or cannot be reached.
         """
     def filter_objects(
         self, user: User, action: Action, context: Context, resources: list[dict[str, Any]]

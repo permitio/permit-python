@@ -256,9 +256,8 @@ role and no membership in any tenant, the API deletes the user.
 
 `permit.get_user_tenants("alice")` asks the PDP for the tenants in which the user has a
 tenant-level role, as `TenantDetails` objects with a `key` and `attributes`. Membership
-without a role, such as `create_user()` creates, is not listed. Only the container PDP serves
-this query: the cloud PDP answers 404, which the SDK raises as a `PermitConnectionError`.
-Both methods are on the blocking client too.
+without a role, such as `create_user()` creates, is not listed. The container PDP and the
+cloud PDP both serve this query. Both methods are on the blocking client too.
 
 ## User permissions with context
 

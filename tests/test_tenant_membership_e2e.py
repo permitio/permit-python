@@ -10,9 +10,9 @@ stays; the API deletes a user left with none of these anywhere.
 
 ``get_user_tenants`` asks the PDP for the user's tenants. The PDP lists the tenants in
 which the user holds a role assigned in the tenant, with each tenant's attributes; a
-member with no role in a tenant is not listed. Only a container PDP serves the route, so
-the tests that call it skip when the PDP in use is the hosted cloud PDP (conftest.py's
-``container_pdp`` fixture).
+member with no role in a tenant is not listed. The tests that call it pin the container
+PDP's answer, so they skip when the PDP in use is the hosted cloud PDP (conftest.py's
+``container_pdp`` fixture); ``tests/test_cloud_pdp_e2e.py`` checks the cloud PDP's.
 
 Each test makes its own tenants, roles, users and resource instances in the environment
 the API key belongs to.

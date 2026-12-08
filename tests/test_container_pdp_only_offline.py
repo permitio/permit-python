@@ -1,14 +1,15 @@
 """Offline tests for the routes only the container PDP serves (PER-16340).
 
-The hosted cloud PDP serves the decision routes and ``/health``. It answers 404, with an
-empty body, for the routes it does not serve: ``/user-tenants``, which
-``get_user_tenants()`` calls; the ``/local`` routes of ``permit.pdp_api``; and the
-``/facts`` routes that the facts methods of ``permit.api`` call with
-``proxy_facts_via_pdp`` on. The SDK raises that 404 as an error that names the route and
-says it needs the container PDP, and keeps its usual error for a 404 that is a real "not
-found": a container PDP's, which has a JSON body, or the API's, which a container PDP's
-``/facts`` routes pass on. A client created with ``proxy_facts_via_pdp`` on and the cloud
-PDP as its ``pdp`` warns, at the line that created it.
+The hosted cloud PDP serves the decision routes, ``/user-tenants`` among them, and
+``/health``. It answers 404, with an empty body, for the routes it does not serve: the
+``/local`` routes of ``permit.pdp_api``, and the ``/facts`` routes that the facts methods of
+``permit.api`` call with ``proxy_facts_via_pdp`` on. The SDK raises that 404 as an error
+that names the route and says it needs the container PDP, and keeps its usual error for a
+404 that is a real "not found": a container PDP's, which has a JSON body, or the API's,
+which a container PDP's ``/facts`` routes pass on. A client created with
+``proxy_facts_via_pdp`` on and the cloud PDP as its ``pdp`` warns, at the line that created
+it. ``get_user_tenants()`` raises a 404 for ``/user-tenants`` as any other error status of
+the PDP, even from the cloud PDP's address.
 
 Each call goes through the async and the blocking client, each closed once the call
 returns. Every request is served by a local ``pytest_httpserver`` and the API context is
@@ -86,16 +87,14 @@ def container_pdp_only(route: str, pdp_url: str, advice: str) -> str:
     )
 
 
-def container_pdp_only_elsewhere(
-    route: str, pdp_url: str, advice: str, caller: str = "The SDK"
-) -> str:
+def container_pdp_only_elsewhere(route: str, pdp_url: str, advice: str) -> str:
     """The message of the error for a 404 like the cloud PDP's, from another address.
 
     A container PDP serves ``route``, so a 404 for it from ``pdp_url`` is the cloud PDP's
     under another address, or that of a proxy or gateway in front of a container PDP.
     """
     return (
-        f"{caller} got status code 404 from the PDP at {pdp_url} for {route}, which only the "
+        f"The SDK got status code 404 from the PDP at {pdp_url} for {route}, which only the "
         f"container PDP serves; the cloud PDP answers 404 for it. If {pdp_url} is a container "
         f"PDP, check that no proxy or gateway in front of it drops {route}. Otherwise:\n"
         f"{advice}\n"
@@ -134,40 +133,24 @@ def cloud_pdp_url(pdp_server: HTTPServer, monkeypatch: pytest.MonkeyPatch) -> st
     return f"http://{CLOUD_PDP_HOST}:{pdp_server.port}"
 
 
-# --- get_user_tenants() ---------------------------------------------------------------
+# --- get_user_tenants(), which the cloud PDP serves -----------------------------------
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_get_user_tenants_names_the_route_and_asks_for_a_container_pdp(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    httpserver.expect_request("/user-tenants", method="POST").respond_with_data("", status=404)
-
-    with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, call("get_user_tenants", "alice"))
-
-    assert str(raised.value) == container_pdp_only_elsewhere(
-        "/user-tenants", config.pdp, USE_A_CONTAINER_PDP, caller="permit.get_user_tenants()"
-    )
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_get_user_tenants_reads_any_404_from_the_cloud_pdps_host_as_the_cloud_pdps(
+def test_get_user_tenants_raises_the_cloud_pdps_empty_404_with_its_status_and_body(
     pdp_server: HTTPServer, split_config: PermitConfig, cloud_pdp_url: str, flavour: str
 ) -> None:
-    """At the cloud PDP's address, a 404 with a body counts as the cloud PDP's too."""
+    """The cloud PDP serves /user-tenants (PER-17941), so no 404 for it asks for a container."""
     split_config.pdp = cloud_pdp_url
-    pdp_server.expect_request("/user-tenants", method="POST").respond_with_data(
-        '{"detail": "Not Found"}', status=404, content_type="application/json"
-    )
+    pdp_server.expect_request("/user-tenants", method="POST").respond_with_data("", status=404)
 
     with pytest.raises(PermitConnectionError) as raised:
         invoke(split_config, flavour, call("get_user_tenants", "alice"))
 
     assert str(raised.value) == (
-        f"permit.get_user_tenants() got status code 404 from the PDP at {cloud_pdp_url}: only "
-        "the container PDP serves /user-tenants, and the cloud PDP does not.\n"
-        "Point the SDK's `pdp` setting at a container PDP to use it.\n"
+        "permit.get_user_tenants() got an unexpected status code: 404 from the PDP at "
+        f"{cloud_pdp_url}.\n"
+        "Response body: <empty error body>\n"
         f"Read more about setting up the PDP at {DOCS_LINK}"
     )
     assert len(pdp_server.log) == 1
@@ -500,10 +483,10 @@ def test_the_error_message_leaves_out_the_pdp_urls_user_and_password(
 ) -> None:
     """The message for an address with a user and password, which aiohttp never sends to."""
     message = container_pdp_only_message(
-        "The SDK", "/user-tenants", pdp_url.replace("://", "://proxy-user:proxy-password@")
+        "The SDK", "/allowed_url", pdp_url.replace("://", "://proxy-user:proxy-password@")
     )
 
-    assert message == expected("/user-tenants", pdp_url, USE_A_CONTAINER_PDP)
+    assert message == expected("/allowed_url", pdp_url, USE_A_CONTAINER_PDP)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -541,10 +524,6 @@ NOTES = {
         "Container PDP only: the cloud PDP does not serve ``/local/role_assignments``. It "
         "answers 404, which this method raises as a ``PermitApiError`` that says so."
     ),
-    "get_user_tenants": (
-        "Container PDP only: the cloud PDP does not serve this query. It answers 404, which "
-        "this method raises as a ``PermitConnectionError`` that says so."
-    ),
     "check_url": (
         "Container PDP only: the cloud PDP does not serve this query. It answers 404, which "
         "this method raises as a ``PermitConnectionError`` that says so."
@@ -579,6 +558,11 @@ def test_a_facts_api_method_that_always_goes_to_the_api_does_not_say_container_p
     client: Permit, path: str
 ) -> None:
     assert "Container PDP only" not in docstring(client, path)
+
+
+def test_get_user_tenants_does_not_say_container_pdp_only(client: Permit) -> None:
+    """The cloud PDP serves its query too (PER-17941)."""
+    assert "Container PDP only" not in docstring(client, "get_user_tenants")
 
 
 # --- the warning at creation ----------------------------------------------------------

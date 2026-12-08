@@ -28,7 +28,7 @@ from permit.exceptions import (
 
 # Re-exported: this module defined the link before the module that now does.
 from permit.utils.cloud_pdp import SETUP_PDP_DOCS_LINK as SETUP_PDP_DOCS_LINK
-from permit.utils.cloud_pdp import container_pdp_only_message, is_cloud_pdp_route_not_found
+from permit.utils.cloud_pdp import container_pdp_only_message
 from permit.utils.context import Context, ContextStore
 from permit.utils.dicts import deep_merge
 from permit.utils.http_sessions import LoopSessions
@@ -966,9 +966,6 @@ class Enforcer:
         The PDP answers from the data it has synced, so a change made through the API shows
         up once the PDP has it.
 
-        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
-        this method raises as a ``PermitConnectionError`` that says so.
-
         Args:
             user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
                 ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
@@ -980,9 +977,8 @@ class Enforcer:
                 tenant-level role or the PDP does not know the user.
 
         Raises:
-            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
-                other error status, answers with a body that is not a JSON list of tenants, or
-                cannot be reached.
+            PermitConnectionError: If the PDP answers an error status, answers with a body
+                that is not a JSON list of tenants, or cannot be reached.
         """
         normalized_user: UserInput = (
             UserInput(key=user) if isinstance(user, str) else UserInput(**user)
@@ -997,11 +993,6 @@ class Enforcer:
         url = f"{self._base_url}/user-tenants"
         try:
             async with await self._send_query(session, url, json.dumps(body)) as response:
-                if await is_cloud_pdp_route_not_found(response, self._base_url):
-                    msg = container_pdp_only_message(
-                        "permit.get_user_tenants()", "/user-tenants", self._shown_pdp_url
-                    )
-                    raise PermitConnectionError(msg)
                 if response.status != HTTPStatus.OK:
                     error_body = await read_error_body(response)
                     msg = (

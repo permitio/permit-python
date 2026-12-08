@@ -177,33 +177,16 @@ async def test_get_user_tenants_merges_the_query_context_over_the_context_store(
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_an_empty_404_raises_a_connection_error_that_asks_for_a_container_pdp(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    """The cloud PDP does not serve /user-tenants and answers 404 with no body for it."""
-    httpserver.expect_request(USER_TENANTS, method="POST").respond_with_data("", status=404)
-
-    with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, call("get_user_tenants", "alice"))
-
-    message = str(raised.value)
-    assert "got status code 404 from the PDP" in message
-    assert "for /user-tenants, which only the container PDP serves" in message
-    assert "check that no proxy or gateway in front of it drops /user-tenants" in message
-    assert raised.value.original_error is None
-    assert len(httpserver.log) == 1
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize(
     ("body", "content_type", "shown_body"),
     [
+        ("", "text/plain", "<empty error body>"),
         ('{"detail": "Not Found"}', "application/json", "{'detail': 'Not Found'}"),
         (" \n", "text/plain", "<empty error body>"),
     ],
-    ids=["json", "whitespace"],
+    ids=["empty", "json", "whitespace"],
 )
-def test_a_404_with_a_body_away_from_the_cloud_pdp_raises_its_status_and_body(
+def test_a_404_raises_a_connection_error_with_its_status_and_body(
     *,
     httpserver: HTTPServer,
     config: PermitConfig,
@@ -212,7 +195,10 @@ def test_a_404_with_a_body_away_from_the_cloud_pdp_raises_its_status_and_body(
     shown_body: str,
     flavour: str,
 ) -> None:
-    """A container PDP without the route, such as one older than 0.3.0, is not the cloud PDP."""
+    """The cloud PDP serves /user-tenants too (PER-17941), so no 404 asks for a container PDP.
+
+    A container PDP older than 0.3.0 has no such route, and answers 404 for it.
+    """
     httpserver.expect_request(USER_TENANTS, method="POST").respond_with_data(
         body, status=404, content_type=content_type
     )
