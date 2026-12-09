@@ -101,11 +101,14 @@ jobs:
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${PYDANTIC_SUFFIX}"
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
-          response=$(curl -sS --max-time 30 --retry 2 -X POST \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}" \
-            -H 'Content-Type: application/json' \
-            -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
+          # curl reads the Authorization header from stdin (-H @-), and printf is a
+          # bash builtin, so the key is on no process's command line.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X POST \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
+              -H @- \
+              -H 'Content-Type: application/json' \
+              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
 
           ENV_ID=$(echo "$response" | jq -r '.id')
           if [ -z "$ENV_ID" ] || [ "$ENV_ID" = "null" ]; then
@@ -122,9 +125,11 @@ jobs:
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          response=$(curl -sS --max-time 30 --retry 2 -X GET \
-            "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}")
+          # The header comes from stdin, as in the step that creates the environment.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X GET \
+              "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
+              -H @-)
 
           ENV_API_KEY=$(echo "$response" | jq -r '.secret')
           if [ -z "$ENV_API_KEY" ] || [ "$ENV_API_KEY" = "null" ]; then
@@ -142,15 +147,17 @@ jobs:
       # every decision request with a 403 whose body is plain text, which the
       # SDK surfaces as "cannot connect to the PDP container". That mismatch is
       # why the ReBAC and RBAC decision tests could never pass.
+      # `-e PDP_API_KEY` with no value hands the container this step's variable,
+      # so the key is not on docker's command line.
       - name: Start the PDP
         env:
-          ENV_API_KEY: ${{ env.ENV_API_KEY }}
+          PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_IMAGE: ${{ env.PINNED_PDP_IMAGE }}
         run: |
           set -euo pipefail
           docker run -d --name permit-pdp \
             -p 7766:7000 \
-            -e PDP_API_KEY="${ENV_API_KEY}" \
+            -e PDP_API_KEY \
             -e PDP_DEBUG=true \
             "${PDP_IMAGE}"
           echo "PDP container started; it warms up while dependencies install."
@@ -321,9 +328,11 @@ jobs:
             echo "No scratch environment key or id recorded; nothing to delete."
             exit 0
           fi
-          status=$(curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}") || true
+          # The header comes from stdin, so the key is on no command line.
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
+              -H @-) || true
           if [[ "${status}" == 2?? ]]; then
             echo "Deleted scratch environment ${env_ref}."
           elif [ "${status}" = 404 ] && [ "${by}" = key ]; then
@@ -405,11 +414,14 @@ jobs:
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${ENV_SUFFIX}"
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
-          response=$(curl -sS --max-time 30 --retry 2 -X POST \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}" \
-            -H 'Content-Type: application/json' \
-            -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
+          # curl reads the Authorization header from stdin (-H @-), and printf is a
+          # bash builtin, so the key is on no process's command line.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X POST \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
+              -H @- \
+              -H 'Content-Type: application/json' \
+              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
 
           ENV_ID=$(echo "$response" | jq -r '.id')
           if [ -z "$ENV_ID" ] || [ "$ENV_ID" = "null" ]; then
@@ -426,9 +438,11 @@ jobs:
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          response=$(curl -sS --max-time 30 --retry 2 -X GET \
-            "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}")
+          # The header comes from stdin, as in the step that creates the environment.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X GET \
+              "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
+              -H @-)
 
           ENV_API_KEY=$(echo "$response" | jq -r '.secret')
           if [ -z "$ENV_API_KEY" ] || [ "$ENV_API_KEY" = "null" ]; then
@@ -441,16 +455,17 @@ jobs:
 
       # Prints the digest :latest resolved to, which names the PDP release a
       # failure here is about (look it up on Docker Hub).
+      # As in `pytest`, docker reads the key from this step's PDP_API_KEY.
       - name: Start the PDP
         if: matrix.pdp-image != ''
         env:
-          ENV_API_KEY: ${{ env.ENV_API_KEY }}
+          PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_IMAGE: ${{ matrix.pdp-image }}
         run: |
           set -euo pipefail
           docker run -d --name permit-pdp \
             -p 7766:7000 \
-            -e PDP_API_KEY="${ENV_API_KEY}" \
+            -e PDP_API_KEY \
             -e PDP_DEBUG=true \
             "${PDP_IMAGE}"
           docker image inspect --format '{{join .RepoDigests ", "}}' "${PDP_IMAGE}"
@@ -591,9 +606,11 @@ jobs:
             echo "No scratch environment key or id recorded; nothing to delete."
             exit 0
           fi
-          status=$(curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}") || true
+          # The header comes from stdin, so the key is on no command line.
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
+              -H @-) || true
           if [[ "${status}" == 2?? ]]; then
             echo "Deleted scratch environment ${env_ref}."
           elif [ "${status}" = 404 ] && [ "${by}" = key ]; then
