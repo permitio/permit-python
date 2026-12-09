@@ -37,7 +37,7 @@ from pydantic.v1 import BaseModel
 
 from permit import Permit
 from permit.api.base import BasePermitApi
-from permit.api.context import ApiContext
+from permit.api.context import ApiContext, ApiContextLevel
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
@@ -607,3 +607,67 @@ def test_users_sync_sends_the_key_of_a_dict_as_one_segment_or_refuses_it(
 
     baseline = Outcome((f"{FACTS}/users/zq00qz",), None)
     assert describe(outcome, baseline, "zq00qz", "user['key']") == expected
+
+
+# The API methods put the context's project and environment in their paths as they are, so the
+# context refuses one that cannot be one segment, before it changes anything.
+CONTEXT_VALUES = ["", ".", "..", "a/b", "a?b", "%2e%2e", ".\t.", "alice\n", "a\\b", "a\ud800b"]
+VALID_CONTEXTS = {
+    "keys": (PROJECT, ENVIRONMENT),
+    "uuids": (
+        "4f8e9b6a-2c1d-4e3f-9a8b-7c6d5e4f3a2b",
+        "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    ),
+}
+
+
+def _org_level_context() -> ApiContext:
+    context = ApiContext()
+    context._save_api_key_accessible_scope(org=ORG)
+    return context
+
+
+@pytest.mark.parametrize("value", CONTEXT_VALUES, ids=repr)
+@pytest.mark.parametrize("argument", ["project", "environment"])
+def test_the_environment_context_refuses_a_value_that_is_not_one_segment(
+    argument: str, value: str
+) -> None:
+    context = _org_level_context()
+    keys = {"project": PROJECT, "environment": ENVIRONMENT, argument: value}
+
+    with pytest.raises(ValueError, match=rf"^{argument} must not"):
+        context.set_environment_level_context(ORG, keys["project"], keys["environment"])
+
+    assert (context.level, context.project, context.environment) == (
+        ApiContextLevel.WAIT_FOR_INIT,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize("value", CONTEXT_VALUES, ids=repr)
+def test_the_project_context_refuses_a_project_that_is_not_one_segment(value: str) -> None:
+    context = _org_level_context()
+
+    with pytest.raises(ValueError, match=r"^project must not"):
+        context.set_project_level_context(ORG, value)
+
+    assert (context.level, context.project) == (ApiContextLevel.WAIT_FOR_INIT, None)
+
+
+@pytest.mark.parametrize(
+    ("project", "environment"), VALID_CONTEXTS.values(), ids=VALID_CONTEXTS.keys()
+)
+def test_the_context_takes_project_and_environment_keys_and_uuids(
+    project: str, environment: str
+) -> None:
+    context = _org_level_context()
+
+    context.set_environment_level_context(ORG, project, environment)
+    assert (context.level, context.project, context.environment) == (
+        ApiContextLevel.ENVIRONMENT,
+        project,
+        environment,
+    )
+    context.set_project_level_context(ORG, project)
+    assert (context.level, context.project) == (ApiContextLevel.PROJECT, project)
