@@ -3,7 +3,7 @@
 #
 # An older prek, such as an old global install, stops with an error here rather
 # than running the hooks differently.
-minimum_prek_version: "0.5.3"
+minimum_prek_version: "0.6.0"
 
 # The Python that `language: python` hook environments are built with: the one
 # in .python-version. Without it prek builds them with whichever Python uv picks
@@ -111,3 +111,38 @@ repos:
         language: system
         files: ^(uv\.lock|pyproject\.toml|uv\.toml)$
         pass_filenames: false
+
+  # Secrets in the staged changes, with the rules in .gitleaks.toml: gitleaks's
+  # defaults plus Permit API keys. The hook runs `gitleaks git --pre-commit --redact
+  # --staged`, so `prek run --all-files` with nothing staged scans nothing; scan the
+  # history with `gitleaks git` instead (CONTRIBUTING.md, "Setup").
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # actionlint checks the workflows; zizmor checks the workflows, the local
+  # actions, dependabot.yml and this file. Workflow Hardening in test.yml runs both
+  # as well, with zizmor's online audits; the hook runs zizmor offline, so its result
+  # does not depend on a token or the network. actionlint shellchecks each `run:`
+  # block when shellcheck is on PATH, as it is on GitHub's runners.
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+    hooks:
+      - id: zizmor
+        args: [--no-progress, --offline]
+
+  # Shell scripts: lint with shellcheck, format with shfmt, two-space indent.
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: a6564f5d57444e123433a5c9af733e3975c77229  # frozen: v0.11.0.1-1
+    hooks:
+      - id: shellcheck
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe  # frozen: v3.15.0-1
+    hooks:
+      - id: shfmt
+        args: [--write, --indent=2]

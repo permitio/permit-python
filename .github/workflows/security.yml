@@ -1,7 +1,8 @@
 name: Security
 
-# The weekly and manual dependency audit. Pull requests and pushes to main run
-# the same audit (.github/actions/dependency-audit) in test.yml.
+# The weekly and manual dependency audit and secret scans of the whole history.
+# Pull requests and pushes to main run the same audit
+# (.github/actions/dependency-audit) and gitleaks on their new commits in test.yml.
 on:
   # Weekly sweep. A dependency set that was clean when it merged does not stay
   # clean -- advisories are published against versions that already shipped, so
@@ -11,8 +12,8 @@ on:
     - cron: "0 9 * * 1" # Mondays 09:00 UTC
   workflow_dispatch: {}
 
-# Read-only. Neither job writes to the repository; Slack is reached through
-# its own webhook secret.
+# Read-only. No job writes to the repository; Slack is reached through its own
+# webhook secret. The gitleaks job alone also writes code scanning alerts.
 permissions:
   contents: read
 
@@ -26,6 +27,8 @@ jobs:
   audit:
     name: Dependency Audit
     runs-on: ubuntu-24.04
+    # Under a minute, Trivy's database download included.
+    timeout-minutes: 15
     # Read-only ON PURPOSE: `uv pip compile` builds an sdist to read its
     # metadata for any dependency without a wheel, which runs that package's
     # setup.py on the runner (see the audit job in test.yml).
@@ -46,14 +49,142 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
+  # gitleaks on every commit in the history, with .gitleaks.toml and
+  # .gitleaksignore (CONTRIBUTING.md, "Secret scanning"). Its findings go to code
+  # scanning (Security, Code scanning) as alerts to review, with the secret
+  # redacted, and their number to Slack; they do not fail the job. It fails when
+  # gitleaks cannot scan, .gitleaks.toml missing included.
+  gitleaks:
+    name: gitleaks (whole history)
+    runs-on: ubuntu-24.04
+    # About a minute.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Uploads the findings to code scanning.
+      security-events: write
+    outputs:
+      findings: ${{ steps.scan.outputs.findings }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The same pin as the Secret Scan job of test.yml; see there.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          release="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          .github/scripts/install-release-binary.sh \
+            "${release}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "${GITLEAKS_SHA256}" gitleaks "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Scan the history
+        id: scan
+        run: |
+          set -euo pipefail
+          if [[ ! -f .gitleaks.toml ]]; then
+            echo "::error title=Secret scan did not run::.gitleaks.toml is missing from the repository root. gitleaks reads its rules and allowlist from it."
+            exit 2
+          fi
+          sarif="${RUNNER_TEMP}/gitleaks.sarif"
+          gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 0 \
+            --report-format sarif --report-path "${sarif}"
+          echo "findings=$(jq '[.runs[].results[]] | length' "${sarif}")" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the findings to code scanning
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/gitleaks.sarif
+          category: gitleaks
+
+  # TruffleHog on the history, keeping only verified secrets: candidates it
+  # confirmed still work by authenticating with them at their provider
+  # (.github/scripts/trufflehog-verified.sh). Each candidate it finds is sent to its
+  # provider, which may log a failed sign-in. A verified secret fails the job. The
+  # log is as public as the repository, so it gives only how many secrets there are
+  # and their detectors; the job posts each one's file, line and commit to Slack.
+  # Nothing shows the secret.
+  trufflehog:
+    name: TruffleHog (verified secrets)
+    runs-on: ubuntu-24.04
+    # About a minute.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Dependabot does not update this pin. To move it, take the version and the
+      # linux_amd64 archive's line of trufflehog_<version>_checksums.txt from
+      # https://github.com/trufflesecurity/trufflehog/releases.
+      - name: Install TruffleHog
+        env:
+          TRUFFLEHOG_VERSION: 3.100.1
+          TRUFFLEHOG_SHA256: b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69
+        run: |
+          set -euo pipefail
+          release="https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}"
+          .github/scripts/install-release-binary.sh \
+            "${release}/trufflehog_${TRUFFLEHOG_VERSION}_linux_amd64.tar.gz" \
+            "${TRUFFLEHOG_SHA256}" trufflehog "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Scan the history for verified secrets
+        env:
+          LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
+        run: .github/scripts/trufflehog-verified.sh
+
+      # Where each verified secret is, which the scan left out of the log. curl
+      # posts it, so it never reaches a log, as an action's inputs or a step's env
+      # would. It runs when the scan failed, and posts when the scan wrote a location.
+      - name: Post where the verified secrets are to Slack
+        if: ${{ failure() }}
+        env:
+          LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! -s ${LOCATIONS_FILE} ]]; then
+            echo "The scan wrote no location of a verified secret, so nothing is posted."
+            exit 0
+          fi
+          if [[ -z ${SLACK_WEBHOOK_URL} ]]; then
+            echo "::warning title=Slack not configured::SLACK_WEBHOOK_URL is not set, so where each verified secret is was not posted. Run LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh in a clone to see it."
+            exit 0
+          fi
+          payload="${RUNNER_TEMP}/trufflehog-slack.json"
+          jq -Rs --arg repo "${REPO}" --arg run "${RUN_URL}" '{text: (
+            ":rotating_light: *\($repo) - TruffleHog verified secrets that still work.*"
+            + " Revoke each one where it was issued.\n" + . + ">\($run)")}' \
+            "${LOCATIONS_FILE}" >"${payload}"
+          # The webhook goes to curl on stdin, not on its command line.
+          printf 'url = "%s"\n' "${SLACK_WEBHOOK_URL}" |
+            curl --config - --fail --silent --show-error --max-time 30 --retry 3 \
+              --header "Content-Type: application/json" --data-binary "@${payload}"
+
   # Weekly only. A scheduled run has no PR to comment on, so Slack is the only
   # channel that reaches a person -- which is why it carries the findings
   # themselves (packages, counts, upgrade targets) rather than just a verdict.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
-    needs: [audit]
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    # About 10 seconds.
+    timeout-minutes: 5
+    needs: [audit, gitleaks, trufflehog]
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     env:
       # The secrets context is not available in a job-level `if:`, so the
       # webhook is read into the environment here and the steps below gate on
@@ -107,10 +238,16 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
           AUDIT_RESULT: ${{ needs.audit.result }}
+          GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
+          GITLEAKS_FINDINGS: ${{ needs.gitleaks.outputs.findings }}
+          TRUFFLEHOG_RESULT: ${{ needs.trufflehog.result }}
         run: |
           set -uo pipefail
+          # A random delimiter: text that holds a fixed one would end the value
+          # early and write the lines after it as outputs of their own.
+          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
           {
-            echo "text<<SLACK_EOF"
+            echo "text<<${delimiter}"
             if [ ! -f /tmp/audit/trivy-runtime-ceiling.json ]; then
               # The audit job never produced a report. Say so plainly rather
               # than rendering a message that would imply a clean tree.
@@ -135,7 +272,19 @@ jobs:
                 --repo "${REPO}" \
                 --run-url "${RUN_URL}"
             fi
-            echo "SLACK_EOF"
+            echo ""
+            if [ "${TRUFFLEHOG_RESULT}" = success ]; then
+              echo "*Secret scan:* TruffleHog found no verified secret in the history."
+            else
+              echo ":rotating_light: *${REPO} - TruffleHog: ${TRUFFLEHOG_RESULT}.* It found a working secret in the history, or did not complete; the run's log says which. Where each working secret is was posted before this message. Revoke each one where it was issued."
+              echo ">${RUN_URL}"
+            fi
+            if [ "${GITLEAKS_RESULT}" = success ]; then
+              echo "*gitleaks:* ${GITLEAKS_FINDINGS} finding(s) in code scanning to review."
+            else
+              echo ":warning: *gitleaks: ${GITLEAKS_RESULT}.* The history was not scanned. See ${RUN_URL}"
+            fi
+            echo "${delimiter}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Post to Slack

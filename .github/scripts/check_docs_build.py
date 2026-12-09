@@ -392,7 +392,7 @@ def gate(command: list[str], site_dir: Path) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """Parse the arguments and run the gate; return the exit status (0, 1 or 2)."""
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument(
         "--site-dir",
         type=Path,

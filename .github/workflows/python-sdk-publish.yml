@@ -8,18 +8,73 @@ on:
 permissions:
   contents: read
 
+# A second release waits rather than cancelling the first, which could stop
+# mid-upload. GitHub keeps one waiting run per group, so a third release cancels
+# the waiting one, which must then be re-run: publish one release at a time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   PYTHON_VERSION: "3.14"
 
 jobs:
+  # A release tag can name any commit, and a release from a branch would ship
+  # code main never reviewed. This fails unless the tagged commit is on main. A
+  # release runs this file as it is at the tagged commit, so the job stops only
+  # releases from commits whose copy has it; the pypi environment's rules and the
+  # release-tag ruleset stop the others (CONTRIBUTING.md, "Releasing").
+  main-check:
+    name: Tagged commit is on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # .github/scripts/test_ci_checks.py runs this step against a planted origin.
+      # The full ref name: git reads origin/main as a tag of that name first, and
+      # the checkout fetches every tag.
+      - name: Check that the tagged commit is on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
+            echo "::error title=Release not from main::The release tag names ${GITHUB_SHA}, which is not on main. Tag a commit on main."
+            exit 1
+          fi
+          echo "${GITHUB_SHA} is on main."
+
+  # Every job of test.yml on the tagged commit, e2e tests included, as CI runs
+  # them on a pull request (test.yml lists the ones a release skips). The
+  # secret goes by name, not `secrets: inherit`, so test.yml gets no other.
+  # zizmor asks for the self-repository syntax ($/...) instead of ./, which
+  # actionlint (v1.7.12) rejects.
+  test:
+    name: Tests
+    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]
+    # A called workflow's jobs get no more than the caller grants, and GitHub
+    # refuses to start the release when one asks for more, skipped or not.
+    permissions:
+      contents: read
+      pull-requests: write # test.yml's comment and dependency-review jobs ask for it; both skip here
+    secrets:
+      PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+
   # Split into build -> scan -> publish with hard `needs:` edges rather than
   # bolting a scanner step onto the front of the publish job. A step that fails
   # inside the publish job can be skipped or reordered; a job that never runs
   # because its dependency failed cannot. The publish job is simply unreachable
-  # unless the scan succeeded.
+  # unless the scan succeeded, and the build waits for the main check and the
+  # tests.
   build:
     name: Build distribution
     runs-on: ubuntu-24.04
+    needs: [main-check, test]
     # Each job here usually takes under a minute. The timeouts end a hung
     # step long before GitHub's default of six hours.
     timeout-minutes: 10
@@ -161,7 +216,7 @@ jobs:
         run: bash .github/scripts/audit-deps.sh /tmp/audit
 
       - name: Publish report to job summary
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -223,7 +278,7 @@ jobs:
             --gate
 
       - name: Upload audit artifacts
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dependency-audit
@@ -241,9 +296,9 @@ jobs:
     # Renaming any of the three stops releases until that registration is
     # changed to match. PyPI does not check which branch or tag the job ran
     # from, so a branch that edits this file to run on push could upload too.
-    # Nothing in this file can stop that. Only the pypi environment's settings
-    # can, and they must allow deployments from tags matching v* only and
-    # require a reviewer (CONTRIBUTING.md, "Releasing").
+    # Nothing in this file can stop that. The pypi environment's settings do: it
+    # deploys only from tags matching v[0-9]*, after a required reviewer
+    # approves, and admins cannot bypass it (CONTRIBUTING.md, "Releasing").
     environment:
       name: pypi
       url: https://pypi.org/p/permit

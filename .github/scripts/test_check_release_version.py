@@ -62,18 +62,29 @@ def check(tag: str, pyproject: Path) -> subprocess.CompletedProcess[str]:
     return run_script(tag, str(pyproject))
 
 
-@pytest.mark.parametrize("tag", ["v3.1.0", "3.1.0"])
-def test_a_tag_that_names_the_declared_version_passes(tmp_path: Path, tag: str) -> None:
+def test_a_tag_that_names_the_declared_version_passes(tmp_path: Path) -> None:
     pyproject = with_version(tmp_path, "3.1.0")
 
-    result = check(tag, pyproject)
+    result = check("v3.1.0", pyproject)
 
     assert result.returncode == 0, result.stdout
-    assert result.stdout == f"The release tag {tag!r} matches version 3.1.0 in {pyproject}.\n"
+    assert result.stdout == f"The release tag 'v3.1.0' matches version 3.1.0 in {pyproject}.\n"
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize("tag", ["v3.1.0rc1", "v3.1.0.post1", "3.1.0b2", "v3.1.0.dev0"])
+@pytest.mark.parametrize("tag", ["3.1.0", "3.1.0rc1", "3.1.0.post1", "3.2.0"])
+def test_a_tag_without_the_v_fails_before_the_version_is_compared(tmp_path: Path, tag: str) -> None:
+    # The pypi environment deploys only from tags matching v[0-9]*.
+    result = check(tag, with_version(tmp_path, "3.1.0"))
+
+    assert result.returncode == 1
+    assert result.stdout == (
+        f"{INVALID_TAG}{tag!r} has no v prefix. The pypi environment deploys only from tags "
+        f"matching v[0-9]*, so this release would build and then fail to publish. Use v{tag}.\n"
+    )
+
+
+@pytest.mark.parametrize("tag", ["v3.1.0rc1", "v3.1.0.post1", "v3.1.0b2", "v3.1.0.dev0"])
 def test_the_suffix_of_a_tag_is_not_compared(tmp_path: Path, tag: str) -> None:
     result = check(tag, with_version(tmp_path, "3.1.0"))
 
@@ -90,7 +101,6 @@ def test_the_suffix_of_the_declared_version_is_not_compared(tmp_path: Path) -> N
     ("tag", "declared", "named"),
     [
         ("v3.1.0", "3.0.0", "3.1.0"),
-        ("3.1.0", "3.0.0", "3.1.0"),
         ("v3.1.1rc1", "3.1.0", "3.1.1"),
         ("v3.1.01", "3.1.0", "3.1.01"),
         ("v13.1.0", "3.1.0", "13.1.0"),
@@ -121,6 +131,8 @@ def test_a_tag_that_names_another_version_fails(
         "3.1",
         "v3",
         "release-3.1.0",
+        "3.1.0-rc.1",
+        "3.1.0+local",
         "V3.1.0",
         "vv3.1.0",
         "v3.1.0-rc.1",
@@ -295,7 +307,8 @@ def test_the_step_passes_a_tag_that_names_the_declared_version(
 
 
 @pytest.mark.parametrize(
-    ("tag", "annotation"), [("v3.2.0", MISMATCH), ("v3.1.0 && echo injected", INVALID_TAG)]
+    ("tag", "annotation"),
+    [("v3.2.0", MISMATCH), ("3.1.0", INVALID_TAG), ("v3.1.0 && echo injected", INVALID_TAG)],
 )
 def test_the_step_fails_a_tag_the_script_rejects(
     build_steps: list[dict[str, Any]], tmp_path: Path, tag: str, annotation: str

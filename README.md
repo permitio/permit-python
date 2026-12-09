@@ -743,6 +743,11 @@ By default, Python shows these warnings only when the code that triggers them is
 them elsewhere, such as in a web app, run Python with `-W default::DeprecationWarning` or
 set the environment variable `PYTHONWARNINGS=default::DeprecationWarning`.
 
+## Security
+
+Report security issues privately, as the
+[security policy](https://github.com/permitio/permit-python/blob/main/SECURITY.md) says.
+
 ## Contributing
 
 See [CONTRIBUTING.md](https://github.com/permitio/permit-python/blob/main/CONTRIBUTING.md).

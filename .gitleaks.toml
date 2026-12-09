@@ -1,0 +1,38 @@
+# gitleaks reads this file from the repository root: the gitleaks hook in
+# .pre-commit-config.yaml on every commit, and `gitleaks git` run by hand over the
+# history. It keeps every default rule and adds one for Permit API keys, which
+# neither those rules nor GitHub secret scanning detect. Reviewed findings in old
+# commits are listed by fingerprint in .gitleaksignore.
+
+[extend]
+useDefault = true
+
+# A Permit API key is `permit_key_` and 86 base62 characters, 97 in all. The floor
+# of 20 also catches a key cut short.
+[[rules]]
+id = "permit-api-key"
+description = "Permit.io API key"
+regex = '''permit_key_[A-Za-z0-9]{20,}'''
+keywords = ["permit_key_"]
+
+# A made-up key in a test either breaks the pattern, with a character other than a
+# letter or a digit within its first 20 after `permit_key_`, or is listed here by its
+# exact value.
+[[rules.allowlists]]
+description = "Made-up keys in tests"
+regexes = [
+  # The keys of the CI project and of its scratch environment in the tests of the
+  # workflow steps: .github/scripts/test_scratch_env_steps.py uses both, and
+  # .github/scripts/test_pdp_log_steps.py the scratch environment's.
+  '''^permit_key_TheProjectKeyOfTheCiProject$''',
+  '''^permit_key_TheScratchEnvironmentKey$''',
+]
+
+[[allowlists]]
+description = "Made-up values in tests"
+targetRules = ["generic-api-key"]
+regexes = [
+  # The value the redaction tests of tests/test_pdp_answers_offline.py and
+  # tests/test_unreadable_answers_offline.py expect the SDK to hide.
+  '''^Zq7Xv9Kp2Lm4Nb6Wc8Rt0Ys3Hd5Jf1$''',
+]
