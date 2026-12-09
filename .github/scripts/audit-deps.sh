@@ -18,7 +18,9 @@
 #       pyproject.toml [project].dependencies alone, lowest-direct. Together,
 #       the lowest versions the PUBLISHED specs permit -- i.e. real consumer
 #       exposure. These are the trees that matter most for a library with open
-#       `>=` ranges. The dependencies accept either pydantic major, and
+#       `>=` ranges, and the ones Dependabot never fixes: its uv updates move
+#       uv.lock but never raise a floor. format_audit.py's FLOOR_TREES names them,
+#       so the gate says which floor to raise for an advisory found in them. The dependencies accept either pydantic major, and
 #       lowest-direct picks the lowest release they allow, which is a pydantic 1
 #       release, so runtime-floor alone never scans a pydantic 2 floor.
 #       runtime-floor-pydantic-v2 holds pydantic to 2 and scans the lowest

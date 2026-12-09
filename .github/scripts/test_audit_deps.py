@@ -43,9 +43,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(SCRIPTS))
 
-from format_audit import TREE_PYTHONS  # noqa: E402 - importable only once sys.path has SCRIPTS
+import format_audit  # noqa: E402 - importable only once sys.path has SCRIPTS
 
+TREE_PYTHONS = format_audit.TREE_PYTHONS
 TREES = list(TREE_PYTHONS)
+# The trees of the lowest versions pyproject.toml's runtime ranges allow.
+FLOOR_TREES = [tree for tree in TREES if tree in format_audit.FLOOR_TREES]
 
 # jinja2 2.10 has one HIGH advisory, fixed in 2.10.1, and some MEDIUM ones, which never gate.
 # The other pins have no HIGH or CRITICAL advisory. pytest and zensical are there because
@@ -69,7 +72,8 @@ STAND_IN_UV = """#!/usr/bin/env bash
 # Stands in for uv, logging the arguments of each call to AUDIT_TEST_UV_LOG. `uv export` writes
 # the tree in AUDIT_TEST_DOCS_TREE to its -o file, as uv.lock's docs group, or fails when
 # AUDIT_TEST_EXPORT_FAILS is set. `uv pip compile` writes the tree in AUDIT_TEST_TREE to its
-# -o file, or with --no-deps the list of pins it compiles. `uv tool run` (pip-audit) fails.
+# -o file, the one in AUDIT_TEST_FLOOR_TREE with --resolution lowest-direct, or with --no-deps
+# the list of pins it compiles. `uv tool run` (pip-audit) fails.
 set -euo pipefail
 case "$1" in
   tool) exit 1 ;;
@@ -86,6 +90,8 @@ if [ "$1" = export ]; then
   tree="${AUDIT_TEST_DOCS_TREE}"
 elif [[ " $* " == *" --no-deps "* ]]; then
   tree="$3"
+elif [[ " $* " == *" --resolution lowest-direct "* ]]; then
+  tree="${AUDIT_TEST_FLOOR_TREE}"
 fi
 output=""
 while [ "$#" -gt 0 ]; do
@@ -197,11 +203,13 @@ def run_audit_deps(
     *,
     bin_dir: Path | None = None,
     docs_pins: list[str] | None = None,
+    floor_pins: list[str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run audit-deps.sh from a directory holding `plant`, every tree resolving to `pins`.
 
-    uv.lock's docs group holds `docs_pins` instead, when given. The stand-in uv logs the
-    arguments of each call to <tmp_path>/uv-calls.log.
+    uv.lock's docs group holds `docs_pins` instead, and the trees of the lowest versions the
+    ranges allow `floor_pins`, when given. The stand-in uv logs the arguments of each call to
+    <tmp_path>/uv-calls.log.
     """
     tool("trivy")
     tool("jq")
@@ -216,6 +224,9 @@ def run_audit_deps(
     docs_tree = write_tree(
         tmp_path / "planted-docs-tree.txt", pins if docs_pins is None else docs_pins
     )
+    floor_tree = write_tree(
+        tmp_path / "planted-floor-tree.txt", pins if floor_pins is None else floor_pins
+    )
     out = tmp_path / "audit"
     path = os.pathsep.join(
         str(directory) for directory in (bin_dir, stand_in) if directory is not None
@@ -225,6 +236,7 @@ def run_audit_deps(
             **plant.env,
             "AUDIT_TEST_TREE": str(tree),
             "AUDIT_TEST_DOCS_TREE": str(docs_tree),
+            "AUDIT_TEST_FLOOR_TREE": str(floor_tree),
             "AUDIT_TEST_UV_LOG": str(tmp_path / "uv-calls.log"),
             "PATH": f"{path}{os.pathsep}{os.environ['PATH']}",
         }
@@ -444,6 +456,69 @@ def test_a_high_only_the_docs_tree_has_blocks_the_gate_but_not_the_release_gate(
     runtime = [tree for tree in TREES if tree.startswith("runtime-")]
     release_gate = run_gate(tmp_path, out, runtime)
     assert release_gate.returncode == 0, release_gate.stderr
+
+
+FLOOR_FIX = (
+    "  The lowest versions pyproject.toml allows include it. Raise jinja2's floor in "
+    "pyproject.toml to 2.10.1 or later, or, if jinja2 is not a direct dependency, the floor "
+    "of the one that requires it."
+)
+
+
+def test_the_floor_trees_resolve_the_lowest_versions_the_runtime_ranges_allow(
+    tmp_path: Path,
+) -> None:
+    completed, _ = run_audit_deps(tmp_path, CLEAN_PINS, Plant())
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    compiles = uv_compiles(tmp_path / "uv-calls.log")
+    assert FLOOR_TREES == ["runtime-floor", "runtime-floor-pydantic-v2"]
+    for tree, arguments in compiles.items():
+        pairs = set(itertools.pairwise(arguments))
+        lowest = ("--resolution", "lowest-direct") in pairs
+        assert lowest == (tree in FLOOR_TREES), tree
+        if lowest:
+            # [project].dependencies alone: a dependency group could lift a floor.
+            assert arguments[2] == str(REPO_ROOT / "pyproject.toml"), tree
+            assert "--group" not in arguments, tree
+
+
+def test_a_high_in_the_lowest_allowed_tree_fails_the_gate_and_names_the_floor(
+    tmp_path: Path,
+) -> None:
+    # The resolved trees are clean, as after a Dependabot update that moved uv.lock alone.
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), floor_pins=HIGH_PINS)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    lines = gate.stderr.splitlines()
+    assert lines[lines.index(BLOCKER) + 1] == FLOOR_FIX
+
+    # The release gate reads the floor trees too, so it blocks the release on it.
+    runtime = [tree for tree in TREES if tree.startswith("runtime-")]
+    assert set(FLOOR_TREES) <= set(runtime)
+    assert run_gate(tmp_path, out, runtime).returncode == 1
+
+
+def test_a_clean_lowest_allowed_tree_passes_the_gate(tmp_path: Path) -> None:
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), floor_pins=CLEAN_PINS)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    for tree in FLOOR_TREES:
+        assert f"{tree}: Trivy read {len(CLEAN_PINS)} packages" in completed.stdout
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 0, gate.stderr
+
+
+def test_a_high_only_the_resolved_trees_have_names_no_floor(tmp_path: Path) -> None:
+    completed, out = run_audit_deps(tmp_path, HIGH_PINS, Plant(), floor_pins=CLEAN_PINS)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    assert BLOCKER in gate.stderr.splitlines()
+    assert "floor" not in gate.stderr
 
 
 @pytest.mark.parametrize(

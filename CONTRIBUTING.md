@@ -113,7 +113,15 @@ uv run --group pydantic-v1 ty check
   `uv.lock` pins, which build the API reference site. A fixable HIGH or CRITICAL advisory
   in any tree fails the pull request and weekly audits; the release gate reads the runtime
   trees only, so an advisory in a tool of the `dev` or `docs` group does not hold up a
-  release. When the fixed version of an advisory cannot be installed on a supported Python,
+  release. The two floor trees are the ones `uv lock` and Dependabot never reach: they are
+  resolved with `--resolution lowest-direct`, which holds each runtime dependency at its
+  floor, and Dependabot's uv updates move `uv.lock` without raising a floor. When one of
+  them has a blocking advisory, the gate's log, its annotation, the report's "Floors to
+  raise" list and the weekly Slack message name the package and say to raise its floor in
+  `pyproject.toml` (or, for a package that is not a direct dependency, the floor of the
+  dependency that requires it) to the fixed version. `FLOOR_TREES` in
+  `.github/scripts/format_audit.py` lists those trees; `test_format_audit.py` keeps it equal
+  to the trees `audit-deps.sh` resolves that way. When the fixed version of an advisory cannot be installed on a supported Python,
   `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
   (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
   version), `python` (the Python of the trees it applies to: `3.11` or `3.14`),

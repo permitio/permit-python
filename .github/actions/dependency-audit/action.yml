@@ -149,7 +149,7 @@ runs:
         gate_exit=$?
         set -e
         if [ "${gate_exit}" -eq 1 ]; then
-          echo "::error title=Dependency audit failed::A fixable HIGH/CRITICAL advisory, a scanner report that could not be read, or an expired or stale entry in .github/scripts/audit_exceptions.json. This step's log names which; the job summary has the full report and the version bumps."
+          echo "::error title=Dependency audit failed::A fixable HIGH/CRITICAL advisory, a scanner report that could not be read, or an expired or stale entry in .github/scripts/audit_exceptions.json. This step's log names which, and the pyproject.toml floor to raise for one in the lowest versions the ranges allow; the job summary has the full report and the version bumps."
         elif [ "${gate_exit}" -eq 2 ]; then
           echo "::error title=Dependency audit failed::.github/scripts/audit_exceptions.json cannot be used, so it accepted no advisory. This step's log says why."
         elif [ "${gate_exit}" -ne 0 ]; then

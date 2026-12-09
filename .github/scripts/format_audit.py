@@ -59,6 +59,12 @@ TREE_PYTHONS = {
     "docs-locked": "3.14",
 }
 
+# The trees audit-deps.sh resolves at the lowest versions the runtime ranges in pyproject.toml
+# allow (`--resolution lowest-direct`). Dependabot's uv updates move uv.lock but never raise a
+# `>=` floor (PER-20598), so an advisory found in one of these trees stays reachable for
+# users until someone raises a floor by hand, and every output says which.
+FLOOR_TREES = frozenset({"runtime-floor", "runtime-floor-pydantic-v2"})
+
 EXCEPTION_FIELDS = ("id", "package", "installed", "python", "reason", "ticket", "expires")
 _TICKET = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 
@@ -130,6 +136,21 @@ class Finding:
         report; it just does not gate.
         """
         return self.severity in BLOCKING_SEVERITIES and self.fixed != NO_FIX
+
+    @property
+    def floor_fix(self) -> str | None:
+        """The floor to raise in pyproject.toml, when a tree of its lowest versions has this.
+
+        None when no such tree reported it. Those trees hold each direct dependency at its
+        floor and resolve the rest as usual, so the vulnerable version is either a direct
+        dependency's floor or one that such a floor holds back.
+        """
+        if not any(tree_of(source) in FLOOR_TREES for source in self.sources):
+            return None
+        return (
+            f"Raise {self.package}'s floor in pyproject.toml to {self.fixed} or later, or, if "
+            f"{self.package} is not a direct dependency, the floor of the one that requires it."
+        )
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -531,11 +552,13 @@ def render_annotations(findings: list[Finding]) -> str:
     for finding in findings:
         if not finding.blocking:
             continue
-        title = _annotation_escape(f"{finding.severity}: {finding.id} in {finding.package}")
-        body = _annotation_escape(
-            f"{finding.package} {finding.installed} -- fixed in {finding.fixed}. {finding.title}"
-        )
-        lines.append(f"::error title={title}::{body}")
+        title = f"{finding.severity}: {finding.id} in {finding.package}"
+        body = f"{finding.package} {finding.installed} -- fixed in {finding.fixed}. {finding.title}"
+        # First, so the length limit cuts the advisory's text and not what to do.
+        if finding.floor_fix:
+            title += ", at a version pyproject.toml allows"
+            body = f"{finding.floor_fix} {body}"
+        lines.append(f"::error title={_annotation_escape(title)}::{_annotation_escape(body)}")
     return "\n".join(lines)
 
 
@@ -654,9 +677,12 @@ def _slack_body(
         # Highest fix target across the group -- upgrading to anything lower
         # would leave part of the group unresolved.
         targets = sorted({f.fixed for f in group if f.fixed != NO_FIX})
-        target = (
-            f" — upgrade to `{_slack_escape(targets[-1])}`" if targets else " — no fix available"
+        verb = (
+            "raise its floor in pyproject.toml to"
+            if any(f.blocking and f.floor_fix for f in group)
+            else "upgrade to"
         )
+        target = f" — {verb} `{_slack_escape(targets[-1])}`" if targets else " — no fix available"
         installed = _slack_escape(worst.installed)
         lines.append(
             f">• `{_slack_escape(package)}` {installed} — "
@@ -740,6 +766,27 @@ def _render_accepted(accepted: list[AuditException]) -> list[str]:
             f"({_md_cell(entry.ticket)}). Found by: {trees}."
         )
         out.append(f"  Reason: {_truncate(entry.reason, 600).replace('`', chr(39))}")
+    out.append("")
+    return out
+
+
+def _render_floors(blockers: list[Finding]) -> list[str]:
+    """List the floors to raise for the blocking advisories in the lowest-version trees."""
+    floors = [finding for finding in blockers if finding.floor_fix]
+    if not floors:
+        return []
+    headline = (
+        "**Floors to raise.** The lowest versions `pyproject.toml` allows include these. "
+        "Dependabot's uv updates move `uv.lock` but never raise a `>=` floor, so only a "
+        "floor raised by hand keeps them from users:"
+    )
+    out = [headline, ""]
+    out.extend(
+        f"- `{_md_cell(finding.package)}` ({_md_cell(finding.id)}): raise its floor in "
+        f"`pyproject.toml` to `{_md_cell(finding.fixed)}` or later, or, if it is not a direct "
+        "dependency, the floor of the one that requires it."
+        for finding in floors
+    )
     out.append("")
     return out
 
@@ -865,6 +912,7 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
         "resolved version does not close the hole."
     )
     out.append("")
+    out.extend(_render_floors(blockers))
     out.append(
         "This audit resolves without the 7-day publish-age cooldown (`exclude-newer`) in "
         "`[tool.uv]`, but `uv lock` applies it. If `uv lock` says the fixed version was "
@@ -925,6 +973,11 @@ def gate(
             f"{finding.installed} -> {finding.fixed}",
             file=sys.stderr,
         )
+        if finding.floor_fix:
+            print(
+                f"  The lowest versions pyproject.toml allows include it. {finding.floor_fix}",
+                file=sys.stderr,
+            )
     for entry in accepted:
         print(
             f"accepted: {entry.severity} {entry.describe()} until "

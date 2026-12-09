@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from format_audit import (  # noqa: E402 - importable only once sys.path has its directory
     EXCEPTIONS_FILE,
+    FLOOR_TREES,
     MARKER,
     TREE_PYTHONS,
     AuditException,
@@ -392,6 +393,112 @@ def test_fix_instructions_cover_a_fix_uv_lock_still_filters_out() -> None:
         [Finding("CVE-1", "pkg", "1.0", "HIGH", "2.0", "t", "", "trivy")], [], "", blocking=True
     )
     assert "exclude-newer-package = { <package> = false }" in out
+
+
+# --- advisories in the lowest versions the ranges allow (PER-20598) -----------
+
+
+def floor_finding(source: str = "trivy:runtime-floor") -> Finding:
+    return Finding("CVE-1", "multidict", "6.7.0", "HIGH", "7.2.1", "t", "", source)
+
+
+FLOOR_FIX = (
+    "Raise multidict's floor in pyproject.toml to 7.2.1 or later, or, if multidict is not a "
+    "direct dependency, the floor of the one that requires it."
+)
+
+
+@pytest.mark.parametrize("tree", sorted(FLOOR_TREES))
+def test_a_finding_in_a_floor_tree_says_which_floor_to_raise(tree: str) -> None:
+    assert floor_finding(f"trivy:{tree}").floor_fix == FLOOR_FIX
+
+
+@pytest.mark.parametrize(
+    "source", ["trivy:runtime-ceiling", "trivy:dev-ceiling", "trivy:docs-locked", "trivy"]
+)
+def test_a_finding_outside_the_floor_trees_names_no_floor(source: str) -> None:
+    assert floor_finding(source).floor_fix is None
+
+
+def test_a_finding_merged_from_a_floor_tree_keeps_its_floor_fix() -> None:
+    ceiling = Finding(
+        "CVE-1", "multidict", "7.0.0", "HIGH", "7.2.1", "t", "", "trivy:runtime-ceiling"
+    )
+
+    (merged,) = merge([[ceiling], [floor_finding()]])
+
+    assert merged.floor_fix == FLOOR_FIX
+
+
+def test_the_floor_fix_reaches_the_annotation_ahead_of_the_advisory_text() -> None:
+    finding = floor_finding()
+    finding.title = "x" * 300
+
+    (line,) = render_annotations([finding]).splitlines()
+
+    title, _, body = line.removeprefix("::error title=").partition("::")
+    assert title == "HIGH: CVE-1 in multidict, at a version pyproject.toml allows"
+    assert body.startswith(FLOOR_FIX)
+    assert render_annotations([floor_finding("trivy:runtime-ceiling")]).startswith(
+        "::error title=HIGH: CVE-1 in multidict::multidict 6.7.0"
+    )
+
+
+def test_the_report_and_slack_list_the_floors_to_raise() -> None:
+    findings = [
+        floor_finding(),
+        Finding("CVE-2", "jinja2", "2.10", "HIGH", "2.10.1", "t", "", "trivy:dev-ceiling"),
+    ]
+
+    report = render(findings, [], "", blocking=True)
+    slack = render_slack(findings, [], "", "permit-python")
+
+    assert "**Floors to raise.**" in report
+    floors = [line for line in report.splitlines() if line.startswith("- `")]
+    expected = (
+        "- `multidict` (CVE-1): raise its floor in `pyproject.toml` to `7.2.1` or later, or, if "
+        "it is not a direct dependency, the floor of the one that requires it."
+    )
+    assert floors == [expected]
+    multidict = ">• `multidict` 6.7.0 — 1 advisory (HIGH worst) — "
+    assert f"{multidict}raise its floor in pyproject.toml to `7.2.1`" in slack.splitlines()
+    assert ">• `jinja2` 2.10 — 1 advisory (HIGH worst) — upgrade to `2.10.1`" in slack
+
+
+def test_a_report_without_floor_findings_lists_no_floors() -> None:
+    finding = Finding("CVE-2", "jinja2", "2.10", "HIGH", "2.10.1", "t", "", "trivy:runtime-ceiling")
+    unfixable = floor_finding()
+    unfixable.fixed = "none available"
+
+    assert "Floors to raise" not in render([finding, unfixable], [], "", blocking=True)
+
+
+def test_the_gate_names_the_floor_to_raise(tmp_path: Path) -> None:
+    floor = tmp_path / "floor.json"
+    floor.write_text(json.dumps(trivy_report(vuln())))
+    ceiling = tmp_path / "ceiling.json"
+    ceiling.write_text(json.dumps(clean_report()))
+
+    result = run(f"runtime-ceiling={ceiling}", f"runtime-floor={floor}", "--gate")
+
+    assert result.returncode == 1
+    floor_fix = (
+        "  The lowest versions pyproject.toml allows include it. Raise aiohttp's floor in "
+        "pyproject.toml to 3.14.3 or later, or, if aiohttp is not a direct dependency, the "
+        "floor of the one that requires it."
+    )
+    assert result.stderr.splitlines()[:2] == [
+        "HIGH CVE-2026-69244 aiohttp 3.12.14 -> 3.14.3",
+        floor_fix,
+    ]
+
+
+def test_the_floor_trees_are_the_ones_audit_deps_resolves_at_the_lowest_versions() -> None:
+    script = AUDIT_DEPS.read_text()
+    lowest = re.findall(r'^compile_tree (\S+) "\$\{\w+\}" "lowest-direct"', script, re.MULTILINE)
+
+    assert set(lowest) == FLOOR_TREES
+    assert set(TREE_PYTHONS) >= FLOOR_TREES
 
 
 def test_gate_exits_1_on_fixable_high(tmp_path: Path) -> None:
@@ -860,7 +967,11 @@ def test_an_expired_entry_accepts_nothing_and_fails_the_gate(tmp_path: Path) -> 
     assert "### Accepted advisories" not in report.stdout
 
     annotations = run(*specs, "--annotations", exceptions=expired)
-    assert "::error title=HIGH: CVE-2026-114605 in dnspython::" in annotations.stdout
+    # Every tree has it, the lowest-version trees included.
+    assert (
+        "::error title=HIGH: CVE-2026-114605 in dnspython, at a version pyproject.toml allows::"
+        in annotations.stdout
+    )
     assert "::error title=Audit exception list::" in annotations.stdout
     assert "::warning" not in annotations.stdout
 
