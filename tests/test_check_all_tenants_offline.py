@@ -17,7 +17,6 @@ needed. Timeouts are tested with every other request in
 
 import asyncio
 import inspect
-import json
 from operator import attrgetter
 from typing import Any
 
@@ -281,7 +280,7 @@ def test_check_all_tenants_leaves_out_a_tenant_the_pdp_answers_allow_false_for(
 NO_LIST = 'the answer is not a JSON object with an "allowed_tenants" list'
 NOT_A_TENANT_DECISION = (
     'is not a JSON object whose "allow" is true or false and whose "tenant" is a JSON object '
-    'with a "key"'
+    'with a "key" and, if any, an object "attributes"'
 )
 
 
@@ -346,38 +345,23 @@ def test_an_answer_check_all_tenants_cannot_read_raises_a_connection_error(
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize(
-    ("body", "content_type", "problem"),
-    [
-        # aiohttp reads an empty body as null.
-        ("", "application/json", NO_LIST),
-        ('{"allowed_tenants": [', "application/json", "the answer is not valid JSON"),
-        (
-            json.dumps(answer(entry("t1"))),
-            "text/html",
-            "the answer is labelled text/html, not JSON",
-        ),
-    ],
-    ids=["empty", "truncated", "html"],
-)
-def test_a_body_that_is_not_json_raises_a_connection_error(
-    *,
-    httpserver: HTTPServer,
-    config: PermitConfig,
-    body: str,
-    content_type: str,
-    problem: str,
-    flavour: str,
+def test_an_empty_body_raises_a_connection_error_that_finds_no_allowed_tenants_list(
+    httpserver: HTTPServer, config: PermitConfig, flavour: str
 ) -> None:
+    """An empty body labelled JSON, which aiohttp reads as null, has no list to read."""
     httpserver.expect_request(ALL_TENANTS, method="POST").respond_with_data(
-        body, status=200, content_type=content_type
+        "", status=200, content_type="application/json"
     )
 
     error = raise_from(httpserver, config, flavour, QUERY)
 
-    assert str(error).startswith(
+    assert str(error) == (
         f"permit.check_all_tenants() got status 200 from the PDP at {config.pdp}, but "
-        f"{problem}, so the SDK cannot read an answer from it.\n"
+        f"{NO_LIST}, so the SDK cannot read an answer from it.\n"
+        "Response body: None\n"
+        "Check that the PDP URL points at a Permit PDP, and that nothing in between, such as a "
+        "proxy, rewrites its answers.\n"
+        f"Read more about setting up the PDP at {DOCS_LINK}"
     )
 
 

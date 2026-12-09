@@ -475,7 +475,9 @@ class Permit:
         Returns:
             The tenants in which the PDP answered that the user is authorized, each with its
                 key and attributes, in the order the PDP lists them. Empty when the user is
-                authorized in none.
+                authorized in none. A PDP whose policy has not loaded yet, or that cannot read
+                its policy engine's answer, answers an empty list too, as ``check()`` answers
+                False then.
 
         Raises:
             PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any

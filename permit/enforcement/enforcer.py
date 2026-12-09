@@ -68,7 +68,8 @@ _MAX_RESOURCE_STRING_PARTS = 2
 
 _DECISION = 'a JSON object whose "allow" is true or false'
 _TENANT_DECISION = (
-    'a JSON object whose "allow" is true or false and whose "tenant" is a JSON object with a "key"'
+    'a JSON object whose "allow" is true or false and whose "tenant" is a JSON object with a "key" '
+    'and, if any, an object "attributes"'
 )
 
 # Where the error for a 200 answer the SDK cannot read sends the operator to look.
@@ -432,7 +433,7 @@ class Enforcer:
         context = context or {}
 
         normalized_resource: ResourceInput = self._normalize_resource(
-            self._resource_from_string(resource)
+            self._resource_from_string(resource, "permit.authorized_users()")
             if isinstance(resource, str)
             else ResourceInput(**resource)
         )
@@ -584,7 +585,7 @@ class Enforcer:
                 else UserInput(**check["user"])
             )
             normalized_resource: ResourceInput = self._normalize_resource(
-                self._resource_from_string(check["resource"])
+                self._resource_from_string(check["resource"], "permit.bulk_check()")
                 if isinstance(check["resource"], str)
                 else ResourceInput(**check["resource"])
             )
@@ -707,7 +708,7 @@ class Enforcer:
             ```
         """
         normalized_user, normalized_resource, body = self._decision_query(
-            user, action, resource, context
+            user, action, resource, context, method="permit.check()"
         )
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
@@ -926,7 +927,9 @@ class Enforcer:
         Returns:
             The tenants in which the PDP answered that the user is authorized, each with its
                 key and attributes, in the order the PDP lists them. Empty when the user is
-                authorized in none.
+                authorized in none. A PDP whose policy has not loaded yet, or that cannot read
+                its policy engine's answer, answers an empty list too, as ``check()`` answers
+                False then.
 
         Raises:
             PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
@@ -946,7 +949,9 @@ class Enforcer:
             await permit.check_all_tenants("alice", "read", "document:readme")
             ```
         """
-        body = self._decision_query(user, action, resource, context).body
+        body = self._decision_query(
+            user, action, resource, context, method="permit.check_all_tenants()"
+        ).body
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
         try:
@@ -1290,8 +1295,8 @@ class Enforcer:
 
         Raises:
             PermitConnectionError: If the answer has no ``allowed_tenants`` list, or an entry
-                is not a JSON object with a boolean ``allow`` and a tenant with a key. No
-                tenant of the call is returned then.
+                is not a JSON object with a boolean ``allow`` and a tenant with a key and, if
+                any, object attributes. No tenant of the call is returned then.
         """
         entries = answer.get("allowed_tenants") if isinstance(answer, dict) else None
         if not isinstance(entries, list):
@@ -1316,16 +1321,23 @@ class Enforcer:
         return tenants
 
     def _decision_query(
-        self, user: User, action: Action, resource: Resource, context: Context | None
+        self,
+        user: User,
+        action: Action,
+        resource: Resource,
+        context: Context | None,
+        *,
+        method: str,
     ) -> _DecisionQuery:
         """The query of the ``check()`` decision on ``user``, ``action`` and ``resource``.
 
         The user and the resource are normalized as ``check()`` sends them, and ``context`` is
-        merged over the context store's base context.
+        merged over the context store's base context. ``method``, the public method called,
+        is named in the error for an invalid resource string.
         """
         normalized_user = UserInput(key=user) if isinstance(user, str) else UserInput(**user)
         normalized_resource = self._normalize_resource(
-            self._resource_from_string(resource)
+            self._resource_from_string(resource, method)
             if isinstance(resource, str)
             else ResourceInput(**resource)
         )
@@ -1367,10 +1379,16 @@ class Enforcer:
         return resource_repr
 
     @staticmethod
-    def _resource_from_string(resource: str) -> ResourceInput:
+    def _resource_from_string(resource: str, method: str) -> ResourceInput:
+        """The resource a ``"type"`` or ``"type:key"`` string names.
+
+        Raises:
+            ValueError: If ``resource`` has more parts than that. The error names ``method``,
+                the public method it was given to.
+        """
         parts = resource.split(RESOURCE_DELIMITER)
-        if len(parts) < 1 or len(parts) > _MAX_RESOURCE_STRING_PARTS:
-            msg = f"permit.check() got invalid resource string: {resource}"
+        if len(parts) > _MAX_RESOURCE_STRING_PARTS:
+            msg = f"{method} got invalid resource string: {resource}"
             raise ValueError(msg)
         return ResourceInput(type=parts[0], key=(parts[1] if len(parts) > 1 else None))
 

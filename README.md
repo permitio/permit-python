@@ -265,10 +265,12 @@ tenants = await permit.check_all_tenants("alice", "read", "document")
 The PDP makes the `check()` decision in each tenant in turn, so a tenant in the resource is
 ignored. It reads each decision as `check()` does: an entry whose `allow` is false is left
 out, and an answer it cannot read raises `PermitConnectionError` rather than returning part of
-the list, or an empty one. Only the container PDP serves this query: the cloud PDP answers
-404, which the SDK raises as a `PermitConnectionError` that says so. On the cloud PDP,
-`get_user_permissions()` with no `tenants` filter lists the user's permissions in every
-tenant instead. The blocking client has the same method.
+the list, or an empty one. A PDP whose policy has not loaded yet, or that cannot read its
+policy engine's answer, answers an empty list itself, as `check()` returns False then. Only the
+container PDP serves this query: the cloud PDP answers 404, which the SDK raises as a
+`PermitConnectionError` that says so. On the cloud PDP, `get_user_permissions()` with no
+`tenants` filter lists the user's permissions in every tenant instead. The blocking client has
+the same method.
 
 ## Keys and ids
 
