@@ -708,7 +708,6 @@ def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
 
     for affected in ("6.7.0", "6.8.0", "6.9.0"):
         assert not specifier.contains(affected), affected
-    assert specifier.contains("6.9.1")
 
 
 def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None:

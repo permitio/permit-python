@@ -1243,7 +1243,7 @@ pydantic-v2 = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.5,<4" },
     { name = "loguru", specifier = ">=0.8.0,<1" },
-    { name = "multidict", specifier = ">=6.9.1,<8" },
+    { name = "multidict", specifier = ">=7.2.1,<8" },
     { name = "pydantic", extras = ["email"], marker = "python_full_version < '3.13'", specifier = ">=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1" },
     { name = "pydantic", extras = ["email"], marker = "python_full_version == '3.13.*'", specifier = ">=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*" },
     { name = "pydantic", extras = ["email"], marker = "python_full_version >= '3.14'", specifier = ">=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*" },

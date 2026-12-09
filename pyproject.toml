@@ -39,11 +39,14 @@ dependencies = [
     # is 3.14.5, the release Dependabot proposed.
     "aiohttp>=3.14.5,<4",
     # Imported directly (permit/exceptions.py, permit/api/base.py). aiohttp requires it
-    # too, from 4.5; aiohttp 3.14.5 allows up to <8, so the <7 cap keeps multidict at 6.x
-    # until permit is tested on 7. The floor is 6.9.1, the release Dependabot proposed:
-    # 6.7.0 to 6.9.0 are affected by CVE-2026-104874, a reference leak in the items-view
-    # union and subtraction, and 6.9.1 has wheels for every supported Python.
-    "multidict>=6.9.1,<8",
+    # too, from 4.5; aiohttp 3.14.5 allows up to <8, and the same <8 cap keeps multidict
+    # at 7.x until permit is tested on 8. The floor is 7.2.1, the release Dependabot
+    # proposed, which has wheels for every supported Python. It also keeps out 6.7.0 to
+    # 6.9.0, affected by CVE-2026-104874, a reference leak in the items-view union and
+    # subtraction. multidict 7 changes nothing permit relies on: 7.0 makes istr final,
+    # 7.1 makes keys() and iteration yield each key once (items() still yields every
+    # pair), and 7.2 drops Python 3.10.
+    "multidict>=7.2.1,<8",
     # 0.7.3 has CVE-2026-120217, a ReDoS in its colour-markup parser, fixed in 0.8.0.
     # Releases before 0.7.3 also warn on `import loguru` under Python 3.14: they call
     # asyncio.iscoroutinefunction, which 3.16 removes. 0.8.0 adds the UTC offset to the

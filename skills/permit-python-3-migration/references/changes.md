@@ -98,10 +98,16 @@ items-view union and subtraction. And it declares yarl, which it imports directl
 `yarl>=1.25.1,<2`. aiohttp 3.14.4 and later already require yarl 1.25.1, so the yarl floor adds
 no limit beyond the aiohttp floor.
 
-The scanner checks pins against the floors of the newest 3.x release, so it reports an aiohttp
-pin that allows nothing from 3.14.5 up, a loguru pin that allows nothing from 0.8.0 up, a
-typing-extensions pin that allows nothing from 4.16.0 up, a multidict pin that allows nothing
-from 6.9.1 up, and a yarl pin that allows nothing from 1.25.1 up.
+Releases after 3.1.0 require `multidict>=7.2.1,<8`, the release they are tested on, so a project
+whose multidict pin allows nothing from 7.2.1 up, a `<7` cap included, does not get them.
+multidict 7 is a new major: it makes `istr` final, and `keys()` and iteration over a multidict
+yield each key once, while `items()` and `len()` still count every pair. A project that imports
+multidict itself checks those uses when it raises the pin.
+
+The scanner checks pins against the newest floors, so it reports an aiohttp pin that allows
+nothing from 3.14.5 up, a loguru pin that allows nothing from 0.8.0 up, a typing-extensions pin
+that allows nothing from 4.16.0 up, a multidict pin that allows nothing from 7.2.1 up, and a
+yarl pin that allows nothing from 1.25.1 up.
 
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic

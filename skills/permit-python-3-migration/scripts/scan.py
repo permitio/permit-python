@@ -233,15 +233,16 @@ IMPORT_IGNORE_CODES = {
 Version = Tuple[int, ...]
 Bound = Tuple[str, Version]
 
-# Allowed version ranges in the newest permit 3.x release, as [low, high) pairs; None is open.
+# Allowed version ranges under the newest permit 3.x floors, as [low, high) pairs; None is open.
 # permit 3.1.0 raised the floors of aiohttp (3.14.3 to 3.14.5), loguru (0.7.3 to 0.8.0),
-# typing-extensions (4.14.0 to 4.16.0) and multidict (4.5 to 6.9.1), and declared yarl from
-# 1.25.1, which aiohttp 3.14.4 and later already require.
+# typing-extensions (4.14.0 to 4.16.0) and multidict (4.5 to 6.9.1, below 7), and declared yarl
+# from 1.25.1, which aiohttp 3.14.4 and later already require. Releases after 3.1.0 raise
+# multidict to 7.2.1, below 8.
 FLOORS: Dict[str, List[Tuple[Optional[Version], Optional[Version]]]] = {
     "aiohttp": [((3, 14, 5), (4,))],
     "typing-extensions": [((4, 16, 0), (5,))],
     "loguru": [((0, 8, 0), (1,))],
-    "multidict": [((6, 9, 1), (7,))],
+    "multidict": [((7, 2, 1), (8,))],
     "yarl": [((1, 25, 1), (2,))],
     "pydantic": [((1, 10, 18), (2,)), ((2, 4, 2), None)],
 }
@@ -249,7 +250,7 @@ FLOOR_TEXT = {
     "aiohttp": "aiohttp>=3.14.5,<4",
     "typing-extensions": "typing-extensions>=4.16.0,<5",
     "loguru": "loguru>=0.8.0,<1",
-    "multidict": "multidict>=6.9.1,<7",
+    "multidict": "multidict>=7.2.1,<8",
     "yarl": "yarl>=1.25.1,<2",
     "pydantic": (
         "pydantic>=1.10.18,<2 or >=2.4.2 (>=2.8.0 on Python 3.13; >=1.10.25,<2 or >=2.13 on 3.14)"

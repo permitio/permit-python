@@ -930,8 +930,8 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             "requirements.txt",
             """
             permit>=3.0.0,<4
-            multidict==6.8.0
-            multidict>=6.9.1
+            multidict>=6.9.1,<7
+            multidict>=7.2.1
             yarl<1.25
             yarl>=1.25.1,<2
             """,
@@ -944,7 +944,7 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             [project]
             dependencies = [
                 "permit>=3.0.0,<4",
-                "multidict==6.8.0",
+                "multidict==7.2.0",
                 "multidict>=6.9.1",
                 "yarl<1.25",
             ]
