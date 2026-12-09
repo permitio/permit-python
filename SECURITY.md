@@ -24,10 +24,10 @@ Fixes are released for the latest minor version only.
 
 | Version | Supported |
 | ------- | --------- |
-| 3.1.x   | Yes       |
-| < 3.1   | No        |
+| 3.2.x   | Yes       |
+| < 3.2   | No        |
 
-permit 3.1 requires Python 3.11 or later. On Python 3.10, pip installs 3.0.1, which gets no
+permit 3.2 requires Python 3.11 or later. On Python 3.10, pip installs 3.0.1, which gets no
 fixes. To move from 2.x, see the [migration guide][migration]. Until you can, its
 [Staying on 2.x for now][staying-on-2x] section says how to clear the dependency advisories
 that 3.0.0 fixes.
