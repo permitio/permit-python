@@ -99,7 +99,6 @@ celerybeat.pid
 *.sage.py
 
 # Environments
-.env
 .venv
 env/
 venv/
@@ -133,3 +132,14 @@ dmypy.json
 
 # local SDK test harness (developer tool, never committed, never run in CI)
 harness/
+
+# Credentials: .env files, keys, certificates and Terraform state never belong in
+# the repository. A .env.example, if one is added, holds placeholders only.
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfstate*
+credentials*

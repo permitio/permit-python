@@ -1,0 +1,32 @@
+# gitleaks reads this file from the repository root: the gitleaks hook in
+# .pre-commit-config.yaml on every commit, and `gitleaks git` run by hand over the
+# history. It keeps every default rule and adds one for Permit API keys, which
+# neither those rules nor GitHub secret scanning detect. Reviewed findings in old
+# commits are listed by fingerprint in .gitleaksignore.
+
+[extend]
+useDefault = true
+
+# A Permit API key is `permit_key_` and 86 base62 characters, 97 in all. The floor
+# of 20 also catches a key cut short.
+[[rules]]
+id = "permit-api-key"
+description = "Permit.io API key"
+regex = '''permit_key_[A-Za-z0-9]{20,}'''
+keywords = ["permit_key_"]
+
+[[rules.allowlists]]
+description = "Made-up keys in tests"
+regexes = [
+  # The scratch environment's key in the PDP log step's tests.
+  '''^permit_key_TheScratchEnvironmentKey$''',
+]
+
+[[allowlists]]
+description = "Made-up values in tests"
+targetRules = ["generic-api-key"]
+regexes = [
+  # The value the redaction tests of tests/test_pdp_answers_offline.py and
+  # tests/test_unreadable_answers_offline.py expect the SDK to hide.
+  '''^Zq7Xv9Kp2Lm4Nb6Wc8Rt0Ys3Hd5Jf1$''',
+]

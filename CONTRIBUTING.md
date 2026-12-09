@@ -11,7 +11,7 @@ the 7-day `exclude-newer` cooldown, which produces a different `uv.lock`.
 
 ```sh
 uv sync                      # .venv with the SDK and the dev tools, exactly as locked in uv.lock
-uv run prek install          # lint, format, type-check and uv.lock checks on every commit
+uv run prek install          # lint, format, type-check, uv.lock and secret checks on every commit
 ```
 
 The hooks are defined in `.pre-commit-config.yaml` and run by [prek](https://github.com/j178/prek),
@@ -33,6 +33,26 @@ hook on every file, as CI does:
 ```sh
 uv run prek run --all-files
 ```
+
+Five more hooks check for secrets, the workflows and the shell scripts, each from its own
+repository at the commit `.pre-commit-config.yaml` pins:
+
+- **gitleaks** scans the staged changes for secrets with `.gitleaks.toml`: gitleaks's default
+  rules plus `permit-api-key`, since GitHub's secret scanning does not detect Permit API keys.
+  It scans only what is staged, so `prek run --all-files` with nothing staged checks nothing.
+  To scan the whole history, run `gitleaks git --redact` (gitleaks 8.30.1 or later). gitleaks
+  reads the output of `git log`, so if your git config sets `format.pretty`, run it as
+  `GIT_CONFIG_GLOBAL=/dev/null gitleaks git --redact`: otherwise it reads no commit ids and
+  the fingerprints in `.gitleaksignore` match nothing. That file lists the reviewed findings in
+  old commits, each under a comment saying why. A secret in a new commit is never listed
+  there: remove it from the change, and revoke it where it was issued.
+- **actionlint** and **zizmor** check the workflows and local actions. The hook runs zizmor
+  offline; the `Workflow Hardening` job runs its online audits too. actionlint shellchecks each
+  `run:` block only when `shellcheck` is on `PATH`, as it is on GitHub's runners.
+- **shellcheck** and **shfmt** (`-i 2`, a two-space indent) lint and format the shell scripts.
+
+gitleaks and actionlint build from source with Go, which prek downloads when it is not
+installed.
 
 The same checks one tool at a time:
 
@@ -340,6 +360,9 @@ Until the `main` ruleset requires `CI` alone, it requires the check names of six
 `Dependency Audit`, `Audit Script Tests` and `Workflow Hardening`. Do not rename those jobs
 until then: GitHub leaves a required check that never reports pending, which blocks every
 pull request.
+
+`.github/CODEOWNERS` makes the `@permitio/r-d` team the owner of every file, so GitHub asks
+that team to review every pull request.
 
 To add a job to `test.yml`, do one of these in the same change:
 

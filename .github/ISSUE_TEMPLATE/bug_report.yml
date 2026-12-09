@@ -1,0 +1,79 @@
+name: Bug report
+description: The SDK does something it should not, or fails to do what it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Security issues go through private reporting, not here: see SECURITY.md. Leave API
+        keys, tokens and other secrets out of everything you paste below.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: The smallest code that shows it, with the settings that matter.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and tracebacks
+      description: The full traceback, and the SDK's log output if it helps.
+      render: text
+  - type: input
+    id: permit-version
+    attributes:
+      label: permit version
+      placeholder: "3.1.0"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      placeholder: "3.13.1"
+    validations:
+      required: true
+  - type: input
+    id: pydantic-version
+    attributes:
+      label: pydantic version
+      placeholder: "2.12.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      options:
+        - async (permit.Permit)
+        - blocking (permit.sync.Permit)
+        - both
+    validations:
+      required: true
+  - type: dropdown
+    id: pdp
+    attributes:
+      label: PDP
+      description: Which PDP the SDK sends its authorization checks to.
+      options:
+        - container PDP
+        - cloud PDP
+        - not relevant
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-secrets
+    attributes:
+      label: Secrets
+      options:
+        - label: This issue holds no API key, token or other secret.
+          required: true

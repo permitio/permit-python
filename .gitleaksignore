@@ -1,0 +1,29 @@
+# Reviewed gitleaks findings in old commits, one fingerprint per line
+# (commit:file:rule:line, as `gitleaks git` prints it), each group under a comment
+# that says why it is listed. A fingerprint names one commit, so it never hides a
+# secret committed later. Never list a secret here to get a commit through: remove
+# it, and revoke it where it was issued.
+
+# Three Permit API keys in tests/api/conftest.py, committed in 2022 and removed in
+# 2023. PER-20662 tracks checking them against real keys.
+97e47a8eaea0c791c2d6327446b98f2455188a47:tests/api/conftest.py:permit-api-key:11
+ad7fc392a3fb49f39aab61874a618a10991848ef:tests/api/conftest.py:permit-api-key:11
+a10da901386116d3a6aeb9dd09c6f3bc803a2f53:tests/api/conftest.py:permit-api-key:13
+
+# A Codecov upload token in .github/workflows/test.yml, committed in 2022 and
+# removed in 2024. PER-20662 asks for it to be regenerated.
+f751b553246d57af1a1a8ad07cdd56508f76a707:.github/workflows/test.yml:generic-api-key:33
+
+# Not secrets: the placeholder text `<org level api key>` in a comment of a
+# workflow deleted since.
+83dbd231c388da11ac563aa77437cdcd592bdf66:.github/workflows/sdk-publish.yml:generic-api-key:26
+
+# Not secrets: the user key "valid-key-123" in a test file deleted since.
+9174f43c924fad338223cf57240b28eb4ff890ef:tests/test_user_invite_approve_simple.py:generic-api-key:42
+9174f43c924fad338223cf57240b28eb4ff890ef:tests/test_user_invite_approve_simple.py:generic-api-key:52
+1cce4647de9fa84e65fce1ea2490a469c8259ef0:tests/test_user_invite_approve_simple.py:generic-api-key:43
+1cce4647de9fa84e65fce1ea2490a469c8259ef0:tests/test_user_invite_approve_simple.py:generic-api-key:47
+1cce4647de9fa84e65fce1ea2490a469c8259ef0:tests/test_user_invite_approve_simple.py:generic-api-key:56
+07c3e1fb76283f08a4c47cb78253bdd95567262e:tests/test_user_invite_approve_simple.py:generic-api-key:44
+07c3e1fb76283f08a4c47cb78253bdd95567262e:tests/test_user_invite_approve_simple.py:generic-api-key:47
+07c3e1fb76283f08a4c47cb78253bdd95567262e:tests/test_user_invite_approve_simple.py:generic-api-key:54

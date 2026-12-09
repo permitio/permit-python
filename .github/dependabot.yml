@@ -64,6 +64,11 @@ updates:
         update-types: ["minor", "patch"]
       minor-and-patch:
         update-types: ["minor", "patch"]
+      # Security updates, which the groups above do not take (they apply to
+      # version updates only), in one pull request rather than one per package.
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
     ignore:
       # pydantic is updated by hand, for every update type. The SDK supports
       # both majors on purpose (permit/utils/pydantic_version.py), and
@@ -92,12 +97,15 @@ updates:
       # raised the bound past it would make release builds download uv_build
       # from PyPI instead, around the checksum-verified binary, and nothing
       # would fail.
+      #
+      # Removal gate: drop this entry once a pull request that moves the bound
+      # past the pinned uv fails CI. One way: build the dist, on pull requests
+      # and in the release, with the pinned uv and `uv build --offline`, which
+      # fails when the bound excludes that uv instead of downloading uv_build.
       - dependency-name: "uv_build"
     commit-message:
       prefix: "deps"
       prefix-development: "deps-dev"
-    labels:
-      - "dependencies"
 
   # Hook revisions in .pre-commit-config.yaml. The ecosystem is named after
   # pre-commit, but Dependabot only reads and rewrites that file, so it works
@@ -117,10 +125,11 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
     commit-message:
       prefix: "deps"
-    labels:
-      - "dependencies"
 
   # GitHub Actions versions: "/" covers .github/workflows, and the local
   # composite actions under .github/actions need their own entry.
@@ -139,8 +148,9 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
     commit-message:
       prefix: "deps"
       prefix-development: "deps-dev"
-    labels:
-      - "dependencies"
