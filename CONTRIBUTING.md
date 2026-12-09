@@ -46,8 +46,9 @@ repository at the commit `.pre-commit-config.yaml` pins:
   the fingerprints in `.gitleaksignore` match nothing. That file lists the reviewed findings in
   old commits, each under a comment saying why. A secret in a new commit is never listed
   there: remove it from the change, and revoke it where it was issued.
-- **actionlint** and **zizmor** check the workflows and local actions. The hook runs zizmor
-  offline; the `Workflow Hardening` job runs its online audits too. actionlint shellchecks each
+- **actionlint** checks the workflows; **zizmor** checks the workflows, the local actions,
+  `.github/dependabot.yml` and `.pre-commit-config.yaml`. The hook runs zizmor offline; the
+  `Workflow Hardening` job runs its online audits too. actionlint shellchecks each
   `run:` block only when `shellcheck` is on `PATH`, as it is on GitHub's runners.
 - **shellcheck** and **shfmt** (`-i 2`, a two-space indent) lint and format the shell scripts.
 

@@ -121,8 +121,9 @@ repos:
     hooks:
       - id: gitleaks
 
-  # The workflows and local actions. Workflow Hardening in test.yml runs both as
-  # well, with zizmor's online audits; the hook runs zizmor offline, so its result
+  # actionlint checks the workflows; zizmor checks the workflows, the local
+  # actions, dependabot.yml and this file. Workflow Hardening in test.yml runs both
+  # as well, with zizmor's online audits; the hook runs zizmor offline, so its result
   # does not depend on a token or the network. actionlint shellchecks each `run:`
   # block when shellcheck is on PATH, as it is on GitHub's runners.
   - repo: https://github.com/rhysd/actionlint
