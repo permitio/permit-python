@@ -26,6 +26,8 @@ jobs:
   audit:
     name: Dependency Audit
     runs-on: ubuntu-24.04
+    # Under a minute, Trivy's database download included.
+    timeout-minutes: 15
     # Read-only ON PURPOSE: `uv pip compile` builds an sdist to read its
     # metadata for any dependency without a wheel, which runs that package's
     # setup.py on the runner (see the audit job in test.yml).
@@ -52,6 +54,8 @@ jobs:
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
+    # About 10 seconds.
+    timeout-minutes: 5
     needs: [audit]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     env:

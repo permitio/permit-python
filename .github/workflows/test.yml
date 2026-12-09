@@ -926,6 +926,9 @@ jobs:
   # uv updates move it, and the dependency audit scans it.
   pre-commit:
     runs-on: ubuntu-24.04
+    # Under a minute with the hook environments cached; building them all
+    # takes a few.
+    timeout-minutes: 15
     env:
       # Where prek keeps cloned hook repositories and hook environments. Set
       # here so prek and the cache step below use the same path.
@@ -982,6 +985,8 @@ jobs:
   audit:
     name: Dependency Audit
     runs-on: ubuntu-24.04
+    # Under a minute, Trivy's database download included.
+    timeout-minutes: 15
     # Read-only ON PURPOSE. `uv pip compile` builds an sdist to read its
     # metadata for any dependency without a wheel, which runs that package's
     # setup.py on the runner -- against a dependency list the PR author
@@ -1012,6 +1017,8 @@ jobs:
   comment:
     name: Post Audit Comment
     runs-on: ubuntu-24.04
+    # A download and one API call: about 10 seconds.
+    timeout-minutes: 5
     needs: [audit]
     # !cancelled(): the comment matters most when the audit FAILED, but a
     # cancelled run (a newer push to the PR) posts nothing. The job runs on
@@ -1156,6 +1163,8 @@ jobs:
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-24.04
+    # About 10 seconds.
+    timeout-minutes: 5
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
@@ -1177,6 +1186,8 @@ jobs:
   audit-scripts-test:
     name: Audit Script Tests
     runs-on: ubuntu-24.04
+    # About a minute, Trivy's database download included.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1241,6 +1252,8 @@ jobs:
   workflow-hardening:
     name: Workflow Hardening
     runs-on: ubuntu-24.04
+    # Under a minute.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

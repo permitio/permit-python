@@ -766,6 +766,24 @@ def test_test_runs_on_pushes_to_main_only(workflow: dict[str, Any]) -> None:
     assert workflow["on"]["push"] == {"branches": ["main"]}
 
 
+# --- every job has a time limit -----------------------------------------------
+
+
+def test_every_job_has_a_time_limit() -> None:
+    # Without one, a hung step holds its runner for GitHub's default of six hours. A job
+    # that calls a reusable workflow cannot set one; the called workflow's jobs do.
+    jobs: list[str] = []
+    for path in workflow_files():
+        for job_id, job in read_workflow(path)["jobs"].items():
+            if "uses" in job:
+                continue
+            where = f"{path.name}: {job_id}"
+            assert isinstance(job.get("timeout-minutes"), int), f"{where} has no timeout-minutes"
+            assert 0 < job["timeout-minutes"] <= 60, where
+            jobs.append(where)
+    assert len(jobs) >= 20, jobs
+
+
 # --- Slack posts in every workflow --------------------------------------------
 
 SLACK_ACTION = "slackapi/slack-github-action@"
