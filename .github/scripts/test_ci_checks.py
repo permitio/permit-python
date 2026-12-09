@@ -117,6 +117,7 @@ def run_ci(
 
 
 def test_ci_is_named_ci_and_runs_whatever_happened_to_its_needs(workflow: dict[str, Any]) -> None:
+    # The main ruleset requires this one check, by its name (CONTRIBUTING.md, "CI").
     ci = workflow["jobs"]["ci"]
     assert ci["name"] == "CI"
     assert ci["if"] == "always()"
@@ -817,24 +818,6 @@ def test_test_runs_on_pushes_to_main_only(workflow: dict[str, Any]) -> None:
     # A PR's commits run as a pull_request event; a push trigger on its branch would run
     # them a second time.
     assert workflow["on"]["push"] == {"branches": ["main"]}
-
-
-# --- the check names the main ruleset requires ---------------------------------
-
-# Until the ruleset requires CI alone (CONTRIBUTING.md, "CI"), renaming one of these
-# leaves a required check that never reports, which blocks every pull request.
-REQUIRED_CHECK_NAMES = {
-    "pytest": "pytest (Pydantic ${{ matrix.pydantic-version }})",
-    "pre-commit": "pre-commit",
-    "audit": "Dependency Audit",
-    "audit-scripts-test": "Audit Script Tests",
-    "workflow-hardening": "Workflow Hardening",
-}
-
-
-def test_the_required_checks_keep_their_names(workflow: dict[str, Any]) -> None:
-    names = {job: workflow["jobs"][job].get("name") for job in REQUIRED_CHECK_NAMES}
-    assert names == REQUIRED_CHECK_NAMES
 
 
 # --- zizmor's version -----------------------------------------------------------

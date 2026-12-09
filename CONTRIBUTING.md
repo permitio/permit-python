@@ -372,11 +372,9 @@ repository, and elsewhere succeeds with its steps skipped. When the post fails, 
 the pull request's comment may show an older report and still succeeds: `Dependency Audit`
 is the gate.
 
-Until the `main` ruleset requires `CI` alone, it requires the check names of six jobs:
-`pytest (Pydantic pydantic<2.0.0)`, `pytest (Pydantic pydantic>=2.0.0)`, `pre-commit`,
-`Dependency Audit`, `Audit Script Tests` and `Workflow Hardening`. Do not rename those jobs
-until then: GitHub leaves a required check that never reports pending, which blocks every
-pull request.
+The `main` ruleset requires `CI` alone, by that name. Do not rename it: GitHub leaves a
+required check that never reports pending, which blocks every pull request. The other jobs
+can be renamed freely.
 
 To add a job to `test.yml`, do one of these in the same change:
 
