@@ -730,6 +730,10 @@ def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None
         name = canonicalize_name(requirement.name)
         if name == "pydantic":
             continue
+        assert requirement.marker is None, (
+            f"{requirement}: this test compares one floor per package with the lowest release"
+            " uv.lock resolves on any Python, so it cannot check a requirement split by marker"
+        )
         floors = [Version(spec.version) for spec in requirement.specifier if spec.operator == ">="]
         assert len(floors) == 1, f"{requirement}: expected one >= floor, got {floors}"
         assert name in locked, f"{name} is a runtime dependency that uv.lock does not resolve"
