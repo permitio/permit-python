@@ -5,6 +5,12 @@ xfail counts as one) passes when its reason names a Linear ticket, such as PER-1
 when an entry of the allowlist names the test and a ticket. With ``--no-skips``, every
 skipped test fails, allowlisted or not.
 
+A module pytest skips as it collects it (``pytest.skip(..., allow_module_level=True)``,
+``pytest.importorskip``) is one test case in the report, with the module as its name and
+no ``classname``. Its message is "collection skipped" and its reason is in the element's
+text, so the check looks for the ticket in both. Only an allowlist entry for that module
+covers it.
+
 An allowlist entry names a module (``tests.test_cloud_pdp_e2e``) or one test function in
 it, with any parameters (``tests.test_fix_logging::test_the_pure_python_parser_is_in_use``),
 in the dotted form of the report's ``classname``. Each entry needs a reason and a ticket:
@@ -45,16 +51,29 @@ class UnusableInputError(Exception):
 
 @dataclass(frozen=True)
 class Skipped:
-    """A skipped test from the report."""
+    """A skipped test from the report: its ``<skipped>`` element's message and text."""
 
     classname: str
     name: str
-    reason: str
+    message: str
+    text: str
+
+    @property
+    def module_skip(self) -> bool:
+        """Whether pytest skipped a whole module as it collected it; ``name`` is the module."""
+        return not self.classname
 
     @property
     def test(self) -> str:
-        """The test's id: ``classname::name``."""
-        return f"{self.classname}::{self.name}"
+        """The test's id: ``classname::name``, or the module of a module skip."""
+        return self.name if self.module_skip else f"{self.classname}::{self.name}"
+
+    @property
+    def reason(self) -> str:
+        """Why it was skipped: the message, or the text that holds a module skip's reason."""
+        if self.module_skip:
+            return self.text or self.message
+        return self.message or self.text
 
 
 @dataclass(frozen=True)
@@ -71,6 +90,8 @@ class Entry:
     def matches(self, skipped: Skipped) -> bool:
         """Whether the entry covers the skipped test."""
         module, separator, function = self.test.partition("::")
+        if skipped.module_skip:
+            return not separator and skipped.name == module
         if not separator:
             return skipped.classname == module or skipped.classname.startswith(f"{module}.")
         return skipped.classname == module and skipped.name.split("[", 1)[0] == function
@@ -106,8 +127,9 @@ def load_report(path: Path) -> tuple[int, list[Skipped]]:
         total += 1
         marker = case.find("skipped")
         if marker is not None:
-            reason = marker.get("message") or (marker.text or "").strip()
-            skipped.append(Skipped(case.get("classname", ""), case.get("name", ""), reason))
+            message = marker.get("message", "")
+            text = (marker.text or "").strip()
+            skipped.append(Skipped(case.get("classname", ""), case.get("name", ""), message, text))
     return total, skipped
 
 
@@ -164,10 +186,10 @@ def module_exists(dotted: str, root: Path) -> bool:
 
 
 def judge(skipped: list[Skipped], entries: list[Entry]) -> list[Verdict]:
-    """Find the ticket that covers each skipped test: its reason's first, else an entry's."""
+    """Find the ticket that covers each skipped test: its skip's first, else an entry's."""
     verdicts: list[Verdict] = []
     for skip in skipped:
-        named = TICKET.search(skip.reason)
+        named = TICKET.search(skip.message) or TICKET.search(skip.text)
         if named:
             verdicts.append(Verdict(skip, named[0], "reason"))
             continue

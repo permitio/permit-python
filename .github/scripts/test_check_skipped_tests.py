@@ -17,7 +17,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-from xml.sax.saxutils import quoteattr
+from xml.sax.saxutils import escape, quoteattr
 
 import pytest
 
@@ -36,6 +36,22 @@ def report(*cases: tuple[str, str, str | None]) -> str:
         marker = "" if reason is None else f"<skipped message={quoteattr(reason)}/>"
         names = f"classname={quoteattr(classname)} name={quoteattr(name)}"
         body.append(f"<testcase {names}>{marker}</testcase>")
+    return f"<testsuites><testsuite name='pytest'>{''.join(body)}</testsuite></testsuites>"
+
+
+def module_skips(*cases: tuple[str, str]) -> str:
+    """A report of modules pytest skipped as it collected them: (module, skip reason).
+
+    pytest writes each as a test case with no classname, the module as its name, the
+    message "collection skipped" and the file, the line and the reason as the text.
+    """
+    body = []
+    for dotted, reason in cases:
+        where = (f"/repo/{dotted.replace('.', '/')}.py", 3, f"Skipped: {reason}")
+        body.append(
+            f"<testcase classname='' name={quoteattr(dotted)}>"
+            f"<skipped message='collection skipped'>{escape(repr(where))}</skipped></testcase>"
+        )
     return f"<testsuites><testsuite name='pytest'>{''.join(body)}</testsuite></testsuites>"
 
 
@@ -146,6 +162,29 @@ def test_a_reason_cannot_break_out_of_its_annotation(tmp_path: Path) -> None:
     assert "\n::add-mask::" not in result.stdout
 
 
+def test_passes_a_module_skip_whose_reason_names_a_ticket(tmp_path: Path) -> None:
+    junit = plant(tmp_path, module_skips(("tests.test_a", "waits for PER-31")))
+
+    result = run(junit)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[0] == (
+        "skipped: tests.test_a: PER-31 (from the reason):"
+        " ('/repo/tests/test_a.py', 3, 'Skipped: waits for PER-31')"
+    )
+
+
+def test_fails_a_module_skip_without_a_ticket_and_shows_its_reason(tmp_path: Path) -> None:
+    junit = plant(tmp_path, module_skips(("tests.test_a", "could not import 'aiohttp'")))
+
+    result = run(junit)
+
+    assert result.returncode == 1
+    errors = [line for line in result.stdout.splitlines() if line.startswith("::error")]
+    reason = "('/repo/tests/test_a.py', 3, \"Skipped: could not import 'aiohttp'\")"
+    assert errors == [f"{NO_TICKET}tests.test_a: {reason}"]
+
+
 @pytest.mark.parametrize(
     "text",
     ["<testsuites/>", "<testsuites><testsuite name='pytest' tests='0'/></testsuites>"],
@@ -252,6 +291,30 @@ def test_an_entry_for_a_function_covers_each_of_its_parameters_only(tmp_path: Pa
     assert result.stdout.count(NO_TICKET) == 2
     assert f"{NO_TICKET}tests.test_a::test_x_other:" in result.stdout
     assert f"{NO_TICKET}tests.test_ab::test_x:" in result.stdout
+
+
+def test_only_an_entry_for_its_module_covers_a_module_skip(tmp_path: Path) -> None:
+    for dotted in ("tests.test_a", "tests.test_b", "tests.test_c"):
+        module(tmp_path, dotted)
+    junit = plant(
+        tmp_path,
+        module_skips(("tests.test_a", "no"), ("tests.test_b", "no"), ("tests.test_ab", "no")),
+    )
+    listed = allowlist(
+        tmp_path,
+        [entry("tests.test_a", "PER-7"), entry("tests.test_b::test_x"), entry("tests.test_c")],
+    )
+
+    result = run(junit, "--allowlist", listed, "--root", tmp_path)
+
+    assert result.returncode == 1
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("skipped: tests.test_a: PER-7 (from the allowlist): ")
+    errors = [line for line in lines if line.startswith("::error")]
+    assert [error.split(": ", 1)[0] for error in errors] == [
+        f"{NO_TICKET}tests.test_b",
+        f"{NO_TICKET}tests.test_ab",
+    ]
 
 
 def test_an_entry_that_matches_no_skip_is_not_an_error(tmp_path: Path) -> None:
@@ -361,11 +424,26 @@ class TestGroup:
 """
 
 
-def pytest_report(tmp_path: Path) -> Path:
-    """Run a real pytest on a planted module and return the JUnit XML report it wrote."""
+# pytest exits 5 when it collects no test, so one module runs.
+MODULE_SKIPS = {
+    "test_runs.py": "def test_runs() -> None:\n    pass\n",
+    "test_waiting.py": (
+        "import pytest\n\npytest.skip('waits for PER-31', allow_module_level=True)\n\n\n"
+        "def test_never_collected() -> None:\n    pass\n"
+    ),
+    "test_optional.py": (
+        "import pytest\n\npytest.importorskip('a_module_that_is_not_installed')\n\n\n"
+        "def test_never_collected() -> None:\n    pass\n"
+    ),
+}
+
+
+def pytest_report(tmp_path: Path, modules: dict[str, str] | None = None) -> Path:
+    """Run a real pytest on planted modules and return the JUnit XML report it wrote."""
     package = tmp_path / "tests"
     package.mkdir()
-    (package / "test_planted.py").write_text(PLANTED_TESTS, encoding="utf-8")
+    for name, source in (modules or {"test_planted.py": PLANTED_TESTS}).items():
+        (package / name).write_text(source, encoding="utf-8")
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     junit = tmp_path / "junit.xml"
     subprocess.run(  # noqa: S603 - runs pytest on the planted module with this Python
@@ -383,7 +461,7 @@ def pytest_report(tmp_path: Path) -> Path:
             "--rootdir",
             str(tmp_path),
             f"--junitxml={junit}",
-            "tests/test_planted.py",
+            "tests",
         ],
         cwd=tmp_path,
         capture_output=True,
@@ -416,6 +494,29 @@ def test_reads_the_report_pytest_writes(tmp_path: Path) -> None:
     assert errors == [
         f"{NO_TICKET}tests.test_planted.TestGroup::test_unlisted: no reason anyone wrote down"
     ]
+
+
+def test_reads_the_module_skips_pytest_writes(tmp_path: Path) -> None:
+    junit = pytest_report(tmp_path, MODULE_SKIPS)
+
+    result = run(junit, "--allowlist", allowlist(tmp_path, []), "--root", tmp_path)
+
+    assert result.returncode == 1
+    lines = result.stdout.splitlines()
+    assert any(
+        line.startswith("skipped: tests.test_waiting: PER-31 (from the reason): ")
+        and line.endswith("'Skipped: waits for PER-31')")
+        for line in lines
+    ), lines
+    errors = [line for line in lines if line.startswith("::error")]
+    assert len(errors) == 1
+    assert errors[0].startswith(f"{NO_TICKET}tests.test_optional: ")
+    assert "could not import 'a_module_that_is_not_installed'" in errors[0]
+
+    listed = allowlist(tmp_path, [entry("tests.test_optional", "PER-8")])
+    result = run(junit, "--allowlist", listed, "--root", tmp_path)
+
+    assert result.returncode == 0, result.stdout
 
 
 # --- the committed allowlist ----------------------------------------------------
