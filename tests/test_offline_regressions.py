@@ -712,9 +712,9 @@ def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
 
 
 def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None:
-    # Dependabot's uv updates move only uv.lock, so a floor left below the locked release
-    # lets consumers install a release CI no longer tests. pydantic is the exception: its
-    # range spans pydantic 1 and 2, and uv.lock pins one release of each.
+    # The floor is the release uv.lock pins, per CONTRIBUTING ("Dependencies"). Dependabot's
+    # uv updates move only uv.lock, so this test catches a floor left behind. pydantic is the
+    # exception: its range spans pydantic 1 and 2, and uv.lock pins one release of each.
     with PYPROJECT.open("rb") as file:
         dependencies = tomllib.load(file)["project"]["dependencies"]
     with UV_LOCK.open("rb") as file:
