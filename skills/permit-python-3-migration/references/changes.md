@@ -85,9 +85,14 @@ permit 3.1.0 raises the aiohttp floor to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 ha
 3.14.4 fixes. It also raises the loguru floor to `loguru>=0.8.0,<1` and the typing-extensions floor
 to `typing-extensions>=4.16.0,<5`, the releases permit is tested on. loguru 0.8.0 fixes
 CVE-2026-120217, a ReDoS in loguru 0.7.3's colour-markup parser, and adds the UTC offset to the
-time in its default format. The scanner checks pins against the floors of the newest
-3.x release, so it reports an aiohttp pin that allows nothing from 3.14.5 up, a loguru pin that
-allows nothing from 0.8.0 up, and a typing-extensions pin that allows nothing from 4.16.0 up.
+time in its default format. On stdout and stderr sinks added without `colorize=`, it also leaves
+out colour when `NO_COLOR` is non-empty or `TERM` is `dumb`, and colours a stream that is not a
+terminal when `FORCE_COLOR` is non-empty (`TERM=dumb` loses to `FORCE_COLOR`, PyCharm and the CI
+systems loguru knows). A `logging.Handler` used as a sink drops records below the handler's
+level, and serialized records gain a `record.template` field. The scanner checks pins against
+the floors of the newest 3.x release, so it reports an aiohttp pin that allows nothing from
+3.14.5 up, a loguru pin that allows nothing from 0.8.0 up, and a typing-extensions pin that
+allows nothing from 4.16.0 up.
 
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic
@@ -114,6 +119,9 @@ allows nothing from 0.8.0 up, and a typing-extensions pin that allows nothing fr
   logger.remove()
   logger.add(sys.stderr, format=LOGURU_0_7_FORMAT)
   ```
+
+  If the project sets `NO_COLOR`, `FORCE_COLOR` or `TERM=dumb`, adds a `logging.Handler` as a
+  loguru sink, or reads serialized records, report the other 0.8.0 changes above too.
 
 ## Typing
 

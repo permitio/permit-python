@@ -132,8 +132,8 @@ requests changed, not the behaviour) in `references/changes.md`.
 
 - **Changed:** files and edits, grouped by change ID.
 - **Needs a human decision:** remaining NEEDS-REVIEW items, each with a recommendation.
-- **Log format:** if loguru moved from below 0.8.0, its new default format and how to keep
-  the old one (C3 in `references/changes.md`, Report).
+- **loguru 0.8.0:** if loguru moved from below 0.8.0, what changes in the project's logs and
+  how to keep the old format (C3 in `references/changes.md`, Report).
 - **Verified:** each command run (tests, type checker, linter, deprecation run, final scan) and
   its result. Say what could not be run and why.
 

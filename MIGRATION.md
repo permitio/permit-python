@@ -148,8 +148,13 @@ it, so declare the ones your code imports first (C2).
       `2026-12-09 10:15:00.123 +02:00 | INFO     | app:main:12 - message`. Every sink added
       without `format=` uses that format, file sinks included, and so does the `text` of a
       serialized record. The SDK adds no sink of its own, so its lines change with yours.
-      loguru 0.8.0's default stderr sink also leaves out colour when `NO_COLOR` is set or
-      `TERM` is `dumb`, and colours a stderr that is not a terminal when `FORCE_COLOR` is set.
+      On stdout and stderr sinks added without `colorize=`, the default sink among them,
+      loguru 0.8.0 leaves out colour when `NO_COLOR` is non-empty, and colours a stream that is
+      not a terminal when `FORCE_COLOR` is non-empty. It also leaves out colour when `TERM` is
+      `dumb`, unless `FORCE_COLOR` is non-empty or loguru detects PyCharm or a CI system it
+      knows. `colorize=` and `LOGURU_COLORIZE` override all three. A `logging.Handler` used as
+      a sink now drops records below the handler's level, and serialized records gain a
+      `record.template` field. loguru's changelog lists the rest.
     - permit 3.1.0 also raises the typing-extensions floor, to `typing-extensions>=4.16.0,<5`, the
       release it is tested on. A project whose typing-extensions pin allows nothing from 4.16.0 up
       does not get permit 3.1.0.
