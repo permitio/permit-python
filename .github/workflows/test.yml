@@ -287,17 +287,22 @@ jobs:
       # here, in one lane, with the CI project's key (PER-20664). Only this pytest process
       # gets that key: tests/endpoints/test_envs.py would use it too, and it makes and
       # deletes environments with fixed keys in the CI project, which concurrent runs
-      # share. The test deletes both environments it makes, whether it passes or fails.
-      # It needs no PDP. --no-skips: the test skips when the key is not project-level,
-      # and then it tested nothing.
+      # share. The test names its two environments <COPY_ENV_PREFIX>-source and -target,
+      # and deletes both when it ends, whether it passes or fails. A cancelled run (a newer
+      # push to the pull request) or the job's timeout kills pytest before that teardown
+      # runs, so the prefix goes to $GITHUB_ENV first, and the last step of the job deletes
+      # both by key. It needs no PDP. --no-skips: the test skips when the key is not
+      # project-level, and then it tested nothing.
       - name: Environment copy test (project-level key)
         if: env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'
         env:
           PROJECT_PDP_API_KEY: ${{ secrets.PROJECT_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl
+          COPY_ENV_PREFIX: ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}-copy
         run: |
           set -euo pipefail
+          echo "COPY_ENV_PREFIX=${COPY_ENV_PREFIX}" >> "$GITHUB_ENV"
           report="${RUNNER_TEMP}/junit-environment-copy.xml"
           uv run --no-sync pytest --cache-clear --junitxml="${report}" \
             tests/test_environment_copy_e2e.py
@@ -415,6 +420,40 @@ jobs:
             leaked="Deleting environment ${env_ref} got HTTP ${status}. Delete it by hand."
             echo "::warning title=Scratch env leaked::${leaked}"
           fi
+
+      # The environment-copy test's two environments, which its teardown deletes unless
+      # a cancel or the job's timeout killed it first (see the step that runs it). Runs in
+      # that step's lane, whatever happened before it; with no COPY_ENV_PREFIX that step
+      # never started, so there is nothing to delete. A 404 means the environment was
+      # never made or the test already deleted it. As in the step above, a failed delete
+      # warns and does not fail the job.
+      - name: Delete the environment-copy test's environments
+        if: always() && matrix.dependency-group == 'pydantic-v2'
+        env:
+          PROJECT_ID: ${{ env.PROJECT_ID }}
+          COPY_ENV_PREFIX: ${{ env.COPY_ENV_PREFIX }}
+          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+        run: |
+          set -uo pipefail
+          if [ -z "${COPY_ENV_PREFIX:-}" ]; then
+            echo "The environment-copy test did not start; nothing to delete."
+            exit 0
+          fi
+          for env_key in "${COPY_ENV_PREFIX}-source" "${COPY_ENV_PREFIX}-target"; do
+            # The header comes from stdin, so the key is on no command line.
+            status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+              curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
+                "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_key}" \
+                -H @-) || true
+            if [[ "${status}" == 2?? ]]; then
+              echo "Deleted environment ${env_key}, which the test left behind."
+            elif [ "${status}" = 404 ]; then
+              echo "Environment ${env_key} does not exist; nothing to delete."
+            else
+              leaked="Deleting environment ${env_key} got HTTP ${status}. Delete it by hand."
+              echo "::warning title=Scratch env leaked::${leaked}"
+            fi
+          done
 
   # The e2e tests against PDPs this repository does not pin. CI does not need
   # this job (it is in ADVISORY_JOBS in the Workflow Hardening job), so a new PDP

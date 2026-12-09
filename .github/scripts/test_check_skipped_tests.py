@@ -601,8 +601,18 @@ def test_only_one_step_runs_the_environment_copy_test_and_only_it_has_the_projec
     steps = workflow["jobs"]["pytest"]["steps"]
     (copy,) = [s for s in steps if s.get("name") == COPY_STEP]
     assert copy["if"] == "env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'"
+    # A failure here fails the job: the test is not advisory.
+    assert "continue-on-error" not in copy
     assert copy["env"]["PROJECT_PDP_API_KEY"] == PROJECT_KEY_EXPRESSION
-    assert set(copy["env"]) == {"PROJECT_PDP_API_KEY", "PERMIT_API_COVERAGE_RECORD"}
+    assert set(copy["env"]) == {
+        "PROJECT_PDP_API_KEY",
+        "PERMIT_API_COVERAGE_RECORD",
+        "COPY_ENV_PREFIX",
+    }
+    # Unique to the run and the attempt, so a later step can delete what the test made.
+    assert copy["env"]["COPY_ENV_PREFIX"] == (
+        "${{ env.ENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}-copy"
+    )
     # Its own record: the recorder overwrites its file, and the lane's record is another.
     assert copy["env"]["PERMIT_API_COVERAGE_RECORD"] == (
         "${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl"
@@ -649,6 +659,9 @@ exit "${PYTEST_EXIT:-0}"
 """
 
 
+COPY_ENV_PREFIX = "python-sdk-ci-123-1-copy"
+
+
 def run_copy_step(
     workflow: dict[str, Any], tmp_path: Path, junit: str, pytest_exit: int = 0
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
@@ -670,6 +683,8 @@ def run_copy_step(
             "PYTEST_EXIT": str(pytest_exit),
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            "GITHUB_ENV": str(tmp_path / "github_env"),
+            "COPY_ENV_PREFIX": COPY_ENV_PREFIX,
         },
         cwd=REPO_ROOT,
         capture_output=True,
@@ -720,6 +735,18 @@ def test_the_copy_step_fails_when_the_test_fails(workflow: dict[str, Any], tmp_p
 
     assert completed.returncode == 1
     assert [call[0] for call in calls] == ["pytest"]
+
+
+def test_the_copy_step_records_its_prefix_before_the_test_runs(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    # A cancel or the job's timeout kills pytest before its teardown deletes the two
+    # environments, and the cleanup step finds them by this prefix.
+    completed, _ = run_copy_step(workflow, tmp_path, report((*COPY_CASE, None)), 1)
+
+    assert completed.returncode == 1
+    recorded = (tmp_path / "github_env").read_text(encoding="utf-8").splitlines()
+    assert recorded == [f"COPY_ENV_PREFIX={COPY_ENV_PREFIX}"]
 
 
 def test_the_environment_copy_test_has_no_allowlist_entry() -> None:

@@ -7,8 +7,10 @@ with yq (mikefarah v4) and run its bash as GitHub runs a step with no `shell:`
 (`bash -e`), with a stand-in for curl on PATH that answers with a chosen HTTP status
 and body, or fails as a timeout does, and records each request, its arguments and the
 headers it read from stdin. The project API key must reach curl only through stdin,
-never on its command line. The last tests check that every curl in every workflow has
-a time limit and that no curl or docker command line carries a secret.
+never on its command line. The pydantic 2 lane also deletes, in its last step, the two
+environments the environment-copy test makes, which a cancel can leave behind. The last
+tests check that every curl in every workflow has a time limit and that no curl or docker
+command line carries a secret.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_scratch_env_steps.py
@@ -396,6 +398,104 @@ def test_fetch_fails_without_a_key(fetch: StepWithCurl, body: str) -> None:
     assert result.returncode == 1
     assert "::error title=API key fetch failed::" in result.stdout
     assert fetch.exported() == {}
+
+
+# --- the environment-copy test's environments ----------------------------------
+
+COPY_STEP = "Environment copy test (project-level key)"
+COPY_CLEANUP_STEP = "Delete the environment-copy test's environments"
+COPY_ENV_PREFIX = "python-sdk-ci-123-1-copy"
+COPY_ENVS = [f"{COPY_ENV_PREFIX}-source", f"{COPY_ENV_PREFIX}-target"]
+COPY_LANE = "matrix.dependency-group == 'pydantic-v2'"
+
+
+class CopyCleanup(StepWithCurl):
+    """Runs the step that deletes the environment-copy test's environments."""
+
+    def run(
+        self, *, prefix: str, status: str = "204", curl_exit: int = 0
+    ) -> subprocess.CompletedProcess[str]:
+        env = {
+            "PROJECT_ID": PROJECT_ID,
+            "COPY_ENV_PREFIX": prefix,
+            "PROJECT_API_KEY": PROJECT_API_KEY,
+        }
+        return self.run_with(env, status=status, curl_exit=curl_exit)
+
+
+@pytest.fixture
+def copy_cleanup(workflow: dict[str, Any], tmp_path: Path) -> CopyCleanup:
+    return CopyCleanup(find_step(workflow, "pytest", COPY_CLEANUP_STEP), tmp_path)
+
+
+def test_the_copy_cleanup_runs_after_a_cancel_in_the_copy_steps_lane(
+    workflow: dict[str, Any],
+) -> None:
+    copy = find_step(workflow, "pytest", COPY_STEP)
+    cleanup = find_step(workflow, "pytest", COPY_CLEANUP_STEP)
+    # The copy step's lane, whatever happened before. No RUN_E2E, as for every cleanup
+    # step: on a Dependabot pull request the copy step never starts and records no prefix.
+    assert copy["if"] == f"env.RUN_E2E == 'true' && {COPY_LANE}"
+    assert cleanup["if"] == f"always() && {COPY_LANE}"
+    assert cleanup["env"]["COPY_ENV_PREFIX"] == "${{ env.COPY_ENV_PREFIX }}"
+    assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PROJECT_API_KEY }}"
+    # Last in the job, so a copy in flight when the run was cancelled has the most time
+    # to land before its target is deleted.
+    assert workflow["jobs"]["pytest"]["steps"][-1] == cleanup
+
+
+def test_with_no_prefix_the_copy_cleanup_sends_nothing(copy_cleanup: CopyCleanup) -> None:
+    # The copy step never started: another lane, a Dependabot pull request, or an
+    # earlier step failed.
+    result = copy_cleanup.run(prefix="")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert copy_cleanup.requests() == []
+    assert "::warning" not in result.stdout
+
+
+def test_the_copy_cleanup_deletes_both_environments_by_key(copy_cleanup: CopyCleanup) -> None:
+    result = copy_cleanup.run(prefix=COPY_ENV_PREFIX)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert copy_cleanup.requests() == [f"DELETE {ENVS_URL}/{key}" for key in COPY_ENVS]
+    assert "::warning" not in result.stdout
+    assert_key_only_on_stdin(copy_cleanup)
+
+
+def test_a_404_means_the_copy_test_left_nothing(copy_cleanup: CopyCleanup) -> None:
+    # The test deleted both as it ended, or never made them.
+    result = copy_cleanup.run(prefix=COPY_ENV_PREFIX, status="404")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert copy_cleanup.requests() == [f"DELETE {ENVS_URL}/{key}" for key in COPY_ENVS]
+    assert "::warning" not in result.stdout
+    for key in COPY_ENVS:
+        assert f"{key} does not exist" in result.stdout
+
+
+@pytest.mark.parametrize("status", ["500", "401", "403"])
+def test_a_failed_copy_cleanup_warns_of_each_leak_without_failing_the_job(
+    copy_cleanup: CopyCleanup, status: str
+) -> None:
+    result = copy_cleanup.run(prefix=COPY_ENV_PREFIX, status=status)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    warnings = [line for line in result.stdout.splitlines() if line.startswith(LEAKED)]
+    assert len(warnings) == len(COPY_ENVS)
+    for warning, key in zip(warnings, COPY_ENVS, strict=True):
+        assert key in warning
+        assert f"HTTP {status}" in warning
+
+
+def test_a_copy_cleanup_that_gets_no_answer_warns_without_failing_the_job(
+    copy_cleanup: CopyCleanup,
+) -> None:
+    result = copy_cleanup.run(prefix=COPY_ENV_PREFIX, curl_exit=28)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count(LEAKED) == len(COPY_ENVS)
+    assert_key_only_on_stdin(copy_cleanup)
 
 
 # --- every curl in every workflow has a time limit ------------------------------

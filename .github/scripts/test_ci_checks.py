@@ -811,6 +811,7 @@ RUN_AFTER_A_CANCEL = {
     "test.yml: jobs.ci",
     "test.yml: jobs.pytest: Stop the PDP",
     "test.yml: jobs.pytest: Delete env ${{ env.ENV_KEY }}",
+    "test.yml: jobs.pytest: Delete the environment-copy test's environments",
     "test.yml: jobs.e2e-unpinned-pdp: Stop the PDP",
     "test.yml: jobs.e2e-unpinned-pdp: Delete the scratch environment",
 }

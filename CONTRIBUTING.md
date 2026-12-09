@@ -172,8 +172,10 @@ name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
 `.github/scripts/skipped_tests_allowlist.json` must name the test, the reason and a
 ticket: the ticket that explains the skip, or that the test waits for. Entries are for
 tests that skip by design in some runs, such as the pydantic 1 tests on pydantic 2, and
-for tests CI cannot run yet. `e2e (cloud PDP)` fails on any skipped test. The check runs
-only in those jobs; to run it on a local run:
+for tests CI cannot run yet. `e2e (cloud PDP)`, and the step of `pytest (Pydantic
+pydantic>=2.0.0)` that runs `tests/test_environment_copy_e2e.py` (see [End-to-end
+tests](#end-to-end-tests)), fail on any skipped test. The check runs only in those jobs; to
+run it on a local run:
 
 ```sh
 uv run pytest -m "not e2e" --junitxml=junit.xml
@@ -336,7 +338,8 @@ The jobs set:
   the PDP they would call is the cloud PDP.
 - `API_TIER=prod`: sends the SDK's API calls to `https://api.permit.io`.
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
-  `tests/endpoints/test_envs.py`.
+  `tests/endpoints/test_envs.py`. Its two tests need an organization-level and a
+  project-level key, so they skip in CI, each with an allowlist entry.
 - `PERMIT_API_COVERAGE_RECORD`, in the `pytest` jobs only: where the request recorder writes
   the requests the tests send. The `API Coverage` job reads the e2e tests' requests from
   it (see "API coverage report").
@@ -348,9 +351,19 @@ key)` step of `pytest (Pydantic pydantic>=2.0.0)` runs it on its own, with
 `PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
 that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
 fixed keys in the CI project, which concurrent runs share. The test makes two environments
-with keys unique to the run and deletes both when it ends, passed or failed. It skips, with
-the reason, unless the key is project-level, and the step runs the skipped-test check with
-`--no-skips`, so a skip fails it. With a project-level key of a throwaway project:
+and deletes both when it ends, passed or failed. In CI their keys are
+`<COPY_ENV_PREFIX>-source` and `<COPY_ENV_PREFIX>-target`, where the step sets
+`COPY_ENV_PREFIX` to `python-sdk-ci-<run id>-<attempt>-copy` and records it in
+`$GITHUB_ENV` before the test starts; without it, each key is unique. A cancelled run (a
+newer push to the pull request) or the job's timeout kills pytest before its teardown, so
+the last step of the job, `Delete the environment-copy test's environments`, deletes both by
+key whatever happened before it. A 404 there means the test already deleted the
+environment or never made it; any other failure is a `Scratch env leaked` warning. The
+test's teardown also waits for the copy to end before it deletes the target, so a copy
+still running when the test gave up cannot make the target after its delete. The test
+skips, with the reason, unless the key is project-level, and the step runs the skipped-test
+check with `--no-skips`, so a skip fails it. With a project-level key of a throwaway
+project:
 
 ```sh
 PROJECT_PDP_API_KEY="$PROJECT_API_KEY" uv run pytest tests/test_environment_copy_e2e.py
@@ -365,7 +378,7 @@ PDP_IMAGE=$(grep -Eo 'permitio/pdp-v2:[0-9.]+@sha256:[0-9a-f]{64}' .github/workf
 docker run -d --name permit-pdp -p 7766:7000 -e PDP_API_KEY="$PDP_API_KEY" "$PDP_IMAGE"
 PDP_URL=http://localhost:7766 API_TIER=prod \
   ORG_PDP_API_KEY="$PDP_API_KEY" PROJECT_PDP_API_KEY="$PDP_API_KEY" \
-  uv run pytest -s --cache-clear tests/
+  uv run pytest -s --cache-clear --ignore=tests/test_environment_copy_e2e.py tests/
 ```
 
 Set `PDP_IMAGE=permitio/pdp-v2:latest` instead to reproduce `e2e (latest PDP image)`. The
@@ -509,8 +522,22 @@ The workflows read two repository secrets and no other:
   scratch environment with it, read that environment's API key, and delete the environment
   when they end. The pydantic 2 `pytest` job also gives it to
   `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
-  key. The runs GitHub starts for Dependabot get Dependabot secrets only, so on Dependabot's
-  pull requests those jobs skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
+  key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
+  get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
+  tests (see [End-to-end tests](#end-to-end-tests)).
+
+  The key is project-level (the environment-copy step fails unless it is). It can create,
+  change and delete every environment of the CI project, read each one's API key, and
+  change their policies and data. Most steps that read it run only `curl`. The
+  environment-copy step is the exception: `copy_async()` and `get_copy_result()` accept
+  only a project-level or organization-level key, so the step runs a pytest process with
+  the key in its environment, and every package installed from `uv.lock` can run code in
+  that process. A compromised dependency that reaches `main`, for example through a
+  Dependabot update, would get the key on the next run there. A Dependabot pull request's
+  own run has no `PROJECT_API_KEY`. The alternative is a throwaway project with nothing
+  else in it, and a second secret holding that project's key for this one step, so that a
+  leaked key reaches only that project. The repository keeps the one key for now
+  (PER-20664). If it leaks, revoke it in the CI project and store a new one.
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
   `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
   secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.

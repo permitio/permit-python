@@ -83,8 +83,10 @@ async def test_environment_creation_with_org_level_api_key(
     try:
         await permit.api._ensure_access_level(ApiKeyAccessLevel.ORGANIZATION_LEVEL_API_KEY)
     except PermitContextError:
-        logger.warning("this test must run with an org level api key")
-        return
+        pytest.skip(
+            "Needs an organization-level key in ORG_PDP_API_KEY. CI gives it the scratch "
+            "environment's key, which is environment-level (PER-20664)."
+        )
 
     try:
         await cleanup(permit, CREATED_PROJECTS[0].key)
@@ -148,8 +150,11 @@ async def test_environment_creation_with_project_level_api_key(
     try:
         await permit.api._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
     except PermitContextError:
-        logger.warning("this test must run with a project level api key")
-        return
+        pytest.skip(
+            "Needs a project-level key in PROJECT_PDP_API_KEY. CI gives it the scratch "
+            "environment's key, which is environment-level: the CI project's key would make "
+            "and delete fixed-key environments that concurrent runs share (PER-20664)."
+        )
 
     context_project = permit.config.api_context.project
     assert context_project is not None

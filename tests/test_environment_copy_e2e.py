@@ -10,7 +10,11 @@ test skips.
 
 The test makes its own source environment and copies it into a new one, in the project the
 key belongs to. Each key is unique to the run, and each delete is registered before the
-create it undoes, so a test that fails part way still removes what it made.
+create it undoes, so a test that fails part way still removes what it made. Teardown waits
+for the copy to end before it deletes the target, so a copy still running when the test
+gave up cannot make the target after its delete. CI sets ``COPY_ENV_PREFIX``, unique to the
+run, and the keys are ``<prefix>-source`` and ``<prefix>-target``: a cancelled or timed-out
+run kills pytest before its teardown, and a later step of the job deletes both by key.
 """
 
 import functools
@@ -24,6 +28,7 @@ import pytest
 
 from permit import Permit, PermitConfig
 from permit.api.context import ApiKeyAccessLevel
+from permit.api.environments import EnvironmentsApi
 from permit.api.models import EnvironmentRead, TaskResultEnvironmentRead, TaskStatus
 from permit.config import LoggerConfig
 from permit.exceptions import PermitNotFoundError
@@ -72,6 +77,37 @@ async def teardown() -> AsyncIterator[AsyncExitStack]:
         yield stack
 
 
+def environment_keys() -> tuple[str, str]:
+    """The source and target keys: from ``COPY_ENV_PREFIX`` when CI sets it, else unique."""
+    prefix = os.getenv("COPY_ENV_PREFIX", "")
+    if prefix:
+        return f"{prefix}-source", f"{prefix}-target"
+    return unique_key("copy-source"), unique_key("copy-target")
+
+
+async def poll_until_the_copy_ends(
+    environments: EnvironmentsApi, project: str, source: str, task: TaskResultEnvironmentRead
+) -> TaskResultEnvironmentRead:
+    """Poll the copy task until it is no longer processing, or ``COPY_TIMEOUT`` passes."""
+    deadline = time.monotonic() + COPY_TIMEOUT
+    while task.status is TaskStatus.processing and time.monotonic() < deadline:
+        task = await environments.get_copy_result(project, source, task.task_id, wait=WAIT)
+    return task
+
+
+async def wait_for_the_copy_to_end(
+    environments: EnvironmentsApi, project: str, source: str, task_id: str, target: str
+) -> None:
+    """At teardown, before the target's delete: a copy that ends later would make it again."""
+    task = await environments.get_copy_result(project, source, task_id, wait=WAIT)
+    task = await poll_until_the_copy_ends(environments, project, source, task)
+    if task.status is TaskStatus.processing:
+        pytest.fail(
+            f"The copy into '{target}' was still running at teardown, so it may make '{target}' "
+            "after its delete. Delete that environment by hand once the copy ends."
+        )
+
+
 async def test_copy_async_copies_an_environment_into_a_new_one(
     project_config: PermitConfig, teardown: AsyncExitStack
 ) -> None:
@@ -79,8 +115,7 @@ async def test_copy_async_copies_an_environment_into_a_new_one(
     teardown.push_async_callback(permit.close)
     environments = permit.api.environments
     project = str(project_config.api_context.project)
-    source = unique_key("copy-source")
-    target = unique_key("copy-target")
+    source, target = environment_keys()
     for key in (source, target):
         teardown.push_async_callback(
             delete_quietly,
@@ -96,9 +131,11 @@ async def test_copy_async_copies_an_environment_into_a_new_one(
     assert type(task) is TaskResultEnvironmentRead
     task_id = task.task_id
     assert task_id
-    deadline = time.monotonic() + COPY_TIMEOUT
-    while task.status is TaskStatus.processing and time.monotonic() < deadline:
-        task = await environments.get_copy_result(project, source, task_id, wait=WAIT)
+    # Runs before the deletes above, as the stack runs its callbacks last in, first out.
+    teardown.push_async_callback(
+        wait_for_the_copy_to_end, environments, project, source, task_id, target
+    )
+    task = await poll_until_the_copy_ends(environments, project, source, task)
     assert task.task_id == task_id
     assert task.status is TaskStatus.success, task.error
     assert type(task.result) is EnvironmentRead
