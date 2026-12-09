@@ -143,8 +143,7 @@ permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
     default as an example.
 
 - The `@` counts wherever it is, since a parser can read the credentials as something else:
-  `http://user:12345/x@host` parses as host `user` and port 12345. Write an `@` that is part
-  of the URL's path as `%40`.
+  `http://user:12345/x@host` parses as host `user` and port 12345.
 - The client's start-up line, logged at DEBUG, and the warning for `proxy_facts_via_pdp` with
   the cloud PDP show such a URL as `<url with credentials hidden>`.
 - A traceback that shows each frame's values, as loguru's `diagnose=True` and error trackers
