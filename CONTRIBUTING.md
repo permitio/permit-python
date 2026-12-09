@@ -235,8 +235,9 @@ those listed under [Repository secrets](#repository-secrets); `test_check_docs_b
 workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq, and `test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
-`test_secret_scans.py` runs the secret scan scripts against planted git repositories and
-release archives, with stand-ins for the scanners, so it needs git, jq, tar and curl.
+`test_secret_scans.py` runs the secret scan scripts and steps against planted git
+repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
+and curl.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -389,9 +390,10 @@ entry is not a job, is listed twice or is also in `needs`, when a job in `needs`
 of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its id from
 `needs` and lower `EXPECTED_JOBS`, or remove it from `ADVISORY_JOBS`.
 
-`.github/workflows/security.yml` is the weekly dependency audit. Every Monday at 09:00 UTC,
-and when started with Run workflow, it runs the same audit as the `Dependency Audit` job
-(`.github/actions/dependency-audit`) and posts the result to Slack. It gates no pull
+`.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
+at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
+Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
+[Secret scanning](#secret-scanning)) and posts the results to Slack. It gates no pull
 request. Neither do the schema drift check (`schema-drift.yml`) and the weekly API coverage
 run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
 [Releasing](#releasing)) skips only the release workflow's Security Gate: nothing skips the
@@ -418,11 +420,24 @@ way the job does:
 gitleaks git --config .gitleaks.toml --redact --log-opts="origin/main..HEAD"
 ```
 
-The job installs gitleaks from its GitHub release, pinned by version and by the SHA-256 of
-the archive (`.github/scripts/install-release-binary.sh`). Dependabot does not update that
-pin: to move it, change the version and the checksum, taken from the release's
-`checksums.txt`, in every workflow that installs it. `test_secret_scans.py` checks that they
-pin the same one.
+Every Monday, with the dependency audit, `security.yml` scans the whole history twice:
+
+- `gitleaks (whole history)` runs gitleaks with the same config and uploads its findings,
+  redacted, to code scanning (Security, Code scanning), where they wait for review. They do
+  not fail the job; the job fails when gitleaks cannot scan.
+- `TruffleHog (verified secrets)` runs TruffleHog through
+  `.github/scripts/trufflehog-verified.sh` and keeps only the secrets it verified, by
+  authenticating with each candidate at its provider, still work. A verified secret fails
+  the job and the Slack message, which carries both results, says so; the log names its
+  file, line, commit and detector, never the secret. Revoke it where it was issued. Its
+  candidates include credentials in URLs, so the hosts they name get a sign-in attempt each
+  week, and providers may log a failed sign-in.
+
+The jobs install gitleaks and TruffleHog from their GitHub releases, each pinned by version
+and by the SHA-256 of the archive (`.github/scripts/install-release-binary.sh`). Dependabot
+does not update those pins: to move one, change the version and the checksum, taken from the
+release's `checksums.txt`, in every workflow that installs it. `test_secret_scans.py` checks
+that they pin the same gitleaks.
 
 ### Repository secrets
 

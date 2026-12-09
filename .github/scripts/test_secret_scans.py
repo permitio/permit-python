@@ -1,12 +1,15 @@
-"""Tests for the secret scans: gitleaks-scan.sh, install-release-binary.sh and their steps.
+"""Tests for the secret scans: their scripts and the workflow steps that run them.
 
 The `Secret Scan` job of test.yml installs gitleaks with install-release-binary.sh, which
 checks the release archive against a pinned SHA-256, and scans the commits a pull request
-or a push adds with gitleaks-scan.sh. These tests run both scripts: the installer on
-archives they build and serve as file:// URLs, the scan in planted git repositories with a
-stand-in for gitleaks that records how it was called and writes a planted report. The last
-tests read the workflows with yq (mikefarah v4) and run the install step's bash with a
-stand-in curl. They need bash, git, jq, tar and curl on PATH.
+or a push adds with gitleaks-scan.sh. security.yml scans the whole history weekly with
+gitleaks, whose findings go to code scanning, and with trufflehog-verified.sh, which fails
+on a secret TruffleHog verified still works. These tests run the scripts: the installer on
+archives they build and serve as file:// URLs, the scans in planted git repositories and
+directories with stand-ins for gitleaks and TruffleHog that record how they were called
+and write planted reports. They read the workflows with yq (mikefarah v4) and run the
+install steps, the weekly gitleaks step and the Slack message step with stand-ins for
+curl, gitleaks and the audit's formatter. They need bash, git, jq, tar and curl on PATH.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_secret_scans.py
@@ -480,23 +483,46 @@ def test_the_secret_scan_job_scans_the_event_range_in_a_full_clone(
     assert steps.index(checkout) < steps.index(install) < steps.index(scan)
 
 
-def gitleaks_installs() -> list[tuple[str, dict[str, Any]]]:
-    installs: list[tuple[str, dict[str, Any]]] = []
+# The release archive each pinned scanner is installed from, by its version variable.
+GITLEAKS = "GITLEAKS_VERSION"
+TRUFFLEHOG_PIN = "TRUFFLEHOG_VERSION"
+RELEASES = {
+    GITLEAKS: (
+        "https://github.com/gitleaks/gitleaks/releases/download/v{v}/gitleaks_{v}_linux_x64.tar.gz"
+    ),
+    TRUFFLEHOG_PIN: (
+        "https://github.com/trufflesecurity/trufflehog/releases/download/v{v}/"
+        "trufflehog_{v}_linux_amd64.tar.gz"
+    ),
+}
+
+
+def installs() -> list[tuple[str, str, dict[str, Any]]]:
+    """Each step that installs a pinned scanner: where, its version variable, the step."""
+    found: list[tuple[str, str, dict[str, Any]]] = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for job_id, job in read_workflow(path)["jobs"].items():
-            steps = job.get("steps", [])
-            where = f"{path.name}: {job_id}"
-            installs.extend((where, s) for s in steps if "GITLEAKS_VERSION" in s.get("env", {}))
-    return installs
+            for step in job.get("steps", []):
+                found.extend(
+                    (f"{path.name}: {job_id}", variable, step)
+                    for variable in RELEASES
+                    if variable in step.get("env", {})
+                )
+    return found
 
 
 def test_every_workflow_installs_the_same_pinned_gitleaks() -> None:
-    installs = gitleaks_installs()
-    assert [where for where, _ in installs] == ["test.yml: gitleaks"]
+    gitleaks = [(where, step) for where, variable, step in installs() if variable == GITLEAKS]
+    assert [where for where, _ in gitleaks] == ["security.yml: gitleaks", "test.yml: gitleaks"]
     pins = {
-        (step["env"]["GITLEAKS_VERSION"], step["env"]["GITLEAKS_SHA256"]) for _, step in installs
+        (step["env"]["GITLEAKS_VERSION"], step["env"]["GITLEAKS_SHA256"]) for _, step in gitleaks
     }
     assert len(pins) == 1, pins
+
+
+def test_trufflehog_is_installed_by_the_weekly_scan_only() -> None:
+    trufflehog = [where for where, variable, _ in installs() if variable == TRUFFLEHOG_PIN]
+    assert trufflehog == ["security.yml: trufflehog"]
 
 
 # Records the URL it was asked for and writes a file that is not the release archive.
@@ -512,10 +538,13 @@ with open(args[args.index("-o") + 1], "w", encoding="utf-8") as out:
 """
 
 
-@pytest.mark.parametrize(("where", "step"), gitleaks_installs())
+@pytest.mark.parametrize(
+    ("where", "variable", "step"), installs(), ids=[f"{w} {v}" for w, v, _ in installs()]
+)
 def test_the_install_step_downloads_the_pinned_release_and_checks_it(
-    where: str, step: dict[str, Any], tmp_path: Path
+    where: str, variable: str, step: dict[str, Any], tmp_path: Path
 ) -> None:
+    assert set(step["env"]) == {variable, variable.replace("_VERSION", "_SHA256")}, where
     bin_dir = tmp_path / "fake-bin"
     stand_in(bin_dir, "curl", FAKE_CURL)
     curl_log = tmp_path / "curl.log"
@@ -534,9 +563,317 @@ def test_the_install_step_downloads_the_pinned_release_and_checks_it(
     # The stand-in's file is not the archive the pin was taken from.
     assert result.returncode == 1, where
     assert "::error title=Checksum mismatch::" in result.stdout
-    version = step["env"]["GITLEAKS_VERSION"]
-    release = f"https://github.com/gitleaks/gitleaks/releases/download/v{version}"
-    assert curl_log.read_text(encoding="utf-8").splitlines() == [
-        f"{release}/gitleaks_{version}_linux_x64.tar.gz"
-    ]
+    url = RELEASES[variable].format(v=step["env"][variable])
+    assert curl_log.read_text(encoding="utf-8").splitlines() == [url]
     assert not (tmp_path / "bin").exists()
+
+
+# --- trufflehog-verified.sh ---------------------------------------------------------
+
+TRUFFLEHOG = SCRIPTS / "trufflehog-verified.sh"
+TRUFFLEHOG_DID_NOT_COMPLETE = "::error title=TruffleHog scan did not complete::"
+FINISHED = {"level": "info-0", "msg": "finished scanning", "chunks": 20440, "bytes": 16763617}
+
+# Records its arguments in TRUFFLEHOG_ARGS, prints FAKE_RESULTS on stdout and FAKE_LOG on
+# stderr, and exits with FAKE_EXIT.
+FAKE_TRUFFLEHOG = """\
+import json
+import os
+import sys
+
+with open(os.environ["TRUFFLEHOG_ARGS"], "w", encoding="utf-8") as log:
+    json.dump(sys.argv[1:], log)
+sys.stdout.write(os.environ.get("FAKE_RESULTS", ""))
+sys.stderr.write(os.environ.get("FAKE_LOG", ""))
+sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+"""
+
+
+class TruffleHogRun:
+    """Runs trufflehog-verified.sh against the stand-in TruffleHog."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.bin_dir = tmp_path / "bin"
+        stand_in(self.bin_dir, "trufflehog", FAKE_TRUFFLEHOG)
+        self.args_log = tmp_path / "trufflehog-args.json"
+        self.repo = tmp_path / "repo"
+        self.repo.mkdir()
+
+    def run(
+        self, results: list[dict[str, object]], log: list[object], exit_code: int
+    ) -> subprocess.CompletedProcess[str]:
+        lines = [entry if isinstance(entry, str) else json.dumps(entry) for entry in log]
+        env = {
+            "PATH": f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "TRUFFLEHOG_ARGS": str(self.args_log),
+            "FAKE_RESULTS": "".join(json.dumps(result) + "\n" for result in results),
+            "FAKE_LOG": "".join(line + "\n" for line in lines),
+            "FAKE_EXIT": str(exit_code),
+        }
+        return bash(TRUFFLEHOG, [], env, self.repo)
+
+    def args(self) -> list[str]:
+        args: list[str] = json.loads(self.args_log.read_text(encoding="utf-8"))
+        return args
+
+
+@pytest.fixture
+def trufflehog(tmp_path: Path) -> TruffleHogRun:
+    return TruffleHogRun(tmp_path)
+
+
+def verified(**fields: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "SourceMetadata": {
+            "Data": {
+                "Git": {
+                    "commit": "fedcba9876543210fedcba9876543210fedcba98",
+                    "file": "tests/conftest.py",
+                    "line": 7,
+                    "email": "someone <someone@example.com>",
+                }
+            }
+        },
+        "DetectorName": "Github",
+        "Verified": True,
+        "Raw": PLANTED_SECRET,
+        "RawV2": f"{PLANTED_SECRET}:extra",
+        "Redacted": "",
+        "SecretParts": {"key": PLANTED_SECRET},
+    }
+    return {**base, **fields}
+
+
+def test_trufflehog_scans_the_history_for_verified_secrets_only(
+    trufflehog: TruffleHogRun,
+) -> None:
+    result = trufflehog.run([], [FINISHED], exit_code=0)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "TruffleHog found no verified secret in 20440 chunks, 16763617 bytes.\n"
+    assert trufflehog.args() == [
+        "git",
+        f"file://{trufflehog.repo.resolve()}",
+        "--results=verified",
+        "--json",
+        "--no-update",
+        "--fail",
+        "--fail-on-scan-errors",
+    ]
+
+
+def test_trufflehog_fails_on_a_verified_secret_and_never_prints_it(
+    trufflehog: TruffleHogRun,
+) -> None:
+    results = [
+        verified(),
+        verified(
+            DetectorName="Stripe",
+            Redacted="rk_live_REDACTED",
+            SourceMetadata={
+                "Data": {"Git": {"commit": "0" * 40, "file": "a, b: c%.py", "line": 2}}
+            },
+        ),
+    ]
+
+    result = trufflehog.run(results, [FINISHED], exit_code=183)
+
+    assert result.returncode == 1
+    assert PLANTED_SECRET not in result.stdout + result.stderr
+    assert "someone@example.com" not in result.stdout
+    errors = [line for line in result.stdout.splitlines() if line.startswith("::error")]
+    assert errors == [
+        (
+            "::error file=tests/conftest.py,line=7,title=TruffleHog verified Github::"
+            "Commit fedcba987654: a working Github credential. Revoke it at its provider."
+        ),
+        (
+            "::error file=a%2C b%3A c%25.py,line=2,title=TruffleHog verified Stripe::"
+            "Commit 000000000000: a working Stripe credential (rk_live_REDACTED)."
+            " Revoke it at its provider."
+        ),
+    ]
+    assert "TruffleHog found 2 verified secret(s)." in result.stdout
+
+
+def test_trufflehog_that_did_not_log_a_finished_scan_did_not_complete(
+    trufflehog: TruffleHogRun,
+) -> None:
+    result = trufflehog.run([], [{"level": "info-0", "msg": "running source"}], exit_code=0)
+
+    assert result.returncode == 2
+    assert result.stdout.startswith(TRUFFLEHOG_DID_NOT_COMPLETE)
+
+
+@pytest.mark.parametrize("exit_code", [1, 2, 137])
+def test_trufflehog_failing_is_a_scan_that_did_not_complete(
+    trufflehog: TruffleHogRun, exit_code: int
+) -> None:
+    log: list[object] = [
+        "panic: not a JSON line",
+        {"level": "error", "msg": "error running scan", "error": "failed to clone"},
+    ]
+
+    result = trufflehog.run([], log, exit_code=exit_code)
+
+    assert result.returncode == 2
+    assert result.stdout.splitlines() == [
+        "TruffleHog: error running scan: failed to clone",
+        f"{TRUFFLEHOG_DID_NOT_COMPLETE}TruffleHog exited {exit_code}.",
+    ]
+
+
+# --- the weekly scans in security.yml -------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def security_workflow() -> dict[str, Any]:
+    return read_workflow(WORKFLOWS / "security.yml")
+
+
+def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, Any]) -> None:
+    for job in ("gitleaks", "trufflehog"):
+        checkout = steps_named(security_workflow, job, "Checkout")
+        assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}, job
+    gitleaks = security_workflow["jobs"]["gitleaks"]
+    assert gitleaks["permissions"] == {"contents": "read", "security-events": "write"}
+    assert security_workflow["jobs"]["trufflehog"]["permissions"] == {"contents": "read"}
+    upload = steps_named(security_workflow, "gitleaks", "Upload the findings to code scanning")
+    assert upload["uses"].startswith("github/codeql-action/upload-sarif@")
+    assert upload["with"] == {
+        "sarif_file": "${{ runner.temp }}/gitleaks.sarif",
+        "category": "gitleaks",
+    }
+    scan = steps_named(security_workflow, "trufflehog", "Scan the history for verified secrets")
+    assert scan["run"] == ".github/scripts/trufflehog-verified.sh"
+    assert security_workflow["jobs"]["notify"]["needs"] == ["audit", "gitleaks", "trufflehog"]
+
+
+SARIF = {"runs": [{"results": [{"ruleId": "generic-api-key"}, {"ruleId": "github-pat"}]}]}
+
+# Records its arguments and writes FAKE_SARIF to --report-path.
+FAKE_GITLEAKS_SARIF = """\
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["GITLEAKS_ARGS"], "w", encoding="utf-8") as log:
+    json.dump(args, log)
+with open(args[args.index("--report-path") + 1], "w", encoding="utf-8") as out:
+    out.write(os.environ["FAKE_SARIF"])
+"""
+
+
+def run_history_scan(
+    workflow: dict[str, Any], tmp_path: Path, *, config: bool
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    step = steps_named(workflow, "gitleaks", "Scan the history")
+    bin_dir = tmp_path / "bin"
+    stand_in(bin_dir, "gitleaks", FAKE_GITLEAKS_SARIF)
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    if config:
+        (checkout / ".gitleaks.toml").write_text("[extend]\nuseDefault = true\n", encoding="utf-8")
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    output = tmp_path / "github_output"
+    args_log = tmp_path / "gitleaks-args.json"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+        "GITLEAKS_ARGS": str(args_log),
+        "FAKE_SARIF": json.dumps(SARIF),
+    }
+    return bash(script, [], env, checkout), output, args_log
+
+
+def test_the_history_scan_writes_redacted_sarif_and_counts_the_findings(
+    security_workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    result, output, args_log = run_history_scan(security_workflow, tmp_path, config=True)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text(encoding="utf-8") == "findings=2\n"
+    assert json.loads(args_log.read_text(encoding="utf-8")) == [
+        "git",
+        "--config",
+        ".gitleaks.toml",
+        "--redact",
+        "--no-banner",
+        "--exit-code",
+        "0",
+        "--report-format",
+        "sarif",
+        "--report-path",
+        f"{tmp_path}/gitleaks.sarif",
+    ]
+
+
+def test_the_history_scan_does_not_run_without_the_config(
+    security_workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    result, output, args_log = run_history_scan(security_workflow, tmp_path, config=False)
+
+    assert result.returncode == 2
+    assert result.stdout.startswith(f"{DID_NOT_RUN}.gitleaks.toml is missing")
+    assert not args_log.exists()
+    assert not output.exists()
+
+
+def render_slack(workflow: dict[str, Any], tmp_path: Path, results: dict[str, str]) -> list[str]:
+    """The Slack text the notify job renders, with a stand-in for the audit's formatter."""
+    step = steps_named(workflow, "notify", "Render Slack message")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python"
+    python.write_text("#!/bin/sh\necho 'the audit report'\n", encoding="utf-8")
+    python.chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    output = tmp_path / "github_output"
+    env = {key: f"<{key}>" for key in step["env"]}
+    env.update(results)
+    env.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
+    result = bash(script, [], env, tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return output.read_text(encoding="utf-8").splitlines()[1:-1]
+
+
+def test_slack_says_when_the_history_holds_no_verified_secret(
+    security_workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    results = {
+        "TRUFFLEHOG_RESULT": "success",
+        "GITLEAKS_RESULT": "success",
+        "GITLEAKS_FINDINGS": "3",
+    }
+
+    text = render_slack(security_workflow, tmp_path, results)
+
+    assert text[-2:] == [
+        "*Secret scan:* TruffleHog found no verified secret in the history.",
+        "*gitleaks:* 3 finding(s) in code scanning to review.",
+    ]
+
+
+@pytest.mark.parametrize("trufflehog_result", ["failure", "cancelled", "skipped"])
+def test_slack_raises_the_alarm_when_trufflehog_did_not_pass(
+    security_workflow: dict[str, Any], tmp_path: Path, trufflehog_result: str
+) -> None:
+    results = {
+        "TRUFFLEHOG_RESULT": trufflehog_result,
+        "GITLEAKS_RESULT": "failure",
+        "GITLEAKS_FINDINGS": "",
+        "REPO": "permitio/permit-python",
+        "RUN_URL": "https://run",
+    }
+
+    text = render_slack(security_workflow, tmp_path, results)
+
+    assert text[-3].startswith(
+        f":rotating_light: *permitio/permit-python - TruffleHog: {trufflehog_result}.*"
+    )
+    assert text[-2] == ">https://run"
+    assert text[-1] == ":warning: *gitleaks: failure.* The history was not scanned. See https://run"
