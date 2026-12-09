@@ -30,11 +30,14 @@ def print_break() -> None:
 
 
 PER_PAGE: Final[int] = 100
-# RBAC decisions land in the PDP within seconds; an ABAC condition set has to be
-# compiled into policy first, and that policy sent to the PDP, which takes
-# appreciably longer. Each poll returns as soon as the PDP answers as expected,
-# so the generous ABAC bound costs nothing on a healthy run.
-RBAC_PROPAGATION_TIMEOUT: Final[float] = 30.0
+# RBAC grants usually reach the PDP within seconds. This is the suite's first
+# decision test, though: in CI it runs right after the endpoint tests' burst of
+# writes, against a PDP that started moments before, and there a new role's
+# permissions have taken more than 30s to arrive. An ABAC condition set has to be
+# compiled into policy first, and that policy sent to the PDP, which takes longer
+# still. Each poll returns as soon as the PDP answers as expected, so the generous
+# bounds cost nothing on a healthy run.
+RBAC_PROPAGATION_TIMEOUT: Final[float] = 120.0
 ABAC_PROPAGATION_TIMEOUT: Final[float] = 300.0
 PROPAGATION_INTERVAL: Final[float] = 1.0
 
