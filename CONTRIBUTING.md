@@ -48,8 +48,8 @@ repository at the commit `.pre-commit-config.yaml` pins:
   there: remove it from the change, and revoke it where it was issued.
 - **actionlint** checks the workflows; **zizmor** checks the workflows, the local actions,
   `.github/dependabot.yml` and `.pre-commit-config.yaml`. The hook runs zizmor offline; the
-  `Workflow Hardening` job runs its online audits too. actionlint shellchecks each
-  `run:` block only when `shellcheck` is on `PATH`, as it is on GitHub's runners.
+  `Workflow Hardening` job runs its online audits too. actionlint shellchecks each `run:`
+  block only when `shellcheck` is on `PATH`, as it is on GitHub's runners.
 - **shellcheck** and **shfmt** (`-i 2`, a two-space indent) lint and format the shell scripts.
 
 gitleaks and actionlint build from source with Go, which prek downloads when it is not
@@ -164,8 +164,8 @@ name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
 `.github/scripts/skipped_tests_allowlist.json` must name the test, the reason and a
 ticket: the ticket that explains the skip, or that the test waits for. Entries are for
 tests that skip by design in some runs, such as the pydantic 1 tests on pydantic 2, and
-for tests CI cannot run yet. `e2e (cloud PDP)` fails on any skipped test. The check runs only in
-those jobs; to run it on a local run:
+for tests CI cannot run yet. `e2e (cloud PDP)` fails on any skipped test. The check runs
+only in those jobs; to run it on a local run:
 
 ```sh
 uv run pytest -m "not e2e" --junitxml=junit.xml
@@ -469,9 +469,9 @@ Every Monday, with the dependency audit, `security.yml` scans the whole history 
   the job, and the weekly Slack message, which carries both results, says so. The job's log
   is as public as the repository, so it gives only how many verified secrets there are and
   their detectors; the job posts each one's file, line and commit to Slack itself. Nothing
-  shows the secret. Revoke it where it was issued. Its
-  candidates include credentials in URLs, so the hosts they name get a sign-in attempt each
-  week, and providers may log a failed sign-in.
+  shows the secret. Revoke it where it was issued. Its candidates include credentials in
+  URLs, so the hosts they name get a sign-in attempt each week, and providers may log a
+  failed sign-in.
 
 The jobs install gitleaks and TruffleHog from their GitHub releases, each pinned by version
 and by the SHA-256 of the archive (`.github/scripts/install-release-binary.sh`). Dependabot
@@ -849,11 +849,10 @@ Pull requests build the site but never deploy it. `.github/workflows/docs-deploy
 (Deploy Docs) builds it through the same gate and deploys it to GitHub Pages when a release
 is published, or a prerelease is changed to a release (a prerelease itself does not deploy),
 and when started by hand with Run workflow. The site has one version, the latest release's.
-The `github-pages` environment accepts deploys from `main` and from `v*` tags only. A
-release tagged `X.Y.Z` without the `v` deploys neither the site nor the package: the
-publish workflow fails it before it builds ([Releasing](#releasing)). Deploy Docs does not wait for the PyPI upload
-([Releasing](#releasing)): if the publish workflow fails, the site documents a version PyPI
-does not have until the release is fixed.
+The `github-pages` environment accepts deploys from `main` and from `v*` tags only; the
+publish workflow fails a release tagged `X.Y.Z` without the `v` before it builds. Deploy
+Docs does not wait for the PyPI upload ([Releasing](#releasing)): if the publish workflow
+fails, the site documents a version PyPI does not have until the release is fixed.
 
 ## Building
 
