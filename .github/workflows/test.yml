@@ -1335,8 +1335,21 @@ jobs:
           .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
           .github/scripts/test_secret_scans.py
 
+      # Every tracked *.sh file, so a new script is checked with no change here.
+      # .github/scripts/test_ci_checks.py runs this step.
       - name: Shellcheck the shell scripts
-        run: shellcheck .github/scripts/audit-deps.sh scripts/generate_models.sh
+        shell: bash
+        run: |
+          listed=$(git ls-files -- '*.sh')
+          if [[ -z ${listed} ]]; then
+            echo "::error title=Shellcheck::git ls-files lists no *.sh file to check."
+            exit 1
+          fi
+          scripts=()
+          while IFS= read -r script; do
+            scripts+=("${script}")
+          done <<<"${listed}"
+          shellcheck "${scripts[@]}"
 
   # gitleaks on the commits a pull request or a push adds, with the rules and
   # allowlist in .gitleaks.toml and the accepted findings in .gitleaksignore

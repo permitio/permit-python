@@ -41,6 +41,7 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "test.yml"
 CI_STEP = ("ci", "Check the needed jobs")
 NEEDS_CHECK_STEP = ("workflow-hardening", "Check that CI needs every job")
 SHELLCHECK_STEP = ("workflow-hardening", "Shellcheck the local actions")
+SHELL_SCRIPTS_STEP = ("audit-scripts-test", "Shellcheck the shell scripts")
 ADVISORY_JOB = "e2e-unpinned-pdp"
 
 
@@ -72,7 +73,7 @@ def find_step(workflow: dict[str, Any], job_and_step: tuple[str, str]) -> dict[s
 
 
 def run_step(
-    step: dict[str, Any], tmp_path: Path, env: dict[str, str]
+    step: dict[str, Any], tmp_path: Path, env: dict[str, str], *, cwd: Path = REPO_ROOT
 ) -> subprocess.CompletedProcess[str]:
     """Runs a step's `run:` block as `shell: bash` does, with its env and `env` on top."""
     assert step["shell"] == "bash"
@@ -82,7 +83,7 @@ def run_step(
     return subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
         [tool("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(script)],
         env={"PATH": os.environ["PATH"], **step_env, **env},
-        cwd=REPO_ROOT,
+        cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
@@ -698,6 +699,65 @@ def test_shellcheck_step_exits_2_when_no_bash_step_is_read(
     completed = run_shellcheck_step(workflow, tmp_path, actions)
     assert completed.returncode == 2
     assert f"title=Shellcheck::{error}" in completed.stdout
+
+
+# --- the shell scripts' shellcheck ------------------------------------------------
+
+# Writes its arguments, one per line, to SHELLCHECK_ARGS.
+RECORDING_SHELLCHECK = """\
+#!/bin/sh
+printf '%s\\n' "$@" > "$SHELLCHECK_ARGS"
+"""
+
+
+def test_the_shell_scripts_step_passes_on_the_committed_scripts(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    tool("shellcheck")
+    completed = run_step(find_step(workflow, SHELL_SCRIPTS_STEP), tmp_path, {})
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_the_shell_scripts_step_checks_every_tracked_script(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shellcheck = bin_dir / "shellcheck"
+    shellcheck.write_text(RECORDING_SHELLCHECK, encoding="utf-8")
+    shellcheck.chmod(0o755)
+    args = tmp_path / "args"
+    tracked = subprocess.run(  # noqa: S603 - git lists the scripts the step must check
+        [tool("git"), "ls-files", "--", "*.sh"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+
+    completed = run_step(
+        find_step(workflow, SHELL_SCRIPTS_STEP),
+        tmp_path,
+        {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "SHELLCHECK_ARGS": str(args)},
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert ".github/scripts/trufflehog-verified.sh" in tracked
+    assert args.read_text(encoding="utf-8").split() == tracked
+
+
+def test_the_shell_scripts_step_fails_when_no_script_is_tracked(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    git = tool("git")
+    subprocess.run([git, "init", "-q", str(checkout)], check=True)  # noqa: S603 - a planted repo
+
+    completed = run_step(find_step(workflow, SHELL_SCRIPTS_STEP), tmp_path, {}, cwd=checkout)
+
+    assert completed.returncode == 1
+    assert completed.stdout.startswith("::error title=Shellcheck::git ls-files lists no *.sh")
 
 
 # --- the pydantic 1 type check in the pre-commit job --------------------------
