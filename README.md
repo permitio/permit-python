@@ -539,6 +539,51 @@ await access_requests.approve(
   the environment, and always go to the Permit REST API, even with `proxy_facts_via_pdp`.
   The blocking client has the same methods.
 
+## Access requests and operation approvals as an Elements login (early access)
+
+`permit.elements` also acts as the user of an Elements login, through the routes an element's
+own interface calls. Each method takes the user's Elements token, the `element_bearer_token`
+of the ticket `login_as()` returns, and sends it in place of the API key, so the API decides
+what the call may do from that user's roles in the tenant of the login. Operation approvals
+have no other route: a user asks to perform an operation on a resource instance, and a user
+who holds the resource's reviewer role there approves or denies it.
+
+```py
+alice = await permit.elements.login_as("alice", "acme")
+filed = await permit.elements.create_access_request(
+    {"access_request_details": {"tenant": "acme", "role": "auditor"}},
+    elements_config_key="approvals",
+    elements_token=alice.element_bearer_token,
+)
+bob = await permit.elements.login_as("bob", "acme")
+await permit.elements.approve_access_request(
+    filed.id,
+    {"reviewer_comment": "Welcome"},
+    elements_config_key="approvals",
+    elements_token=bob.element_bearer_token,
+)
+```
+
+- Access requests: `list_access_requests()`, `get_access_request()`,
+  `create_access_request()`, `approve_access_request()`, `deny_access_request()`,
+  `cancel_access_request()` and `update_access_request_reviewer()`.
+- Operation approvals: `list_operation_approvals()`, `get_operation_approval()`,
+  `create_operation_approval()`, `approve_operation_approval()`,
+  `deny_operation_approval()`, `cancel_operation_approval()` and
+  `update_operation_approval_reviewer()`.
+- Neither list is limited to the requests filed through the element: `list_access_requests()`
+  takes `tenant`, `status`, `role`, `resource` and `resource_instance` filters, and
+  `list_operation_approvals()` lists the approvals in the login's tenant that the user may
+  review. A filter is sent only when you give one.
+- The client does not keep the token. It goes in the `Authorization` header, and while a call
+  runs, the SDK's log records and the exceptions it raises show `[REDACTED]` in its place, as
+  for the API key. A token with a space, a control character or a character outside ASCII
+  raises pydantic's `ValidationError`, which does not show it, before anything is sent.
+- `elements_config_key` takes the same keys and ids as above. The SDK's API context must be
+  the environment of the login; the API key is used only to look that environment up. The
+  requests go to the Permit REST API, even with `proxy_facts_via_pdp`. The blocking client has
+  the same methods.
+
 ## Read-your-writes through the PDP
 
 With `proxy_facts_via_pdp=True`, the facts methods of `permit.api`, those of its `users`,

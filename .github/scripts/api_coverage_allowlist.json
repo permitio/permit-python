@@ -162,62 +162,6 @@
     },
     {
       "api": "control-plane",
-      "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "POST /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/approve",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/cancel",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/deny",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PATCH /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/reviewer",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Access Requests in their Elements form, which takes the end user's Elements token, a second credential the SDK cannot send yet; permit.api.access_requests calls the API-key routes. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
       "operation": "POST /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/data/active",
       "stage": "GA",
       "status": "excluded",
@@ -287,62 +231,6 @@
       "status": "excluded",
       "ticket": "PER-16337",
       "reason": "Elements back end: it needs an Elements end-user or member session, and API keys get 403."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "POST /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/approve",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/cancel",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/deny",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
-    },
-    {
-      "api": "control-plane",
-      "operation": "PATCH /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/reviewer",
-      "stage": "EAP",
-      "status": "deferred",
-      "ticket": "PER-16801",
-      "reason": "EAP Operation Approval, which takes the end user's Elements token, a second credential the SDK cannot send yet. Planned in a follow-up ticket."
     },
     {
       "api": "control-plane",

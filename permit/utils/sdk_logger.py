@@ -1,6 +1,8 @@
+import contextlib
 import re
 import threading
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Generator
 from typing import Literal, TypeAlias
 from urllib.parse import urlsplit, urlunsplit
 
@@ -62,10 +64,17 @@ class SdkLogger:
         # clients created at once in different threads leave them consistent.
         self._switch_lock = threading.Lock()
         self._secrets_lock = threading.Lock()
-        # Longest first: where one secret contains another, such as a key and a prefix of
-        # it, the whole of the longer one is replaced, not just the shorter part. Replaced,
-        # never mutated, so a thread that logs while another registers a secret reads
-        # either the old tuple or the new one.
+        # The secret attributes below are replaced, never mutated: a thread that logs while
+        # another registers a secret reads either the old value or the new one, and a copy
+        # of `vars()` taken before a change still holds the state from before it.
+        # The secrets `redact` registered, for the life of the process.
+        self._lasting: frozenset[str] = frozenset()
+        # The secrets of the `redacting` blocks running now, each with how many of them
+        # registered it.
+        self._scoped: Counter[str] = Counter()
+        # Both of the above, longest first: where one secret contains another, such as a
+        # key and a prefix of it, the whole of the longer one is replaced, not just the
+        # shorter part.
         self._secrets: tuple[str, ...] = ()
 
     def disable(self) -> None:
@@ -105,13 +114,45 @@ class SdkLogger:
             secret: A credential, such as an API key. A secret shorter than
                 `MIN_SECRET_LENGTH` without its surrounding whitespace is ignored.
         """
-        trimmed = secret.strip()
-        if len(trimmed) < MIN_SECRET_LENGTH:
-            return
+        forms = _secret_forms(secret)
         with self._secrets_lock:
-            new = {secret, trimmed, secret.lower(), trimmed.lower()}.difference(self._secrets)
-            if new:
-                self._secrets = tuple(sorted((*self._secrets, *new), key=len, reverse=True))
+            if not forms.issubset(self._lasting):
+                self._lasting = self._lasting.union(forms)
+                self._rebuild_secrets()
+
+    @contextlib.contextmanager
+    def redacting(self, secret: str) -> Generator[None, None, None]:
+        """Replace `secret` with `[REDACTED]`, as `redact` does, while the block runs.
+
+        For a credential the SDK holds for one call only, such as the end user's Elements
+        token: everything the SDK logs, and every exception it builds, during the call has
+        it replaced, and once the call ends the secret is dropped, so the registered secrets
+        do not grow with each call. Blocks may run at once, in threads or tasks, with the
+        same secret: it stays registered until the last of them ends. A secret `redact`
+        registered stays registered.
+
+        Args:
+            secret: The credential. A secret shorter than `MIN_SECRET_LENGTH` without its
+                surrounding whitespace is ignored.
+
+        Yields:
+            None, once the secret is registered; the block runs with it registered.
+        """
+        forms = _secret_forms(secret)
+        with self._secrets_lock:
+            self._scoped = self._scoped + Counter(forms)
+            self._rebuild_secrets()
+        try:
+            yield
+        finally:
+            with self._secrets_lock:
+                # Counter subtraction keeps only the secrets still counted above zero.
+                self._scoped = self._scoped - Counter(forms)
+                self._rebuild_secrets()
+
+    def _rebuild_secrets(self) -> None:
+        """Work out `_secrets` again. The caller holds `_secrets_lock`."""
+        self._secrets = tuple(sorted(self._lasting.union(self._scoped), key=len, reverse=True))
 
     def scrub(self, text: str) -> str:
         """Return `text` with every registered secret replaced with `[REDACTED]`.
@@ -167,6 +208,14 @@ class SdkLogger:
             text = f"[{label}] {text}"
         # After the label goes on, so a key in the label is replaced too.
         return redact_url_userinfo(self.scrub(text))
+
+
+def _secret_forms(secret: str) -> set[str]:
+    """The forms of `secret` the SDK replaces, as `SdkLogger.redact` says; none if too short."""
+    trimmed = secret.strip()
+    if len(trimmed) < MIN_SECRET_LENGTH:
+        return set()
+    return {secret, trimmed, secret.lower(), trimmed.lower()}
 
 
 def _may_hold_credentials(url: str) -> bool:

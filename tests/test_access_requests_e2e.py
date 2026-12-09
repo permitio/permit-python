@@ -1,4 +1,4 @@
-"""permit.api.access_requests against the Permit API (PER-16801).
+"""permit.api.access_requests and permit.elements' access requests on the API (PER-16801).
 
 The routes are early access. Every call acts as a user in a tenant, through an element: the
 API decides what the user may do from their roles in the tenant and the permission levels the
@@ -6,6 +6,10 @@ element gives those roles. The test's approval-flow element gives the reviewers'
 which may review every request, and the roles that can be asked for level 3. Filing a request
 also takes level 1 or 2 there, so the requester holds the reviewers' role too; the API still
 refuses to let a user review their own request.
+
+The permit.elements methods act as the user of an Elements login instead: the test logs the
+requester and the reviewer in with permit.elements.login_as() and the API key, and sends each
+call with the login's Elements token.
 
 The API answers 403 to every call of the reviewer route (PER-19415); when it refuses
 update_reviewer(), that test checks the request is unchanged, cancels it as the requester and
@@ -256,3 +260,63 @@ async def test_update_reviewer_changes_the_role_a_pending_request_asks_for(
     assert approved.status == RequestStatus.approved
     assert await has_role(permit, setup.requester, setup.auditor, setup.tenant)
     assert not await has_role(permit, setup.requester, setup.billing, setup.tenant)
+
+
+class ElementsLogin(TypedDict):
+    """The keyword arguments that name the element and the login a permit.elements call uses."""
+
+    elements_config_key: str
+    elements_token: str
+
+
+async def elements_token(permit: Permit, user: str, tenant: str) -> str:
+    """The Elements token of a login as ``user`` in ``tenant``, through ``login_as()``."""
+    ticket = await permit.elements.login_as(user, tenant)
+    assert ticket.error is None, f"login_as was refused: {ticket.error} ({ticket.error_code})"
+    assert ticket.element_bearer_token is not None
+    return ticket.element_bearer_token
+
+
+async def test_an_access_request_is_filed_listed_read_and_canceled_as_an_elements_login(
+    permit: Permit, sync_permit: SyncPermit, setup: Setup
+) -> None:
+    elements = permit.elements
+    as_requester = ElementsLogin(
+        elements_config_key=setup.element,
+        elements_token=await elements_token(permit, setup.requester, setup.tenant),
+    )
+    as_reviewer = ElementsLogin(
+        elements_config_key=setup.element,
+        elements_token=await elements_token(permit, setup.reviewer, setup.tenant),
+    )
+
+    filed = await elements.create_access_request(
+        {
+            "access_request_details": {"tenant": setup.tenant, "role": setup.auditor},
+            "reason": "PER-16801 e2e: as an Elements login",
+        },
+        **as_requester,
+    )
+    assert filed.status == RequestStatus.pending
+    assert filed.requesting_user_id == setup.requester_id
+
+    # The route lists the requests of the whole environment that the reviewer may see; the
+    # run's own tenant narrows it to this test's.
+    pending = await elements.list_access_requests(
+        **as_reviewer, tenant=setup.tenant, status=RequestStatus.pending
+    )
+    assert [request.id for request in pending.data] == [filed.id]
+    assert pending.data[0].requesting_user_id == setup.requester_id
+
+    fetched = await elements.get_access_request(filed.id, **as_reviewer)
+    assert fetched.id == filed.id
+    assert fetched.status == RequestStatus.pending
+    assert sync_permit.elements.get_access_request(filed.id, **as_reviewer) == fetched
+
+    canceled = await elements.cancel_access_request(filed.id, **as_requester)
+    assert canceled.status == RequestStatus.canceled
+    # The API-key route reads the same request.
+    as_reviewer_by_key = setup.acting_as(setup.reviewer)
+    read_by_key = await permit.api.access_requests.get(filed.id, **as_reviewer_by_key)
+    assert read_by_key.status == RequestStatus.canceled
+    assert not await has_role(permit, setup.requester, setup.auditor, setup.tenant)

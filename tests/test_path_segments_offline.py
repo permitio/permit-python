@@ -4,7 +4,8 @@ Every public method of ``permit.api``, ``permit.elements`` and ``permit.pdp_api`
 introspection, on the async and on the blocking client, and called with generated arguments:
 every string and UUID it takes, as an argument or as a field of a model argument, is a
 distinct token. The tokens in the path of the request the method sends are its path
-arguments. Only methods of ``permit.api`` have any: the others send ids in bodies and queries.
+arguments. Only methods of ``permit.api`` and the Elements-route methods of
+``permit.elements`` have any: the others send ids in bodies and queries.
 
 ``PATH_ARGUMENTS`` lists them. ``test_the_path_arguments_are_the_listed_ones`` fails for a
 method that puts an argument in its path and is not listed there, so a method added later
@@ -57,7 +58,8 @@ FLAVOURS = ["async", "sync"]
 
 # Every method that puts an argument in its URL path, and those arguments: a parameter by
 # its name, a field of a model argument as "<parameter>.<field>". A method of permit.api is
-# named by its path under permit.api, such as "users.get".
+# named by its path under permit.api, such as "users.get"; one of permit.elements by its path
+# under the client, such as "elements.get_access_request".
 PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "access_requests.approve": (
         "access_request_id",
@@ -98,6 +100,23 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "delete_role": ("role_key",),
     "delete_tenant": ("tenant_key",),
     "delete_user": ("user_key",),
+    "elements.approve_access_request": ("access_request_id", "elements_config_key"),
+    "elements.approve_operation_approval": ("operation_approval_id", "elements_config_key"),
+    "elements.cancel_access_request": ("access_request_id", "elements_config_key"),
+    "elements.cancel_operation_approval": ("operation_approval_id", "elements_config_key"),
+    "elements.create_access_request": ("elements_config_key",),
+    "elements.create_operation_approval": ("elements_config_key",),
+    "elements.deny_access_request": ("access_request_id", "elements_config_key"),
+    "elements.deny_operation_approval": ("operation_approval_id", "elements_config_key"),
+    "elements.get_access_request": ("access_request_id", "elements_config_key"),
+    "elements.get_operation_approval": ("operation_approval_id", "elements_config_key"),
+    "elements.list_access_requests": ("elements_config_key",),
+    "elements.list_operation_approvals": ("elements_config_key",),
+    "elements.update_access_request_reviewer": ("access_request_id", "elements_config_key"),
+    "elements.update_operation_approval_reviewer": (
+        "operation_approval_id",
+        "elements_config_key",
+    ),
     "environments.copy": ("project_key", "environment_key"),
     "environments.copy_async": ("project_key", "environment_key"),
     "environments.create": ("project_key",),
