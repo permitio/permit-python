@@ -86,7 +86,7 @@ AuthorizedUsersDict = Dict[str, List[AuthorizedUserAssignment]]  # noqa: UP006
 
 
 class TenantDetails(BaseModel):
-    """A tenant as the PDP describes it in a `get_user_tenants()` answer."""
+    """A tenant as the PDP lists it in a `get_user_tenants()` or `check_all_tenants()` answer."""
 
     key: str = Field(..., description="The tenant key")
     attributes: dict[str, Any] = Field(

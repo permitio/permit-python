@@ -4,7 +4,7 @@ import sys
 import time
 from http import HTTPStatus
 from pprint import pformat
-from typing import TYPE_CHECKING, Any, NotRequired, TypeVar, Union
+from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypeVar, Union
 
 import aiohttp
 from aiohttp import ClientTimeout
@@ -28,7 +28,10 @@ from permit.exceptions import (
 
 # Re-exported: this module defined the link before the module that now does.
 from permit.utils.cloud_pdp import SETUP_PDP_DOCS_LINK as SETUP_PDP_DOCS_LINK
-from permit.utils.cloud_pdp import container_pdp_only_message
+from permit.utils.cloud_pdp import (
+    USE_A_CONTAINER_PDP_FOR_ALL_TENANTS,
+    container_pdp_only_message,
+)
 from permit.utils.context import Context, ContextStore
 from permit.utils.dicts import deep_merge
 from permit.utils.http_sessions import LoopSessions
@@ -64,6 +67,9 @@ Action = str
 _MAX_RESOURCE_STRING_PARTS = 2
 
 _DECISION = 'a JSON object whose "allow" is true or false'
+_TENANT_DECISION = (
+    'a JSON object whose "allow" is true or false and whose "tenant" is a JSON object with a "key"'
+)
 
 # Where the error for a 200 answer the SDK cannot read sends the operator to look.
 _CHECK_THE_PDP_URL = (
@@ -160,6 +166,20 @@ def _parsed(type_: type[_Parsed], answer: object) -> _Parsed | None:
         return None
 
 
+def _tenant_decision(entry: object) -> tuple[bool, TenantDetails] | None:
+    """Read one entry of an ``/allowed/all-tenants`` answer: a decision and its tenant.
+
+    Returns:
+        The decision, read as ``_read_decision`` reads it, and the tenant it was made in, or
+            None when ``entry`` is not a JSON object with a boolean ``allow`` and a tenant.
+    """
+    decision = _read_decision(entry)
+    if decision is None or not isinstance(entry, dict):
+        return None
+    tenant = _parsed(TenantDetails, entry.get("tenant"))
+    return None if tenant is None else (decision, tenant)
+
+
 class CheckQuery(TypedDict):
     """One authorization query of a `bulk_check()` call."""
 
@@ -171,6 +191,14 @@ class CheckQuery(TypedDict):
 
 class _TimeoutConfig(TypedDict, total=False):
     timeout: ClientTimeout
+
+
+class _DecisionQuery(NamedTuple):
+    """The query of a ``check()`` decision: its user and resource, normalized, and its body."""
+
+    user: UserInput
+    resource: ResourceInput
+    body: dict[str, Any]
 
 
 class Enforcer:
@@ -678,23 +706,9 @@ class Enforcer:
             await permit.check(user, "close", {"type": "issue", "tenant": "t1"})
             ```
         """
-        context = context or {}
-
-        normalized_user: UserInput = (
-            UserInput(key=user) if isinstance(user, str) else UserInput(**user)
+        normalized_user, normalized_resource, body = self._decision_query(
+            user, action, resource, context
         )
-        normalized_resource: ResourceInput = self._normalize_resource(
-            self._resource_from_string(resource)
-            if isinstance(resource, str)
-            else ResourceInput(**resource)
-        )
-        query_context = self._context_store.get_derived_context(context)
-        body = {
-            "user": normalized_user.dict(exclude_unset=True),
-            "action": action,
-            "resource": normalized_resource.dict(exclude_unset=True),
-            "context": query_context,
-        }
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
         try:
@@ -872,6 +886,115 @@ class Enforcer:
             error, cause = self._timed_out(
                 "permit.check_url()",
                 "/allowed_url",
+                timeout_error,
+                session=session,
+                handled=handled,
+            )
+        # Raised after the `except` blocks, so the error caught there isn't its context
+        # when it isn't attached.
+        raise error from cause
+
+    async def check_all_tenants(
+        self,
+        user: User,
+        action: Action,
+        resource: Resource,
+        context: Context | None = None,
+    ) -> list[TenantDetails]:
+        """Lists the tenants in which a user is authorized to perform an action on a resource.
+
+        The PDP decides, as ``check()`` decides, whether the user may perform ``action`` on
+        ``resource`` in each tenant, and lists the tenants in which it may. It decides in
+        each tenant in turn, so it ignores the resource's tenant: a ``tenant`` in
+        ``resource``, or the default tenant that the ``multi_tenancy`` settings add to a
+        resource without one, changes nothing.
+
+        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
+        this method raises as a ``PermitConnectionError`` that says so. On the cloud PDP,
+        ``get_user_permissions()`` with no ``tenants`` filter lists the user's permissions
+        in every tenant instead.
+
+        Args:
+            user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
+                ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
+            action: The action to be performed on the resource.
+            resource: The resource type, a ``"type:key"`` string, or a resource dict, as
+                ``check()`` takes it.
+            context: The query's context, merged over the context store's base context.
+                Defaults to None.
+
+        Returns:
+            The tenants in which the PDP answered that the user is authorized, each with its
+                key and attributes, in the order the PDP lists them. Empty when the user is
+                authorized in none.
+
+        Raises:
+            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
+                other error status, answers with a body that is not a JSON object with an
+                ``allowed_tenants`` list of decisions, each with a boolean ``allow`` and a
+                tenant, or cannot be reached. No tenant of the call is returned then.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
+
+        Examples:
+            ```python
+            # in which tenants may alice read documents?
+            tenants = await permit.check_all_tenants("alice", "read", "document")
+            keys = [tenant.key for tenant in tenants]
+
+            # in which tenants may alice read the document whose key is "readme"?
+            await permit.check_all_tenants("alice", "read", "document:readme")
+            ```
+        """
+        body = self._decision_query(user, action, resource, context).body
+        handled = sys.exc_info()[1]  # the application's, if any: left as it is
+        session = await self._sessions.current()
+        try:
+            async with await self._send_query(
+                session, "/allowed/all-tenants", json.dumps(body)
+            ) as response:
+                if response.status == HTTPStatus.NOT_FOUND:
+                    msg = container_pdp_only_message(
+                        "permit.check_all_tenants()",
+                        "/allowed/all-tenants",
+                        self._shown_pdp_url,
+                        USE_A_CONTAINER_PDP_FOR_ALL_TENANTS,
+                    )
+                    raise PermitConnectionError(msg)
+                if response.status != HTTPStatus.OK:
+                    error_body = await read_error_body(response)
+                    msg = (
+                        f"permit.check_all_tenants() got status code {response.status} from "
+                        f"the PDP at {self._shown_pdp_url}.\n"
+                        f"Response body: {error_body}\n"
+                        f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+                    )
+                    sdk_logger.error(msg)
+                    raise PermitConnectionError(msg)
+
+                content = await self._read_answer("permit.check_all_tenants()", response)
+                sdk_logger.debug(
+                    lambda: (
+                        f"permit.check_all_tenants() response:\n"
+                        f"body: {pformat(body, indent=2)}\n"
+                        f"response data: {pformat(content, indent=2)}"
+                    )
+                )
+                return await self._read_allowed_tenants(content, response)
+        except aiohttp.ClientError as err:
+            sdk_logger.error(f"Error in permit.check_all_tenants(): {err}")
+            msg = (
+                f"Permit SDK got error: {err}, \n"
+                f"and cannot connect to the PDP container, please check your configuration "
+                f"and make sure it's running at {self._shown_pdp_url} and accepting requests. \n"
+                f"Read more about setting up the PDP at {SETUP_PDP_DOCS_LINK}"
+            )
+            error = PermitConnectionError(msg, error=err, handled=handled)
+            cause: BaseException | None = error.original_error
+        except TimeoutError as timeout_error:
+            error, cause = self._timed_out(
+                "permit.check_all_tenants()",
+                "/allowed/all-tenants",
                 timeout_error,
                 session=session,
                 handled=handled,
@@ -1155,6 +1278,64 @@ class Enforcer:
                 )
             decisions.append(decision)
         return decisions
+
+    async def _read_allowed_tenants(
+        self, answer: object, response: aiohttp.ClientResponse
+    ) -> list[TenantDetails]:
+        """Read the tenants of an ``/allowed/all-tenants`` answer, in the order it lists them.
+
+        The PDP answers ``{"allowed_tenants": [...]}``, each entry a decision, as ``check()``
+        reads one, and the tenant it was made in. An entry whose ``allow`` is false is left
+        out, since the user is not authorized in its tenant.
+
+        Raises:
+            PermitConnectionError: If the answer has no ``allowed_tenants`` list, or an entry
+                is not a JSON object with a boolean ``allow`` and a tenant with a key. No
+                tenant of the call is returned then.
+        """
+        entries = answer.get("allowed_tenants") if isinstance(answer, dict) else None
+        if not isinstance(entries, list):
+            raise await self._unreadable_answer(
+                "permit.check_all_tenants()",
+                'the answer is not a JSON object with an "allowed_tenants" list',
+                response,
+            )
+        tenants: list[TenantDetails] = []
+        for position, entry in enumerate(entries, start=1):
+            read = _tenant_decision(entry)
+            if read is None:
+                raise await self._unreadable_answer(
+                    "permit.check_all_tenants()",
+                    f'the answer\'s "allowed_tenants" entry {position} of {len(entries)} is '
+                    f"not {_TENANT_DECISION}",
+                    response,
+                )
+            allowed, tenant = read
+            if allowed:
+                tenants.append(tenant)
+        return tenants
+
+    def _decision_query(
+        self, user: User, action: Action, resource: Resource, context: Context | None
+    ) -> _DecisionQuery:
+        """The query of the ``check()`` decision on ``user``, ``action`` and ``resource``.
+
+        The user and the resource are normalized as ``check()`` sends them, and ``context`` is
+        merged over the context store's base context.
+        """
+        normalized_user = UserInput(key=user) if isinstance(user, str) else UserInput(**user)
+        normalized_resource = self._normalize_resource(
+            self._resource_from_string(resource)
+            if isinstance(resource, str)
+            else ResourceInput(**resource)
+        )
+        body = {
+            "user": normalized_user.dict(exclude_unset=True),
+            "action": action,
+            "resource": normalized_resource.dict(exclude_unset=True),
+            "context": self._context_store.get_derived_context(context or {}),
+        }
+        return _DecisionQuery(normalized_user, normalized_resource, body)
 
     def _normalize_resource(self, resource: ResourceInput) -> ResourceInput:
         normalized_resource: ResourceInput = resource.copy()

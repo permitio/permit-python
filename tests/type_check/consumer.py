@@ -112,6 +112,16 @@ async def async_client() -> None:
         ),
         bool,
     )
+    assert_type(await permit.check_all_tenants("u", "read", "document"), list[TenantDetails])
+    assert_type(
+        await permit.check_all_tenants(
+            {"key": "u", "attributes": {"dept": "eng"}},
+            "read",
+            {"type": "document", "key": "d1"},
+            {"ip": "10.0.0.1"},
+        ),
+        list[TenantDetails],
+    )
     assert_type(
         await permit.bulk_check([{"user": "u", "action": "read", "resource": "document"}]),
         list[bool],
@@ -334,6 +344,7 @@ def sync_client() -> None:
 
     assert_type(permit.check("user", "read", "document"), bool)
     assert_type(permit.check_url("u", "GET", "https://app.example.com/d/1", "t1"), bool)
+    assert_type(permit.check_all_tenants("u", "read", "document:d1"), list[TenantDetails])
     assert_type(permit.get_user_permissions("u"), dict[str, Any])
     assert_type(permit.get_user_permissions("u", context={"ip": "10.0.0.1"}), dict[str, Any])
     assert_type(permit.get_user_tenants("u"), list[TenantDetails])
@@ -531,6 +542,7 @@ async def mistakes_stay_errors() -> None:
     # The blocking client returns values, not awaitables.
     await sync_permit.api.users.get("u")  # type: ignore[misc]
     await sync_permit.get_user_tenants("u")  # type: ignore[misc]
+    await sync_permit.check_all_tenants("u", "read", "document")  # type: ignore[misc]
     await sync_permit.close()  # type: ignore[func-returns-value, misc]
     # The async client returns awaitables, not values.
     _ = permit.api.users.get("u").email  # type: ignore[attr-defined]

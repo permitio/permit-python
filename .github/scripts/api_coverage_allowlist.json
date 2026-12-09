@@ -1002,14 +1002,6 @@
     },
     {
       "api": "pdp",
-      "operation": "POST /allowed/all-tenants",
-      "stage": "GA",
-      "status": "excluded",
-      "ticket": "PER-16015",
-      "reason": "Being retired; get_user_permissions() without a tenant filter is the replacement."
-    },
-    {
-      "api": "pdp",
       "operation": "GET /callbacks",
       "stage": "GA",
       "status": "excluded",

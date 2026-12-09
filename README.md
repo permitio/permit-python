@@ -100,13 +100,13 @@ with Permit(token="<YOUR_API_KEY>") as permit:
 - A server, or a proxy in between, that closes idle connections sooner, or closes one for
   another reason such as a restart, may close a connection just as a request goes out on it.
   The PDP's decision queries (`check()`, `bulk_check()`, `filter_objects()`, `check_url()`,
-  `authorized_users()`, `get_user_permissions()` and `get_user_tenants()`) are then sent
-  again, once, within what is left of their timeout, and so are GET, PUT and DELETE
-  requests, which aiohttp sends again itself. A POST or PATCH of `permit.api` or
-  `permit.elements`, such as a create, or a facts write sent through the PDP, is not sent
-  again: it raises `PermitConnectionError`, and the server may have applied it, as with any
-  connection that breaks during a request. Read the object back before you send the request
-  again.
+  `check_all_tenants()`, `authorized_users()`, `get_user_permissions()` and
+  `get_user_tenants()`) are then sent again, once, within what is left of their timeout,
+  and so are GET, PUT and DELETE requests, which aiohttp sends again itself. A POST or PATCH
+  of `permit.api` or `permit.elements`, such as a create, or a facts write sent through the
+  PDP, is not sent again: it raises `PermitConnectionError`, and the server may have
+  applied it, as with any connection that breaks during a request. Read the object back
+  before you send the request again.
 - Under steady traffic, a client keeps sending its requests over the connections it has
   open, to the server instances it first reached. A PDP scaled out behind a Kubernetes
   Service, or another load balancer that places connections rather than requests, gets
@@ -253,6 +253,22 @@ rules belong to the environment's proxy configs, which you set up in Permit. Whe
 matches, the answer is False. Only the container PDP serves this query: the cloud PDP answers
 404, which the SDK raises as a `PermitConnectionError` that says so. The blocking client has
 the same method.
+
+`check_all_tenants()` takes what `check()` takes, and returns the tenants in which the user
+may perform the action on the resource, as `TenantDetails` objects with a `key` and
+`attributes`:
+
+```py
+tenants = await permit.check_all_tenants("alice", "read", "document")
+```
+
+The PDP makes the `check()` decision in each tenant in turn, so a tenant in the resource is
+ignored. It reads each decision as `check()` does: an entry whose `allow` is false is left
+out, and an answer it cannot read raises `PermitConnectionError` rather than returning part of
+the list, or an empty one. Only the container PDP serves this query: the cloud PDP answers
+404, which the SDK raises as a `PermitConnectionError` that says so. On the cloud PDP,
+`get_user_permissions()` with no `tenants` filter lists the user's permissions in every
+tenant instead. The blocking client has the same method.
 
 ## Keys and ids
 

@@ -528,6 +528,10 @@ NOTES = {
         "Container PDP only: the cloud PDP does not serve this query. It answers 404, which "
         "this method raises as a ``PermitConnectionError`` that says so."
     ),
+    "check_all_tenants": (
+        "Container PDP only: the cloud PDP does not serve this query. It answers 404, which "
+        "this method raises as a ``PermitConnectionError`` that says so."
+    ),
 }
 
 

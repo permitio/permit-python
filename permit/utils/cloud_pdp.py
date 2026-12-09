@@ -3,8 +3,9 @@
 The cloud PDP serves the decision routes (``/allowed``, ``/allowed/bulk``,
 ``/authorized_users``, ``/user-permissions``, ``/user-tenants`` and AuthZEN) and ``/health``.
 A container PDP serves those too, and also the routes the cloud PDP does not:
-``/allowed_url``, the ``/local`` routes of ``permit.pdp_api``, and the ``/facts`` routes that
-``proxy_facts_via_pdp`` sends the facts methods of ``permit.api`` to.
+``/allowed_url``, ``/allowed/all-tenants``, the ``/local`` routes of ``permit.pdp_api``, and
+the ``/facts`` routes that ``proxy_facts_via_pdp`` sends the facts methods of ``permit.api``
+to.
 
 The cloud PDP answers a route it does not serve with a 404 that has an empty body. A
 container PDP's own 404 has a JSON body, and so does the API's 404 that its ``/facts``
@@ -27,6 +28,11 @@ USE_A_CONTAINER_PDP = "Point the SDK's `pdp` setting at a container PDP to use i
 USE_A_CONTAINER_PDP_FOR_FACTS = (
     "Point the SDK's `pdp` setting at a container PDP to use it, or turn proxy_facts_via_pdp "
     "off to send facts to the Permit REST API."
+)
+USE_A_CONTAINER_PDP_FOR_ALL_TENANTS = (
+    "Point the SDK's `pdp` setting at a container PDP to use it. On a hosted PDP, such as the "
+    "cloud PDP, call permit.get_user_permissions() with no `tenants` filter instead: it lists "
+    "the user's permissions in every tenant."
 )
 
 

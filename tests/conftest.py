@@ -93,11 +93,12 @@ def container_pdp(permit_config: PermitConfig) -> None:
     That PDP is the one PDP_URL names, or with PDP_URL unset and CLOUD_PDP=true, the cloud
     PDP. The CI jobs that run these tests start a container PDP and point PDP_URL at it.
 
-    For the tests of what only a container PDP serves: ``check_url``, the routes of
-    ``permit.pdp_api``, and the ``/facts`` routes that ``proxy_facts_via_pdp`` sends facts
-    to, for which the cloud PDP answers 404, and ABAC decisions, which the cloud PDP does not
-    evaluate. The tenant membership tests use it too: they pin the container PDP's answer to
-    ``get_user_tenants``, and ``tests/test_cloud_pdp_e2e.py`` checks the cloud PDP's.
+    For the tests of what only a container PDP serves: ``check_url``, ``check_all_tenants``,
+    the routes of ``permit.pdp_api``, and the ``/facts`` routes that ``proxy_facts_via_pdp``
+    sends facts to, for which the cloud PDP answers 404, and ABAC decisions, which the cloud
+    PDP does not evaluate. The tenant membership tests use it too: they pin the container
+    PDP's answer to ``get_user_tenants``, and ``tests/test_cloud_pdp_e2e.py`` checks the
+    cloud PDP's.
     """
     if permit_config.pdp.startswith(CLOUD_PDP_URL):
         pytest.skip(
