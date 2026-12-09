@@ -885,11 +885,16 @@ step 2 above names. The tag then sets the published version, suffix included: th
 writes it into `[project].version`. PyPI accepts each version once, so a version published
 from the wrong commit could not be replaced.
 
-One release runs at a time: a second one waits for the first to finish, and neither is
-cancelled. Two checks run first, and the build starts only if both pass:
+Publish one release at a time. A second release waits for the first to finish rather than
+cancelling it, but GitHub keeps only one waiting run: a third release cancels the waiting
+one, which must then be re-run. Two checks run first, and the build starts only if both
+pass:
 
 - **Tagged commit is on main** fails unless the tagged commit is on `main`
-  (`git merge-base --is-ancestor`), so a tag on a branch's commit publishes nothing.
+  (`git merge-base --is-ancestor`). A release runs the workflow as it is at the tagged
+  commit, so the job fails a release from a commit that is not on `main` only when that
+  commit's workflow has the job, as an older branch's may not. Releases from other commits
+  are stopped by the `pypi` environment's rules and the release-tag ruleset (below).
 - **Tests** runs every job of `.github/workflows/test.yml` on the tagged commit, through
   `workflow_call`, as `CI` runs them on a pull request: the `pytest` jobs with their e2e
   tests, the offline tests on every supported Python, the secret scan, the CI script tests

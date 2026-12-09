@@ -8,8 +8,9 @@ on:
 permissions:
   contents: read
 
-# One release at a time, and a second one waits rather than cancelling the first:
-# a cancelled release can stop between PyPI and the docs, or mid-upload.
+# A second release waits rather than cancelling the first, which could stop
+# mid-upload. GitHub keeps one waiting run per group, so a third release cancels
+# the waiting one, which must then be re-run: publish one release at a time.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -19,7 +20,10 @@ env:
 
 jobs:
   # A release tag can name any commit, and a release from a branch would ship
-  # code main never reviewed. This fails unless the tagged commit is on main.
+  # code main never reviewed. This fails unless the tagged commit is on main. A
+  # release runs this file as it is at the tagged commit, so the job stops only
+  # releases from commits whose copy has it; the pypi environment's rules and the
+  # release-tag ruleset stop the others (CONTRIBUTING.md, "Releasing").
   main-check:
     name: Tagged commit is on main
     runs-on: ubuntu-24.04

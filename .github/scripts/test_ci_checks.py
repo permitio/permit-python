@@ -945,7 +945,7 @@ def test_the_release_builds_only_after_the_main_check_and_the_tests(
     assert workflow["on"]["workflow_call"] == {"secrets": {"PROJECT_API_KEY": {"required": True}}}
 
 
-def test_releases_run_one_at_a_time_and_none_is_cancelled(publish: dict[str, Any]) -> None:
+def test_a_second_release_waits_rather_than_cancelling_the_first(publish: dict[str, Any]) -> None:
     assert publish["concurrency"] == {"group": "release", "cancel-in-progress": False}
 
 
