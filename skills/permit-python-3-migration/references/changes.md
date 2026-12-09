@@ -104,10 +104,23 @@ multidict 7 is a new major: it makes `istr` final, and `keys()` and iteration ov
 yield each key once, while `items()` and `len()` still count every pair. A project that imports
 multidict itself checks those uses when it raises the pin.
 
+permit 3.2.0 also declares dnspython, as `dnspython>=2.9.2,<3`. permit does not import it:
+email-validator, which pydantic uses for email fields, installs it and allows releases back to
+1.15.0. Releases before 2.9.2 have CVE-2026-128089, and releases before 2.9.0 also
+CVE-2026-114605, both HIGH. Without the floor, a project that already had one of them kept it
+when it installed permit. A project whose dnspython pin allows nothing from 2.9.2 up does not
+get permit 3.2.0.
+
+permit 3.2.0 also declares idna, as `idna>=3.19,<4`, the release it is tested on. permit does not
+import it: yarl and email-validator install it and allow releases back to 2.0. Releases before
+3.7 have CVE-2024-3651, and releases before 3.15 CVE-2026-45409, both MEDIUM. A project whose
+idna pin allows nothing from 3.19 up does not get permit 3.2.0.
+
 The scanner checks pins against the newest floors, so it reports an aiohttp pin that allows
 nothing from 3.14.5 up, a loguru pin that allows nothing from 0.8.0 up, a typing-extensions pin
-that allows nothing from 4.16.0 up, a multidict pin that allows nothing from 7.2.1 up, and a
-yarl pin that allows nothing from 1.25.1 up.
+that allows nothing from 4.16.0 up, a multidict pin that allows nothing from 7.2.1 up, a yarl
+pin that allows nothing from 1.25.1 up, a dnspython pin that allows nothing from 2.9.2 up, and
+an idna pin that allows nothing from 3.19 up.
 
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic

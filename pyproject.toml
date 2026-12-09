@@ -28,7 +28,8 @@ classifiers = [
 ]
 # Open ranges on purpose: this is a library, and consumers resolve these
 # against their own tree. The floors are the real exposure, which is why
-# .github/scripts/audit-deps.sh scans them with --resolution lowest-direct.
+# .github/scripts/audit-deps.sh scans them, and the lowest versions of what they
+# install, with --resolution lowest-direct and lowest.
 # Every floor but pydantic's is the release uv.lock pins, which CI tests, raised
 # by hand with each update (CONTRIBUTING.md, "Dependencies");
 # tests/test_offline_regressions.py fails while one is lower. The comments say
@@ -81,6 +82,17 @@ dependencies = [
     'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1; python_version < "3.13"',
     'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*; python_version == "3.13"',
     'pydantic[email]>=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*; python_version >= "3.14"',
+    # Not imported: pydantic[email] installs email-validator, which installs dnspython and
+    # allows releases back to 2.0.0 (1.15.0 under pydantic 1). Below 2.9.2 dnspython has
+    # CVE-2026-128089, and below 2.9.0 also CVE-2026-114605, both HIGH, so this floor keeps
+    # them out of every install (PER-20598). 2.9.0 and later require Python 3.11. The SDK
+    # makes no DNS query through it (tests/test_email_fields_skip_dns.py).
+    "dnspython>=2.9.2,<3",
+    # Not imported: yarl and email-validator install it, and allow releases back to 2.0.
+    # Below 3.7 idna has CVE-2024-3651, and below 3.15 CVE-2026-45409, both MEDIUM, so this
+    # floor keeps them out of every install (PER-20598). The floor is 3.19, the release
+    # uv.lock pins.
+    "idna>=3.19,<4",
     # Releases before 4.6 break `import permit` on 3.12+, before 4.12 on 3.13+, and
     # 4.12-4.13 lose TypedDict keys on 3.14.
     "typing-extensions>=4.16.0,<5",

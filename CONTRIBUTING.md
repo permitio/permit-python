@@ -106,22 +106,38 @@ uv run --group pydantic-v1 ty check
   `--exclude-newer-package` to `uv lock` on the command line is not enough: `uv.lock`
   records the options it was locked with, so `uv lock --check` and `uv sync --locked` then
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
-- The dependency audit (`.github/scripts/audit-deps.sh`) resolves six trees: the runtime
-  dependencies at their current resolution and at their floors under each pydantic major, and
-  the runtime plus `dev` dependencies, all on Python 3.11, the runtime dependencies on
-  Python 3.14, and the runtime plus `docs` dependencies on Python 3.14 at the versions
-  `uv.lock` pins, which build the API reference site. A fixable HIGH or CRITICAL advisory
-  in any tree fails the pull request and weekly audits; the release gate reads the runtime
-  trees only, so an advisory in a tool of the `dev` or `docs` group does not hold up a
-  release. The two floor trees are the ones `uv lock` and Dependabot never reach: they are
-  resolved with `--resolution lowest-direct`, which holds each runtime dependency at its
-  floor, and Dependabot's uv updates move `uv.lock` without raising a floor. When one of
-  them has a blocking advisory, the gate's log, its annotation, the report's "Floors to
-  raise" list and the weekly Slack message name the package and say to raise its floor in
-  `pyproject.toml` (or, for a package that is not a direct dependency, the floor of the
-  dependency that requires it) to the fixed version. `FLOOR_TREES` in
-  `.github/scripts/format_audit.py` lists those trees; `test_format_audit.py` keeps it equal
-  to the trees `audit-deps.sh` resolves that way. When the fixed version of an advisory cannot be installed on a supported Python,
+- The dependency audit (`.github/scripts/audit-deps.sh`) resolves ten trees. On Python 3.11
+  it resolves the runtime dependencies alone at their current resolution and, under each
+  pydantic major, with `--resolution lowest-direct` (each runtime dependency at its floor) and
+  with `--resolution lowest` (every package, transitive ones included, at the lowest release
+  the ranges allow). On Python 3.14 it resolves them at their current resolution and with
+  `--resolution lowest` under each pydantic major. The other two trees are the runtime plus
+  `dev` dependencies on Python 3.11, and the runtime plus `docs` dependencies on Python 3.14
+  at the versions `uv.lock` pins, which build the API reference site. A fixable HIGH or
+  CRITICAL advisory in any tree fails the pull request and weekly audits; the release gate
+  reads the runtime trees only, so an advisory in a tool of the `dev` or `docs` group does
+  not hold up a release.
+- The six lowest-version trees are the ones `uv lock` and Dependabot never reach:
+  Dependabot's uv updates move `uv.lock` without raising a floor, and the minimum of a
+  transitive dependency is set by the package that requires it, not by `pyproject.toml`.
+  When one of them has a blocking advisory, the gate's log, its annotation, the report's
+  "Floors to raise" list and the weekly Slack message say which floor fixes it: the
+  package's floor in `pyproject.toml`, raised to the fixed version (for pydantic, on its line
+  for the Python of the tree), or, for a package that is not a direct dependency, a floor of
+  its own added to `[project].dependencies`, as `dnspython>=2.9.2` was (PER-20598). They
+  name no floor when a tree at the current resolution has the advisory too: its fix does not
+  install within the ranges there, so no floor raised to it would resolve. The gate's log then
+  says to lift the cap that holds the fix back or, when no fixed version installs on that
+  Python, to accept the advisory in `.github/scripts/audit_exceptions.json` (below).
+  `FLOOR_TREES` and `RUNTIME_CEILINGS` in `.github/scripts/format_audit.py` list those trees;
+  `test_audit_deps.py` keeps them equal to the trees `audit-deps.sh` resolves each way.
+- The audit scans the lowest and the newest versions the ranges allow, not the releases
+  between them (PER-20598). An advisory confined to a range in the middle, such as
+  CVE-2026-104874 in multidict 6.7.0 to 6.9.0 while the floor was 4.5, reaches none of the
+  trees, and neither does the pydantic 2 floor on Python 3.13 (2.8.0), which lies between
+  the 3.11 and 3.14 floors. Raise the floor past such a range by hand when its advisory is
+  published, with a test like the multidict one in `tests/test_offline_regressions.py`.
+- When the fixed version of an advisory cannot be installed on a supported Python,
   `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
   (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
   version), `python` (the Python of the trees it applies to: `3.11` or `3.14`),

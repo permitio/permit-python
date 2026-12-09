@@ -45,7 +45,8 @@ Everyone who upgrades needs:
     `typing-extensions>=4.16.0,<5` and `loguru>=0.8.0,<1`, and raises multidict, which permit
     3.0.x allowed from 4.5, to `multidict>=6.9.1,<7`. It also adds `yarl>=1.25.1,<2`, which that
     aiohttp floor already requires. Releases after 3.1.0 raise multidict again, to
-    `multidict>=7.2.1,<8` (C3).
+    `multidict>=7.2.1,<8`, and permit 3.2.0 adds `dnspython>=2.9.2,<3` and `idna>=3.19,<4`
+    (C3).
 
 Code changes are needed only if you:
 
@@ -70,8 +71,8 @@ The deprecations (D1, D2) keep working in 3.x and warn.
       CI matrices, `.python-version` (C1).
 - [ ] If your code imports `httpx`, `certifi`, `anyio` or another package C2 lists, it declares
       it itself (C2).
-- [ ] No pin holds `aiohttp`, `pydantic`, `typing-extensions`, `loguru`, `multidict` or `yarl`
-      below the new floors (C3).
+- [ ] No pin holds `aiohttp`, `pydantic`, `typing-extensions`, `loguru`, `multidict`, `yarl`,
+      `dnspython` or `idna` below the new floors (C3).
 - [ ] You know whether you're on pydantic 1 or 2 (D1).
 - [ ] Optional: list what the upgrade touches with the scanner. It is read-only, needs only the
       standard library and runs on Python 3.8+, so it works before you move. It ships with the
@@ -179,6 +180,16 @@ it, so declare the ones your code imports first (C2).
     - permit 3.1.0 also declares yarl, which it imports directly, as `yarl>=1.25.1,<2`. aiohttp
       3.14.4 and later already require yarl 1.25.1, so this adds no limit beyond the aiohttp
       floor. A project whose yarl pin allows nothing from 1.25.1 up does not get permit 3.1.0.
+    - permit 3.2.0 also declares dnspython, as `dnspython>=2.9.2,<3`. permit does not import
+      it: email-validator, which pydantic uses for email fields, installs it and allows
+      releases back to 1.15.0. Releases before 2.9.2 have CVE-2026-128089, and releases before
+      2.9.0 also CVE-2026-114605, both HIGH. Without the floor, a project that already had one
+      of them kept it when it installed permit. A project whose dnspython pin allows nothing
+      from 2.9.2 up does not get permit 3.2.0.
+    - permit 3.2.0 also declares idna, as `idna>=3.19,<4`, the release it is tested on. permit
+      does not import it: yarl and email-validator install it and allow releases back to 2.0.
+      Releases before 3.7 have CVE-2024-3651, and releases before 3.15 CVE-2026-45409, both
+      MEDIUM. A project whose idna pin allows nothing from 3.19 up does not get permit 3.2.0.
 - **Who is affected:** projects that pin one of these packages below its floor. loguru 0.8.0's
   new default format also reaches every project that had an older loguru, pinned or not.
 - **What to do:** raise the pin. To keep loguru 0.7's log line, pass loguru 0.7's default

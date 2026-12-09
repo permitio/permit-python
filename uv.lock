@@ -1201,6 +1201,8 @@ version = "3.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
+    { name = "dnspython" },
+    { name = "idna" },
     { name = "loguru" },
     { name = "multidict" },
     { name = "pydantic", version = "1.10.26", source = { registry = "https://pypi.org/simple" }, extra = ["email"], marker = "extra == 'group-6-permit-pydantic-v1'" },
@@ -1242,6 +1244,8 @@ pydantic-v2 = [
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.14.5,<4" },
+    { name = "dnspython", specifier = ">=2.9.2,<3" },
+    { name = "idna", specifier = ">=3.19,<4" },
     { name = "loguru", specifier = ">=0.8.0,<1" },
     { name = "multidict", specifier = ">=7.2.1,<8" },
     { name = "pydantic", extras = ["email"], marker = "python_full_version < '3.13'", specifier = ">=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1" },

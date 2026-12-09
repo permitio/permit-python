@@ -710,6 +710,27 @@ def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
         assert not specifier.contains(affected), affected
 
 
+def test_dnspython_floor_excludes_the_releases_with_high_advisories() -> None:
+    # email-validator, which pydantic[email] installs, allows dnspython from 1.15.0 (from
+    # 2.0.0 under pydantic 2). CVE-2026-114605 is fixed in 2.9.0 and CVE-2026-128089 in 2.9.2.
+    # The audit's lowest trees found both (PER-20598).
+    for python_version in ("3.11", "3.14"):
+        specifier = runtime_requirement("dnspython", python_version).specifier
+        for affected in ("1.15.0", "2.0.0", "2.8.0", "2.9.1"):
+            assert not specifier.contains(affected), (python_version, affected)
+        assert specifier.contains("2.9.2"), python_version
+
+
+def test_idna_floor_excludes_the_releases_with_advisories() -> None:
+    # yarl and email-validator allow idna from 2.0. CVE-2024-3651 is fixed in 3.7 and
+    # CVE-2026-45409 in 3.15, both MEDIUM. The audit's lowest trees found both (PER-20598).
+    for python_version in ("3.11", "3.14"):
+        specifier = runtime_requirement("idna", python_version).specifier
+        for affected in ("2.0", "3.6", "3.14"):
+            assert not specifier.contains(affected), (python_version, affected)
+        assert specifier.contains("3.19"), python_version
+
+
 def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None:
     # The floor is the release uv.lock pins, per CONTRIBUTING ("Dependencies"). Dependabot's
     # uv updates move only uv.lock, so this test catches a floor left behind. pydantic is the
