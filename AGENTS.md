@@ -40,15 +40,15 @@ tests". The `e2e` tests need a Permit environment and a PDP: "End-to-end tests".
 - 100-character lines, absolute imports only, Google-style docstrings.
 - **Logging** goes through `permit.utils.sdk_logger`, which redacts the API key; ruff bans
   `logging` and `loguru.logger` elsewhere.
-- **Dependencies** change through `pyproject.toml` and `uv lock`, committed together. A
-  runtime floor follows the release `uv.lock` pins, and the tests fail until it does
-  (CONTRIBUTING.md, "Dependencies").
+- **Dependencies** change through `pyproject.toml` and `uv lock`, committed together. Every
+  runtime floor but pydantic's follows the release `uv.lock` pins, and the tests fail until
+  it does (CONTRIBUTING.md, "Dependencies").
 - **Generated files.** After changing an async API class, run
   `uv run python scripts/generate_sync_stubs.py`. `permit/api/models.py` is generated, then
   hand-edited: CONTRIBUTING.md, "Regenerating the API models".
 - **API coverage.** A new method gets its wire test in its API's offline module in the same
   change (CONTRIBUTING.md, "API coverage report").
 - **CI.** A new job in `.github/workflows/test.yml` goes into the `needs` of the `CI` job, with
-  `EXPECTED_JOBS` raised to match; a new secret goes into CONTRIBUTING.md's list and
-  `REPOSITORY_SECRETS` (CONTRIBUTING.md, "CI").
+  `EXPECTED_JOBS` raised to match (or to `ADVISORY_JOBS` for an advisory job); a new secret
+  goes into CONTRIBUTING.md's list and `REPOSITORY_SECRETS` (CONTRIBUTING.md, "CI").
 - Docs describe what the code does now, in plain, factual words.
