@@ -32,12 +32,14 @@ jobs:
           persist-credentials: false
 
       # .github/scripts/test_ci_checks.py runs this step against a planted origin.
+      # The full ref name: git reads origin/main as a tag of that name first, and
+      # the checkout fetches every tag.
       - name: Check that the tagged commit is on main
         shell: bash
         run: |
           set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
             echo "::error title=Release not from main::The release tag names ${GITHUB_SHA}, which is not on main. Tag a commit on main."
             exit 1
           fi

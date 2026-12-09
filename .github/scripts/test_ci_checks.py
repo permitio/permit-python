@@ -1088,6 +1088,23 @@ def test_the_release_stops_when_the_tagged_commit_is_not_on_main(
     )
 
 
+def test_a_tag_named_origin_main_does_not_stand_in_for_main(
+    publish: dict[str, Any], tmp_path: Path
+) -> None:
+    # git resolves the short name origin/main to refs/tags/origin/main before
+    # refs/remotes/origin/main, and the checkout fetches every tag.
+    origin = Origin(tmp_path)
+    origin.commit("main")
+    origin.publish("HEAD:main")
+    tagged = origin.commit("only on a branch")
+    origin.publish("HEAD:refs/heads/feature", f"{tagged}:refs/tags/origin/main")
+
+    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
+
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert completed.stdout.startswith("::error title=Release not from main::")
+
+
 def test_the_main_check_reads_the_whole_history(publish: dict[str, Any]) -> None:
     (checkout,) = [
         s
