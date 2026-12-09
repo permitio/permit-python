@@ -1060,9 +1060,17 @@ def assert_url_credentials_not_logged(app_sinks: AppSinks) -> str:
     return output
 
 
+# Characters that look like "@", in place of it: yarl refuses to parse a host that NFKC
+# normalization would turn into one with an "@", so a request refuses these as URLs that do not
+# parse.
+FULLWIDTH_AT_SIGN = "http://{user}:{password}\uff20{address}"
+SMALL_AT_SIGN = "http://{user}:{password}\ufe6b{address}"
+UNPARSED_TEMPLATES = frozenset({FULLWIDTH_AT_SIGN, SMALL_AT_SIGN})
+
 # The api_url and pdp values every request refuses (PER-16776), as templates: {address} is the
 # test server's host and port. Each holds URL_USER, URL_PASSWORD or the API key, which nothing
-# the request raises or logs may show.
+# the request raises or logs may show. Those in UNPARSED_TEMPLATES are refused as URLs that do
+# not parse, the others as URLs with an "@".
 REFUSED_URLS = [
     pytest.param("http://{user}:{password}@{address}", id="user-and-password"),
     pytest.param("http://{user}@{address}", id="user-only"),
@@ -1081,6 +1089,8 @@ REFUSED_URLS = [
     pytest.param("ftp://{user}:{password}\\x@{address}", id="password-with-a-backslash"),
     pytest.param("http://{key}:{password}@{address}", id="key-as-user-name"),
     pytest.param("http://{user}:{key}@{address}", id="key-as-password"),
+    pytest.param(FULLWIDTH_AT_SIGN, id="fullwidth-at-sign"),
+    pytest.param(SMALL_AT_SIGN, id="small-at-sign"),
 ]
 SECRETS = (URL_USER, URL_PASSWORD, *SENTINEL_SPELLINGS)
 
@@ -1109,10 +1119,29 @@ def unparsed_refusal(setting: str) -> str:
 
 
 def calls_and_settings(permit: Permit) -> list[tuple[Callable[[], object], str]]:
-    """A check, a REST API request and a PDP API request, each with the setting it goes to."""
+    """One call of each method that queries the PDP, and of each other kind of request.
+
+    Each comes with the setting it goes to: a REST API request, an Elements request and a
+    PDP API request besides the decision queries. A method that skipped the refusal would
+    send its request, or fail on the URL another way, so every test that refuses these
+    catches it.
+    """
+    resource = {"type": "document", "key": "doc-1"}
     return [
         (lambda: permit.check("user-1", "read", "document"), "pdp"),
+        (
+            lambda: permit.bulk_check(
+                [CheckQuery(user="user-1", action="read", resource=resource)]
+            ),
+            "pdp",
+        ),
+        (lambda: permit.check_url("user-1", "GET", "https://app.example/doc-1", "default"), "pdp"),
+        (lambda: permit.get_user_permissions("user-1"), "pdp"),
+        (lambda: permit.get_user_tenants("user-1"), "pdp"),
+        (lambda: permit.filter_objects("user-1", "read", {}, [resource]), "pdp"),
+        (lambda: permit.authorized_users("read", "document"), "pdp"),
         (permit.api.users.list, "api_url"),
+        (lambda: permit.elements.login_as("user-1", "default"), "api_url"),
         (permit.pdp_api.role_assignments.list, "pdp"),
     ]
 
@@ -1139,10 +1168,11 @@ async def test_a_request_refuses_an_api_url_or_pdp_with_credentials(
         )
     )
 
+    expected = unparsed_refusal if template in UNPARSED_TEMPLATES else refusal
     for call, setting in calls_and_settings(permit):
         with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
             await resolved(call())
-        assert str(caught.value) == refusal(setting)
+        assert str(caught.value) == expected(setting)
         assert_shows_no_secret(caught.value)
     await resolved(permit.close())
 
@@ -1255,24 +1285,27 @@ async def test_the_setting_without_credentials_still_works(
     )
 
 
+@pytest.mark.parametrize("setting", ["api_url", "pdp"])
 @pytest.mark.parametrize("template", REFUSED_URLS)
 def test_the_init_line_hides_an_api_url_or_pdp_that_requests_refuse(
-    httpserver: HTTPServer, app_sinks: AppSinks, template: str
+    httpserver: HTTPServer, app_sinks: AppSinks, template: str, setting: str
 ) -> None:
     good = httpserver.url_for("").rstrip("/")
-    config = PermitConfig(
-        token=SENTINEL,
-        api_url=refused_url(template, httpserver),
-        pdp=good,
-        log=LoggerConfig(enable=True, level="debug"),
-    )
+    refused = refused_url(template, httpserver)
+    log = LoggerConfig(enable=True, level="debug")
+    if setting == "api_url":
+        config = PermitConfig(token=SENTINEL, api_url=refused, pdp=good, log=log)
+        shown = f"api_url={CREDENTIALS_HIDDEN}, pdp={good}"
+    else:
+        config = PermitConfig(token=SENTINEL, api_url=good, pdp=refused, log=log)
+        shown = f"api_url={good}, pdp={CREDENTIALS_HIDDEN}"
 
     SyncPermit(config).close()
 
     [record] = [r for r in app_sinks.sdk_records() if "SDK initialized" in r["message"]]
-    assert record["message"] == (
-        f"[Permit] Permit SDK initialized: api_url={CREDENTIALS_HIDDEN}, pdp={good}"
-    )
+    assert record["message"] == f"[Permit] Permit SDK initialized: {shown}"
+    for secret in SECRETS:
+        assert secret not in app_sinks.everything()
 
 
 @pytest.mark.parametrize(
