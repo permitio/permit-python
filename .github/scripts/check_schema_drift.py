@@ -677,7 +677,7 @@ def run(args: argparse.Namespace) -> Result:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the check and write its reports; return the exit status (0, 1 or 2)."""
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument(
         "--models", required=True, help="the SDK's models module (permit/api/models.py)"
     )
