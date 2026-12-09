@@ -50,7 +50,9 @@ Code changes are needed only if you:
 - import a removed name (A3, A6);
 - read audit logs, relationship tuples or API keys (A4, A5);
 - pass `None` for a field in a create, sync or update call, as a model field or a dict value (W1);
-- assert on the exact requests permit sends, in HTTP mocks or recorded fixtures (W2-W6).
+- assert on the exact requests permit sends, in HTTP mocks or recorded fixtures (W2-W6);
+- parse loguru's default log line, or need it unchanged: permit 3.1.0 moves loguru to 0.8.0,
+  which adds the UTC offset to it (C3).
 
 The deprecations (D1, D2) keep working in 3.x and warn.
 
@@ -140,21 +142,43 @@ it, so declare the ones your code imports first (C2).
       does not get permit 3.1.0.
     - permit 3.1.0 also raises the loguru floor, to `loguru>=0.8.0,<1`, the release it is tested
       on, which fixes CVE-2026-120217, a ReDoS in loguru 0.7.3's colour-markup parser. A
-      project whose loguru pin allows nothing from 0.8.0 up does not get permit 3.1.0.
-      loguru 0.8.0 adds the UTC offset to the time in its default format
-      (`2026-12-09 10:15:00.123 +02:00 | INFO | ...`). Its default stderr sink leaves out colour
-      when `NO_COLOR` is set or `TERM` is `dumb`, and colours a stderr that is not a terminal
-      when `FORCE_COLOR` is set. The lines the SDK and your application write there change
-      with it.
+      project whose loguru pin allows nothing from 0.8.0 up does not get permit 3.1.0, and
+      every other project runs loguru 0.8.0 or later with it. loguru 0.8.0 adds the UTC offset
+      to the time in its default format:
+      `2026-12-09 10:15:00.123 +02:00 | INFO     | app:main:12 - message`. Every sink added
+      without `format=` uses that format, file sinks included, and so does the `text` of a
+      serialized record. The SDK adds no sink of its own, so its lines change with yours.
+      loguru 0.8.0's default stderr sink also leaves out colour when `NO_COLOR` is set or
+      `TERM` is `dumb`, and colours a stderr that is not a terminal when `FORCE_COLOR` is set.
     - permit 3.1.0 also raises the typing-extensions floor, to `typing-extensions>=4.16.0,<5`, the
       release it is tested on. A project whose typing-extensions pin allows nothing from 4.16.0 up
       does not get permit 3.1.0.
-- **Who is affected:** projects that pin one of these packages below its floor.
-- **What to do:** raise the pin.
+- **Who is affected:** projects that pin one of these packages below its floor. loguru 0.8.0's
+  new default format also reaches every project that had an older loguru, pinned or not.
+- **What to do:** raise the pin. To keep loguru 0.7's log line, pass loguru 0.7's default
+  format, shown below, as `format=` to each sink you add, starting with one in place of the
+  default sink: `logger.remove()`, then `logger.add(sys.stderr, format=...)`. Or set the
+  `LOGURU_FORMAT` environment variable to that format before the process starts, which
+  changes the default for every sink. It is 0.8.0's default format with
+  `{time:YYYY-MM-DD HH:mm:ss.SSS}` in place of `{time:YYYY-MM-DD HH:mm:ss.SSS Z}`.
 
 ```diff
 - aiohttp==3.12.14
 + aiohttp>=3.14.5,<4
+```
+
+```python
+import sys
+
+from loguru import logger
+
+LOGURU_0_7_FORMAT = (
+    "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+    "<level>{level: <8}</level> | "
+    "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+)
+logger.remove()
+logger.add(sys.stderr, format=LOGURU_0_7_FORMAT)
 ```
 
 Breaking change 4 in the release notes, the typed package, is covered under [Typing](#typing).

@@ -92,6 +92,28 @@ allows nothing from 0.8.0 up, and a typing-extensions pin that allows nothing fr
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic
   from 1 to 2 is D1, not C3.
+- Report: when the upgrade moves loguru from below 0.8.0, pinned or not (SKILL.md, step 3),
+  tell the user that the time in loguru's default format now ends with the UTC offset:
+  `2026-12-09 10:15:00.123 +02:00 | INFO     | app:main:12 - message`. Every sink added without
+  `format=` uses that format, file sinks and permit's own lines included, and so does the
+  `text` of a serialized record, so whatever parses those lines may need a change. To keep
+  loguru 0.7's line, pass loguru 0.7's default format as `format=` to each sink the project
+  adds, starting with one in place of the default sink, or set the `LOGURU_FORMAT`
+  environment variable to that format before the process starts:
+
+  ```python
+  import sys
+
+  from loguru import logger
+
+  LOGURU_0_7_FORMAT = (
+      "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+      "<level>{level: <8}</level> | "
+      "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+  )
+  logger.remove()
+  logger.add(sys.stderr, format=LOGURU_0_7_FORMAT)
+  ```
 
 ## Typing
 

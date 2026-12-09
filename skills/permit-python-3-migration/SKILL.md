@@ -61,6 +61,8 @@ it finds; 2 means a usage error. Group the findings by ID and read those entries
   it (`uv tree --invert --package NAME`, `pipdeptree -r -p NAME`); declare it only if nothing
   does.
 - Raise the pins C3 reports to the new floors.
+- Note the project's loguru version (its lock file or `pip show loguru`) before regenerating
+  and again after: if it moved from below 0.8.0, step 7 reports it.
 - Regenerate lock files with the project's tool (`uv lock`, `poetry lock`, `pipenv lock`,
   `pip-compile`), install, and check that `python -c "import permit"` works. A requirements file
   compiled by `pip-compile` or `uv pip compile` is a lock too: regenerate it with the command in
@@ -130,6 +132,8 @@ requests changed, not the behaviour) in `references/changes.md`.
 
 - **Changed:** files and edits, grouped by change ID.
 - **Needs a human decision:** remaining NEEDS-REVIEW items, each with a recommendation.
+- **Log format:** if loguru moved from below 0.8.0, its new default format and how to keep
+  the old one (C3 in `references/changes.md`, Report).
 - **Verified:** each command run (tests, type checker, linter, deprecation run, final scan) and
   its result. Say what could not be run and why.
 
