@@ -445,9 +445,12 @@ through `.github/scripts/gitleaks-scan.sh`. gitleaks reads its rules and allowli
 fails on a finding, printed as an annotation with where it is and its fingerprint but not
 the secret, and fails without scanning when `.gitleaks.toml` is missing or git cannot read
 the range. A secret that reached a commit stays in the history, so revoke it where it was
-issued; removing it in a later commit does not help. A finding that is not a secret goes in
-`.gitleaksignore`, by its fingerprint, with a comment saying why. To scan your branch the
-way the job does:
+issued; removing it in a later commit does not help. When a finding in your pull request is
+not a secret, allowlist its exact value or its path in `.gitleaks.toml`, with a comment
+saying why, or end its line with a `gitleaks:allow` comment. Do not list it in
+`.gitleaksignore`: a fingerprint names its commit, and a squash merge puts the change on
+`main` in a new commit, which the push's scan then fails on. `.gitleaksignore` is only for
+findings in commits already on `main`. To scan your branch the way the job does:
 
 ```sh
 gitleaks git --config .gitleaks.toml --redact --log-opts="origin/main..HEAD"

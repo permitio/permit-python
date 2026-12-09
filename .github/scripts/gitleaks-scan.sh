@@ -77,6 +77,8 @@ jq -r '
     + ("Commit \(.Commit[0:12]), fingerprint \(.Fingerprint): \(.Description)" | data)
 ' "${report}"
 echo "gitleaks found $(jq length "${report}") secret(s). Revoke each one where it was issued:" \
-  "it stays in the history. If a finding is not a secret, add its fingerprint to" \
-  ".gitleaksignore with a comment that says why."
+  "it stays in the history. If a finding in this change is not a secret, allowlist its exact" \
+  "value or its path in .gitleaks.toml, or end its line with a gitleaks:allow comment. Its" \
+  ".gitleaksignore fingerprint names its commit, which a squash merge replaces, so" \
+  ".gitleaksignore is only for findings in commits already on main."
 exit 1

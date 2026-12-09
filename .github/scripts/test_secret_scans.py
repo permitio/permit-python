@@ -423,7 +423,11 @@ def test_it_fails_on_a_finding_and_prints_where_it_is_without_the_secret(repo: R
         ),
     ]
     assert "gitleaks found 2 secret(s)." in result.stdout
-    assert ".gitleaksignore" in result.stdout
+    # A fingerprint names the pull request's commit, which a squash merge replaces.
+    advice = " ".join(result.stdout.split())
+    assert "allowlist its exact value or its path in .gitleaks.toml" in advice
+    assert "gitleaks:allow" in advice
+    assert ".gitleaksignore is only for findings in commits already on main." in advice
 
 
 @pytest.mark.parametrize("exit_code", [1, 2, 126])
