@@ -866,7 +866,8 @@ directory behind.
 To release version `X.Y.Z`:
 
 1. In a pull request, run `uv version --no-sync X.Y.Z`, which changes the version in
-   `pyproject.toml` and `uv.lock` and nothing else, and merge it.
+   `pyproject.toml` and `uv.lock` and nothing else. On a new minor version, also update the
+   supported-versions table in `SECURITY.md`. Merge it.
 2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
    `github-pages` environment accepts the API reference site's deploy from `v*` tags and
    `main` only (see [The API reference site](#the-api-reference-site)).
@@ -884,6 +885,13 @@ a tag on a later commit that still declares the version passes it, so tag the co
 step 2 above names. The tag then sets the published version, suffix included: the build
 writes it into `[project].version`. PyPI accepts each version once, so a version published
 from the wrong commit could not be replaced.
+
+A published GitHub release is immutable, and its tag cannot be moved. So when a release
+fails a check that runs before the build (**Tagged commit is on main**, or the tag check
+of **Build distribution**), fixing it takes a new release with a new tag on the right
+commit: the next patch version, or the same version with a `.post1` suffix. A release
+whose later job failed, such as a flaky test or an upload PyPI refused, can re-run that job
+on the same tag.
 
 Publish one release at a time. A second release waits for the first to finish rather than
 cancelling it, but GitHub keeps only one waiting run: a third release cancels the waiting
@@ -927,10 +935,11 @@ Then three jobs, each of which runs only if the one before it passed:
    `pypi` as a trusted publisher. Renaming the workflow file or the environment needs the
    same change on pypi.org first, or the next release cannot upload. PyPI does not check
    which branch or tag the job ran from, so a branch that edits the workflow to run on push
-   could upload too, and only the `pypi` environment's settings (Settings, Environments)
-   can stop it. Set them before the trusted publisher is registered on pypi.org: a
-   deployment rule that allows tags matching `v*` only, and a required reviewer. Add a tag
-   ruleset as well, so that only maintainers can create `v*` tags.
+   could upload too; the `pypi` environment's settings (Settings, Environments) stop it. The
+   environment deploys only from tags matching `v[0-9]*`, each deployment waits for the
+   approval of the `@permitio/r-d` team, and admins cannot bypass either rule. The
+   `Release tags` ruleset (Settings, Rules) lets only the organization's and the
+   repository's admins create, move or delete tags matching `v[0-9]*` or `[0-9]*`.
 
 Releases read one secret, `PROJECT_API_KEY`, which the release passes by name to the
 **Tests** run (see [Repository secrets](#repository-secrets)). The publish job has no token

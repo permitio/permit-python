@@ -296,9 +296,9 @@ jobs:
     # Renaming any of the three stops releases until that registration is
     # changed to match. PyPI does not check which branch or tag the job ran
     # from, so a branch that edits this file to run on push could upload too.
-    # Nothing in this file can stop that. Only the pypi environment's settings
-    # can, and they must allow deployments from tags matching v* only and
-    # require a reviewer (CONTRIBUTING.md, "Releasing").
+    # Nothing in this file can stop that. The pypi environment's settings do: it
+    # deploys only from tags matching v[0-9]*, after a required reviewer
+    # approves, and admins cannot bypass it (CONTRIBUTING.md, "Releasing").
     environment:
       name: pypi
       url: https://pypi.org/p/permit
