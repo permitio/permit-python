@@ -277,7 +277,7 @@ async def elements_token(permit: Permit, user: str, tenant: str) -> str:
     return ticket.element_bearer_token
 
 
-async def test_an_access_request_is_filed_listed_read_and_canceled_as_an_elements_login(
+async def test_access_requests_are_filed_listed_read_canceled_and_approved_as_an_elements_login(
     permit: Permit, sync_permit: SyncPermit, setup: Setup
 ) -> None:
     elements = permit.elements
@@ -320,3 +320,16 @@ async def test_an_access_request_is_filed_listed_read_and_canceled_as_an_element
     read_by_key = await permit.api.access_requests.get(filed.id, **as_reviewer_by_key)
     assert read_by_key.status == RequestStatus.canceled
     assert not await has_role(permit, setup.requester, setup.auditor, setup.tenant)
+
+    to_approve = await elements.create_access_request(
+        {"access_request_details": {"tenant": setup.tenant, "role": setup.billing}},
+        **as_requester,
+    )
+    approved = await elements.approve_access_request(
+        to_approve.id, {"reviewer_comment": "Welcome"}, **as_reviewer
+    )
+    assert approved.id == to_approve.id
+    assert approved.status == RequestStatus.approved
+    assert approved.reviewer_comment == "Welcome"
+    # Approving granted the role the request asked for, in its tenant.
+    assert await has_role(permit, setup.requester, setup.billing, setup.tenant)

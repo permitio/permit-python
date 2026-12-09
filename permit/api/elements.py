@@ -35,20 +35,23 @@ from permit.api.models import (
 from permit.config import PermitConfig
 from permit.utils.model_input import ModelInput
 from permit.utils.path_segments import path_segment
-from permit.utils.sdk_logger import sdk_logger
+from permit.utils.sdk_logger import MIN_SECRET_LENGTH, sdk_logger
 from permit.utils.sync import SyncClass
 
 # Printable ASCII without a space: what an HTTP header value carries as one token. "\Z", not
-# "$", so a trailing newline does not pass.
-ElementsToken = Annotated[str, Field(regex=r"^[!-~]+\Z")]
+# "$", so a trailing newline does not pass. At least as long as the shortest secret the SDK
+# redacts, so every token it sends is redacted.
+ElementsToken = Annotated[str, Field(min_length=MIN_SECRET_LENGTH, regex=r"^[!-~]+\Z")]
 """The end user's Elements token: the ``element_bearer_token`` that ``login_as()`` returns.
 
 The SDK sends it in the request's ``Authorization`` header, in place of the API key, and
 never keeps it: it is not stored on the client, and while the call runs the SDK's log
 records and the exceptions it raises show ``[REDACTED]`` in its place, as they do for the
-API key. Only printable ASCII characters other than a space are allowed; any other value,
-an empty one included, raises ``pydantic.v1.ValidationError``, whose message does not show
-the token, and nothing is sent.
+API key. Only printable ASCII characters other than a space are allowed, and at least 12
+of them (``permit.utils.sdk_logger.MIN_SECRET_LENGTH``, the shortest secret the SDK
+redacts; a token ``login_as()`` returns is longer). Any other value, an empty one included,
+raises ``pydantic.v1.ValidationError``, whose message does not show the token, and nothing
+is sent.
 """
 
 # The collections of an element's routes that the token's user acts on.
@@ -254,8 +257,9 @@ class ElementsApi(BasePermitApi):
                 resource, whatever resource it named, so a filter that names another
                 resource leaves all of them out.
             resource_instance: For an element of resource instances (ReBAC), the resource
-                instance whose requests to list, by id or ``"<resource>:<key>"``. The API
-                requires it for such an element and ignores it for an element of tenants.
+                instance whose requests to list, by key or id: the instance's key alone, such
+                as ``"readme"``, not ``"document:readme"``. The API requires it for such an
+                element and ignores it for an element of tenants.
             page: The page number to fetch, starting at 1 (default: 1).
             per_page: How many requests to fetch per page, at most 100 (default: 100).
 
@@ -661,8 +665,8 @@ class ElementsApi(BasePermitApi):
             elements_token: The user's Elements token (see ``ElementsToken``).
             status: Only the approvals with this status, such as ``RequestStatus.pending``.
             resource: Only the approvals on this resource type, by key or id.
-            resource_instance: Only the approvals on this resource instance, by id or
-                ``"<resource>:<key>"``.
+            resource_instance: Only the approvals on this resource instance, by key or id:
+                the instance's key alone, such as ``"readme"``, not ``"document:readme"``.
             page: The page number to fetch, starting at 1 (default: 1).
             per_page: How many approvals to fetch per page, at most 100 (default: 100).
 

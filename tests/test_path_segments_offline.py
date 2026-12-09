@@ -48,6 +48,7 @@ from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
 from permit.pdp_api.base import BasePdpPermitApi
 from permit.sync import Permit as SyncPermit
+from permit.utils.sdk_logger import MIN_SECRET_LENGTH
 from tests.keepalive_server import KeepAliveServer
 from tests.utils import ENVIRONMENT, FACTS, NOT_FOUND, ORG, PROJECT
 
@@ -444,7 +445,8 @@ class Tokens:
         self._value = value
 
     def text(self, slot: str) -> object:
-        return self._fill(slot, f"zq{len(self.slots):02d}qz")
+        # As long as the shortest Elements token the SDK takes, so it is not refused.
+        return self._fill(slot, f"zq{len(self.slots):02d}qz".ljust(MIN_SECRET_LENGTH, "z"))
 
     def uuid(self, slot: str) -> object:
         return self._fill(slot, UUID(f"7a9c0000-0000-4000-8000-{len(self.slots):012d}"))

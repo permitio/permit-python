@@ -202,8 +202,9 @@ class SyncElementsApi(BasePermitApi):
                 resource, whatever resource it named, so a filter that names another
                 resource leaves all of them out.
             resource_instance: For an element of resource instances (ReBAC), the resource
-                instance whose requests to list, by id or ``"<resource>:<key>"``. The API
-                requires it for such an element and ignores it for an element of tenants.
+                instance whose requests to list, by key or id: the instance's key alone, such
+                as ``"readme"``, not ``"document:readme"``. The API requires it for such an
+                element and ignores it for an element of tenants.
             page: The page number to fetch, starting at 1 (default: 1).
             per_page: How many requests to fetch per page, at most 100 (default: 100).
 
@@ -523,8 +524,8 @@ class SyncElementsApi(BasePermitApi):
             elements_token: The user's Elements token (see ``ElementsToken``).
             status: Only the approvals with this status, such as ``RequestStatus.pending``.
             resource: Only the approvals on this resource type, by key or id.
-            resource_instance: Only the approvals on this resource instance, by id or
-                ``"<resource>:<key>"``.
+            resource_instance: Only the approvals on this resource instance, by key or id:
+                the instance's key alone, such as ``"readme"``, not ``"document:readme"``.
             page: The page number to fetch, starting at 1 (default: 1).
             per_page: How many approvals to fetch per page, at most 100 (default: 100).
 
@@ -880,8 +881,9 @@ class SyncAccessRequestsApi(BasePermitApi):
             role: Only the requests for this role, by key or id.
             resource: Only the requests for a role on this resource type, by key or id.
             resource_instance: For an element of resource instances (ReBAC), the resource
-                instance whose requests to list, by id or ``"<resource>:<key>"``. The API
-                requires it for such an element and ignores it for an element of tenants.
+                instance whose requests to list, by key or id: the instance's key alone, such
+                as ``"readme"``, not ``"document:readme"``. The API requires it for such an
+                element and ignores it for an element of tenants.
             page: The page number to fetch, starting at 1 (default: 1).
             per_page: How many requests to fetch per page, at most 100 (default: 100).
 

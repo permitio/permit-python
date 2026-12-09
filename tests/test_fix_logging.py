@@ -6,6 +6,7 @@ loguru's default format, read through capsys, and a serialized (JSON) sink. Ever
 served by a local pytest_httpserver.
 """
 
+import asyncio
 import dataclasses
 import inspect
 import json
@@ -1438,6 +1439,114 @@ def test_a_key_of_12_characters_is_redacted_and_one_of_11_is_not() -> None:
     redactor.redact("b" * 12)
 
     assert redactor.scrub(f"{'a' * 11} {'b' * 12}") == f"{'a' * 11} {REDACTED}"
+
+
+# SdkLogger.redacting() (PER-16801): a secret replaced while a block runs, then dropped. The
+# Elements-route methods of permit.elements register the end user's Elements token with it for
+# one call, so the SDK's log records and exceptions show [REDACTED] in its place during the
+# call, and the registered secrets don't grow with every call. Each test uses an SdkLogger of
+# its own, so the process-wide one is untouched.
+ELEMENTS_TOKEN = "permit_elements_permit_login_4d1e8b2c6a0f"
+
+
+def test_a_secret_is_replaced_in_the_block_only() -> None:
+    redactor = SdkLogger()
+
+    with redactor.redacting(ELEMENTS_TOKEN):
+        assert redactor.scrub(f"Bearer {ELEMENTS_TOKEN}") == f"Bearer {REDACTED}"
+        assert redactor.scrub_bytes(ELEMENTS_TOKEN.encode()) == REDACTED.encode()
+
+    assert redactor.scrub(f"Bearer {ELEMENTS_TOKEN}") == f"Bearer {ELEMENTS_TOKEN}"
+
+
+def test_the_forms_redact_replaces_are_replaced() -> None:
+    """Without surrounding whitespace, and in lower case, as for the API key."""
+    redactor = SdkLogger()
+    secret = f" {ELEMENTS_TOKEN.upper()} "
+
+    with redactor.redacting(secret):
+        assert redactor.scrub(ELEMENTS_TOKEN.upper()) == REDACTED
+        assert redactor.scrub(ELEMENTS_TOKEN) == REDACTED
+
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_a_secret_stays_until_the_last_block_that_holds_it_ends() -> None:
+    redactor = SdkLogger()
+
+    with redactor.redacting(ELEMENTS_TOKEN):
+        with redactor.redacting(ELEMENTS_TOKEN):
+            pass
+        assert redactor.scrub(ELEMENTS_TOKEN) == REDACTED
+
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_concurrent_calls_with_one_token_keep_it_redacted() -> None:
+    """Two tasks at once: the first to end does not drop the other's secret."""
+    redactor = SdkLogger()
+    seen: list[str] = []
+
+    async def call(first: asyncio.Event, second: asyncio.Event) -> None:
+        with redactor.redacting(ELEMENTS_TOKEN):
+            first.set()
+            await second.wait()
+            seen.append(redactor.scrub(ELEMENTS_TOKEN))
+
+    async def both() -> None:
+        started, ended = asyncio.Event(), asyncio.Event()
+        late = asyncio.create_task(call(started, ended))
+        await started.wait()
+        with redactor.redacting(ELEMENTS_TOKEN):
+            pass
+        ended.set()
+        await late
+
+    asyncio.run(both())
+
+    assert seen == [REDACTED]
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_a_secret_is_dropped_when_the_block_raises() -> None:
+    redactor = SdkLogger()
+
+    with pytest.raises(RuntimeError), redactor.redacting(ELEMENTS_TOKEN):
+        raise RuntimeError(redactor.scrub(ELEMENTS_TOKEN))
+
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_a_secret_redact_registered_stays_after_a_block_of_it() -> None:
+    redactor = SdkLogger()
+    redactor.redact(SENTINEL)
+
+    with redactor.redacting(SENTINEL), redactor.redacting(ELEMENTS_TOKEN):
+        assert redactor.scrub(f"{SENTINEL} {ELEMENTS_TOKEN}") == f"{REDACTED} {REDACTED}"
+
+    assert redactor.scrub(f"{SENTINEL} {ELEMENTS_TOKEN}") == f"{REDACTED} {ELEMENTS_TOKEN}"
+
+
+def test_a_short_secret_is_ignored() -> None:
+    """Replacing a short value everywhere would mangle the SDK's own text."""
+    redactor = SdkLogger()
+
+    with redactor.redacting("Bearer"):
+        assert redactor.scrub("Bearer abc") == "Bearer abc"
+
+
+def test_a_copy_of_the_state_taken_before_a_secret_is_registered_restores_it() -> None:
+    """Tests save ``vars()`` of the process-wide logger and put it back after them."""
+    redactor = SdkLogger()
+    saved = vars(redactor).copy()
+
+    redactor.redact(SENTINEL)
+    with redactor.redacting(ELEMENTS_TOKEN):
+        vars(redactor).update(saved)
+    vars(redactor).update(saved)
+    redactor.redact(SENTINEL)
+
+    assert redactor.scrub(f"{SENTINEL} {ELEMENTS_TOKEN}") == f"{REDACTED} {ELEMENTS_TOKEN}"
 
 
 @pytest.mark.parametrize("level", ["10", " debug ", "DEBUG"])
