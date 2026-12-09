@@ -95,7 +95,8 @@ def path_segment(value: str | UUID, *, name: str) -> str:
     Raises:
         ValueError: If ``value`` is not a string or a UUID, is empty, ``"."`` or ``".."``,
             or has a ``/``, ``?``, ``#``, ``%``, backslash or control character (U+0000 to
-            U+001F, or U+007F).
+            U+001F, or U+007F), or a lone surrogate (U+D800 to U+DFFF), which UTF-8 cannot
+            encode.
     """
     if isinstance(value, UUID):
         return str(value)
@@ -113,7 +114,15 @@ def path_segment(value: str | UUID, *, name: str) -> str:
             f"percent-encoded."
         )
         raise ValueError(msg)
-    return quote(value, safe=_SEGMENT_SAFE)
+    try:
+        return quote(value, safe=_SEGMENT_SAFE)
+    except UnicodeEncodeError as error:
+        # A ValueError already, but one that names neither the argument nor the value.
+        msg = (
+            f"{name} must not have a lone surrogate, got {value!r}: UTF-8 cannot encode "
+            f"{value[error.start : error.end]!r}, so it cannot be sent in the request's URL path."
+        )
+        raise ValueError(msg) from error
 
 
 class ClientConfig(BaseModel):

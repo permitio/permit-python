@@ -234,6 +234,8 @@ VALUES = {
     "a\x1fb": "refused",
     "a\x7fb": "refused",
     "a\\b": "refused",
+    # A lone surrogate, which UTF-8 cannot encode.
+    "a\ud800b": "refused",
     "a b|c<d>\u00e9": "encoded",
     "a+b;c=d,e!$&'()*": "as is",
     "doc-1": "as is",
