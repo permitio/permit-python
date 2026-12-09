@@ -1275,6 +1275,11 @@ jobs:
           # Advanced Security. Keep it to the job log and the exit code.
           advanced-security: false
           persona: regular
+          # The action defaults to the newest zizmor, so a zizmor release could
+          # fail every PR. The action installs this version from a wheel it
+          # pins by hash. Move it with the action's pin (Dependabot updates the
+          # action, not this), to a release at least 7 days old.
+          version: "1.33.1"
 
       # actionlint shellchecks the `run:` blocks of workflows, not those of the
       # local actions under .github/actions. This step shellchecks each of their

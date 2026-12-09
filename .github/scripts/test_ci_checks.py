@@ -784,6 +784,18 @@ def test_the_required_checks_keep_their_names(workflow: dict[str, Any]) -> None:
     assert names == REQUIRED_CHECK_NAMES
 
 
+# --- zizmor's version -----------------------------------------------------------
+
+
+def test_workflow_hardening_runs_a_pinned_zizmor(workflow: dict[str, Any]) -> None:
+    # zizmor-action's `version` defaults to `latest`, the newest zizmor release.
+    steps = workflow["jobs"]["workflow-hardening"]["steps"]
+    (zizmor,) = [s for s in steps if str(s.get("uses", "")).startswith("zizmorcore/zizmor-action@")]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", str(zizmor["with"]["version"]))
+    assert zizmor["with"]["persona"] == "regular"
+    assert zizmor["with"].get("online-audits", True) in (True, "true")
+
+
 # --- every job has a time limit -----------------------------------------------
 
 
