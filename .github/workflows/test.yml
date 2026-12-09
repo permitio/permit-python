@@ -925,6 +925,8 @@ jobs:
   # than j178/prek-action, so CI runs the version developers run, Dependabot's
   # uv updates move it, and the dependency audit scans it.
   pre-commit:
+    # The check name the main ruleset requires: keep it exactly.
+    name: pre-commit
     runs-on: ubuntu-24.04
     # Under a minute with the hook environments cached; building them all
     # takes a few.
