@@ -1,0 +1,16 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue
+    url: https://github.com/permitio/permit-python/security/advisories/new
+    about: >-
+      Report security issues privately, through GitHub's private vulnerability reporting, as
+      the security policy says. Please don't open a public issue for one.
+  - name: Security policy
+    url: https://github.com/permitio/permit-python/blob/main/SECURITY.md
+    about: Supported versions, what to include in a report, and how reports are handled.
+  - name: Documentation
+    url: https://docs.permit.io/sdk/python/quickstart-python
+    about: Guides and answers to questions about using the SDK and Permit.io.
+  - name: API reference
+    url: https://permitio.github.io/permit-python/
+    about: Every public class and method of the SDK, and the models they take and return.
