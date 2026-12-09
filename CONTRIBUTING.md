@@ -68,9 +68,11 @@ uv run --group pydantic-v1 ty check
   apart from the dev pins, so add a new runtime dependency to that group's patterns. Update
   the comment above the floor too. For aiohttp, typing-extensions and loguru, `skills/tests`
   fails until section C3 of `MIGRATION.md` and of the migration skill's
-  `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor. pydantic
-  is the exception: Dependabot does not update it, and its floors are set per Python range
-  for the reasons in the comments above its lines.
+  `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor. Read the
+  new release's changelog too, and describe in both C3 sections any change your users will
+  see, as they do for loguru 0.8.0's default format. pydantic is the exception: Dependabot
+  does not update it, and its floors are set per Python range for the reasons in the
+  comments above its lines.
 - Dev tools are exact pins in the `dev` dependency group, which `uv sync` installs by
   default.
 - After changing either, run `uv lock` and commit `uv.lock` with the change. The `uv-lock`
