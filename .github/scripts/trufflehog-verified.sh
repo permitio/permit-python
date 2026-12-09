@@ -4,17 +4,27 @@
 # authenticating with them at their provider. Each candidate it finds is sent to
 # its provider, which may log a failed sign-in.
 #
-# Prints each verified secret as an error annotation with its file, line, commit and
-# detector, and TruffleHog's redacted form of it when the detector has one. It never
-# prints the secret: TruffleHog's Raw, RawV2 and SecretParts fields are not read.
+# The log of a public repository's run is public, so it gets only how many secrets
+# TruffleHog verified and which detectors found them. Where each one is goes to the
+# file LOCATIONS_FILE names, which security.yml posts to Slack: one line per secret,
+# in Slack's mrkdwn, with its detector, TruffleHog's redacted form of it when the
+# detector has one, its file, line and commit. Nothing prints the secret:
+# TruffleHog's Raw, RawV2 and SecretParts fields are not read. The results are
+# reported whatever TruffleHog's exit code, before it picks this script's.
 #
-# Exit codes: 0 no verified secret; 1 a verified secret; 2 the scan did not complete.
+# Exit codes: 0 no verified secret; 1 a verified secret; 2 the scan did not complete,
+# LOCATIONS_FILE is not set, or TruffleHog's results are not JSON lines.
 set -euo pipefail
 
 did_not_complete() {
   echo "::error title=TruffleHog scan did not complete::$1"
   exit 2
 }
+
+if [[ -z ${LOCATIONS_FILE:-} ]]; then
+  did_not_complete "LOCATIONS_FILE is not set. It names the file that gets where each verified secret is."
+fi
+: >"${LOCATIONS_FILE}"
 
 results=$(mktemp)
 log=$(mktemp)
@@ -26,28 +36,45 @@ trufflehog git "file://${PWD}" --results=verified --json --no-update \
 jq -rR 'fromjson? | select(.level == "error") | "TruffleHog: \(.msg): \(.error // "")"' "${log}"
 finished=$(jq -rR 'fromjson? | select(.msg == "finished scanning") | "\(.chunks) chunks, \(.bytes) bytes"' "${log}")
 
+if ! verified=$(jq -s length "${results}" 2>/dev/null); then
+  did_not_complete "TruffleHog exited ${status}, and its results are not JSON lines."
+fi
+
+if ((verified > 0)); then
+  jq -rs '
+    def data: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
+    "::error title=TruffleHog verified secrets::"
+      + ("TruffleHog verified \(length) secret(s) that still work, found by \([.[].DetectorName] | unique | join(", ")). "
+        + "Where each one is goes to Slack, not to this public log. Revoke each one where it was "
+        + "issued: removing it from the code does not, as it stays in the history." | data)
+  ' "${results}"
+  jq -r '
+    def mrkdwn: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("[\r\n]"; " ");
+    (.SourceMetadata.Data.Git // {}) as $git
+    | (.Redacted // "") as $redacted
+    | "• \(.DetectorName | mrkdwn)"
+      + (if $redacted == "" then "" else " (\($redacted | mrkdwn))" end)
+      + ": \($git.file // "unknown file" | mrkdwn), line \($git.line // 0 | mrkdwn),"
+      + " commit \(($git.commit // "unknown")[0:12] | mrkdwn)"
+  ' "${results}" >"${LOCATIONS_FILE}"
+fi
+
 case ${status} in
 0)
+  if ((verified > 0)); then
+    exit 1
+  fi
   if [[ -z ${finished} ]]; then
     did_not_complete "TruffleHog exited 0 without logging that it finished scanning."
   fi
   echo "TruffleHog found no verified secret in ${finished}."
   exit 0
   ;;
-183) ;;
+183)
+  if ((verified == 0)); then
+    did_not_complete "TruffleHog exited 183, as it does on a verified secret, but printed no result."
+  fi
+  exit 1
+  ;;
 *) did_not_complete "TruffleHog exited ${status}." ;;
 esac
-
-jq -r '
-  def data: gsub("%"; "%25") | gsub("\r"; "%0D") | gsub("\n"; "%0A");
-  def property: data | gsub(":"; "%3A") | gsub(","; "%2C");
-  (.SourceMetadata.Data.Git // {}) as $git
-  | (.Redacted // "") as $redacted
-  | "::error file=\($git.file // "" | property),line=\($git.line // 0),title=\("TruffleHog verified " + .DetectorName | property)::"
-    + ("Commit \(($git.commit // "")[0:12]): a working \(.DetectorName) credential"
-      + (if $redacted == "" then "" else " (\($redacted))" end)
-      + ". Revoke it at its provider." | data)
-' "${results}"
-echo "TruffleHog found $(jq -s length "${results}") verified secret(s). Each still works:" \
-  "revoke it where it was issued. Removing it from the code does not, as it stays in the history."
-exit 1

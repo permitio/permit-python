@@ -8,8 +8,9 @@ on a secret TruffleHog verified still works. These tests run the scripts: the in
 archives they build and serve as file:// URLs, the scans in planted git repositories and
 directories with stand-ins for gitleaks and TruffleHog that record how they were called
 and write planted reports. They read the workflows with yq (mikefarah v4) and run the
-install steps, the weekly gitleaks step and the Slack message step with stand-ins for
-curl, gitleaks and the audit's formatter. They need bash, git, jq, tar and curl on PATH.
+install steps, the weekly gitleaks step, the step that posts where TruffleHog's verified
+secrets are and the Slack message step with stand-ins for curl, gitleaks and the audit's
+formatter. They need bash, git, jq, tar and curl on PATH.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_secret_scans.py
@@ -600,21 +601,34 @@ class TruffleHogRun:
         self.bin_dir = tmp_path / "bin"
         stand_in(self.bin_dir, "trufflehog", FAKE_TRUFFLEHOG)
         self.args_log = tmp_path / "trufflehog-args.json"
+        self.locations = tmp_path / "locations.txt"
         self.repo = tmp_path / "repo"
         self.repo.mkdir()
 
     def run(
-        self, results: list[dict[str, object]], log: list[object], exit_code: int
+        self,
+        results: list[dict[str, object]] | str,
+        log: list[object],
+        exit_code: int,
+        *,
+        locations: bool = True,
     ) -> subprocess.CompletedProcess[str]:
         lines = [entry if isinstance(entry, str) else json.dumps(entry) for entry in log]
+        if not isinstance(results, str):
+            results = "".join(json.dumps(result) + "\n" for result in results)
         env = {
             "PATH": f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
             "TRUFFLEHOG_ARGS": str(self.args_log),
-            "FAKE_RESULTS": "".join(json.dumps(result) + "\n" for result in results),
+            "FAKE_RESULTS": results,
             "FAKE_LOG": "".join(line + "\n" for line in lines),
             "FAKE_EXIT": str(exit_code),
         }
+        if locations:
+            env["LOCATIONS_FILE"] = str(self.locations)
         return bash(TRUFFLEHOG, [], env, self.repo)
+
+    def located(self) -> list[str]:
+        return self.locations.read_text(encoding="utf-8").splitlines()
 
     def args(self) -> list[str]:
         args: list[str] = json.loads(self.args_log.read_text(encoding="utf-8"))
@@ -651,10 +665,13 @@ def verified(**fields: object) -> dict[str, object]:
 def test_trufflehog_scans_the_history_for_verified_secrets_only(
     trufflehog: TruffleHogRun,
 ) -> None:
+    trufflehog.locations.write_text("left by an earlier run\n", encoding="utf-8")
+
     result = trufflehog.run([], [FINISHED], exit_code=0)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "TruffleHog found no verified secret in 20440 chunks, 16763617 bytes.\n"
+    assert trufflehog.located() == []
     assert trufflehog.args() == [
         "git",
         f"file://{trufflehog.repo.resolve()}",
@@ -666,38 +683,90 @@ def test_trufflehog_scans_the_history_for_verified_secrets_only(
     ]
 
 
-def test_trufflehog_fails_on_a_verified_secret_and_never_prints_it(
+VERIFIED = [
+    verified(),
+    verified(
+        DetectorName="Stripe",
+        Redacted="rk_live_REDACTED",
+        SourceMetadata={"Data": {"Git": {"commit": "0" * 40, "file": "a <b> & c.py", "line": 2}}},
+    ),
+    verified(),
+]
+# Where VERIFIED's secrets are, as the Slack post shows it: < > & escaped for mrkdwn.
+VERIFIED_LOCATIONS = [
+    "• Github: tests/conftest.py, line 7, commit fedcba987654",
+    "• Stripe (rk_live_REDACTED): a &lt;b&gt; &amp; c.py, line 2, commit 000000000000",
+    "• Github: tests/conftest.py, line 7, commit fedcba987654",
+]
+VERIFIED_ANNOTATION = (
+    "::error title=TruffleHog verified secrets::TruffleHog verified 3 secret(s) that still"
+    " work, found by Github, Stripe. Where each one is goes to Slack, not to this public log."
+    " Revoke each one where it was issued: removing it from the code does not, as it stays in"
+    " the history."
+)
+
+
+def test_trufflehog_fails_on_a_verified_secret_and_logs_only_its_count_and_detector(
     trufflehog: TruffleHogRun,
 ) -> None:
-    results = [
-        verified(),
-        verified(
-            DetectorName="Stripe",
-            Redacted="rk_live_REDACTED",
-            SourceMetadata={
-                "Data": {"Git": {"commit": "0" * 40, "file": "a, b: c%.py", "line": 2}}
-            },
-        ),
-    ]
-
-    result = trufflehog.run(results, [FINISHED], exit_code=183)
+    result = trufflehog.run(VERIFIED, [FINISHED], exit_code=183)
 
     assert result.returncode == 1
-    assert PLANTED_SECRET not in result.stdout + result.stderr
-    assert "someone@example.com" not in result.stdout
-    errors = [line for line in result.stdout.splitlines() if line.startswith("::error")]
-    assert errors == [
-        (
-            "::error file=tests/conftest.py,line=7,title=TruffleHog verified Github::"
-            "Commit fedcba987654: a working Github credential. Revoke it at its provider."
-        ),
-        (
-            "::error file=a%2C b%3A c%25.py,line=2,title=TruffleHog verified Stripe::"
-            "Commit 000000000000: a working Stripe credential (rk_live_REDACTED)."
-            " Revoke it at its provider."
-        ),
-    ]
-    assert "TruffleHog found 2 verified secret(s)." in result.stdout
+    assert result.stdout.splitlines() == [VERIFIED_ANNOTATION]
+    assert result.stderr == ""
+    assert trufflehog.located() == VERIFIED_LOCATIONS
+    located = "\n".join(trufflehog.located())
+    assert PLANTED_SECRET not in located
+    assert "someone@example.com" not in located
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 137])
+def test_trufflehog_reports_verified_secrets_whatever_it_exits_with(
+    trufflehog: TruffleHogRun, exit_code: int
+) -> None:
+    result = trufflehog.run(VERIFIED[:1], [FINISHED], exit_code=exit_code)
+
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("::error title=TruffleHog verified secrets::TruffleHog verified 1")
+    assert trufflehog.located() == VERIFIED_LOCATIONS[:1]
+    if exit_code == 0:
+        assert result.returncode == 1
+        assert len(lines) == 1
+    else:
+        assert result.returncode == 2
+        assert lines[1:] == [f"{TRUFFLEHOG_DID_NOT_COMPLETE}TruffleHog exited {exit_code}."]
+
+
+def test_trufflehog_that_exits_183_with_no_result_did_not_complete(
+    trufflehog: TruffleHogRun,
+) -> None:
+    result = trufflehog.run([], [FINISHED], exit_code=183)
+
+    assert result.returncode == 2
+    assert result.stdout == (
+        f"{TRUFFLEHOG_DID_NOT_COMPLETE}TruffleHog exited 183, as it does on a verified secret,"
+        " but printed no result.\n"
+    )
+
+
+def test_trufflehog_results_that_are_not_json_lines_did_not_complete(
+    trufflehog: TruffleHogRun,
+) -> None:
+    result = trufflehog.run("not json\n", [FINISHED], exit_code=183)
+
+    assert result.returncode == 2
+    assert result.stdout == (
+        f"{TRUFFLEHOG_DID_NOT_COMPLETE}TruffleHog exited 183, and its results are not JSON lines.\n"
+    )
+    assert trufflehog.located() == []
+
+
+def test_trufflehog_does_not_scan_without_a_locations_file(trufflehog: TruffleHogRun) -> None:
+    result = trufflehog.run(VERIFIED, [FINISHED], exit_code=183, locations=False)
+
+    assert result.returncode == 2
+    assert result.stdout.startswith(f"{TRUFFLEHOG_DID_NOT_COMPLETE}LOCATIONS_FILE is not set.")
+    assert not trufflehog.args_log.exists()
 
 
 def test_trufflehog_that_did_not_log_a_finished_scan_did_not_complete(
@@ -750,7 +819,120 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
     }
     scan = steps_named(security_workflow, "trufflehog", "Scan the history for verified secrets")
     assert scan["run"] == ".github/scripts/trufflehog-verified.sh"
+    post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
+    assert scan["env"]["LOCATIONS_FILE"] == post["env"]["LOCATIONS_FILE"]
+    assert post["if"] == "${{ failure() }}"
     assert security_workflow["jobs"]["notify"]["needs"] == ["audit", "gitleaks", "trufflehog"]
+
+
+# --- where the verified secrets are, posted to Slack --------------------------------
+
+POST_LOCATIONS = "Post where the verified secrets are to Slack"
+WEBHOOK = "https://hooks.slack.com/services/T000/B000/planted"
+
+# Records its arguments in CURL_ARGS, its stdin (the config) in CURL_STDIN and the file
+# --data-binary @FILE names in CURL_DATA.
+FAKE_SLACK_CURL = """\
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+with open(os.environ["CURL_ARGS"], "w", encoding="utf-8") as log:
+    json.dump(args, log)
+with open(os.environ["CURL_STDIN"], "w", encoding="utf-8") as log:
+    log.write(sys.stdin.read())
+data = args[args.index("--data-binary") + 1].removeprefix("@")
+with open(data, encoding="utf-8") as payload:
+    text = payload.read()
+with open(os.environ["CURL_DATA"], "w", encoding="utf-8") as out:
+    out.write(text)
+"""
+
+
+class SlackPost:
+    """Runs the step that posts where the verified secrets are, with a stand-in curl."""
+
+    def __init__(self, workflow: dict[str, Any], tmp_path: Path) -> None:
+        self.step = steps_named(workflow, "trufflehog", POST_LOCATIONS)
+        self.tmp_path = tmp_path
+        self.bin_dir = tmp_path / "bin"
+        stand_in(self.bin_dir, "curl", FAKE_SLACK_CURL)
+        self.locations = tmp_path / "locations.txt"
+        self.args = tmp_path / "curl-args.json"
+        self.stdin = tmp_path / "curl-stdin"
+        self.data = tmp_path / "curl-data.json"
+
+    def run(self, webhook: str) -> subprocess.CompletedProcess[str]:
+        script = self.tmp_path / "step.sh"
+        script.write_text(self.step["run"], encoding="utf-8")
+        env = {
+            "PATH": f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "RUNNER_TEMP": str(self.tmp_path),
+            "LOCATIONS_FILE": str(self.locations),
+            "SLACK_WEBHOOK_URL": webhook,
+            "REPO": "permitio/permit-python",
+            "RUN_URL": "https://run",
+            "CURL_ARGS": str(self.args),
+            "CURL_STDIN": str(self.stdin),
+            "CURL_DATA": str(self.data),
+        }
+        return bash(script, [], env, self.tmp_path)
+
+
+@pytest.fixture
+def slack_post(security_workflow: dict[str, Any], tmp_path: Path) -> SlackPost:
+    return SlackPost(security_workflow, tmp_path)
+
+
+def test_the_locations_go_to_slack_with_the_webhook_off_the_command_line(
+    slack_post: SlackPost,
+) -> None:
+    slack_post.locations.write_text("\n".join(VERIFIED_LOCATIONS) + "\n", encoding="utf-8")
+
+    result = slack_post.run(WEBHOOK)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == ""
+    args: list[str] = json.loads(slack_post.args.read_text(encoding="utf-8"))
+    assert WEBHOOK not in " ".join(args)
+    assert args[:2] == ["--config", "-"]
+    assert "--fail" in args
+    assert args[args.index("--max-time") + 1] == "30"
+    assert slack_post.stdin.read_text(encoding="utf-8") == f'url = "{WEBHOOK}"\n'
+    payload = json.loads(slack_post.data.read_text(encoding="utf-8"))
+    assert payload == {
+        "text": (
+            ":rotating_light: *permitio/permit-python - TruffleHog verified secrets that still"
+            " work.* Revoke each one where it was issued.\n"
+            + "\n".join(VERIFIED_LOCATIONS)
+            + "\n>https://run"
+        )
+    }
+
+
+@pytest.mark.parametrize("locations", [None, ""], ids=["no file", "empty file"])
+def test_nothing_goes_to_slack_without_a_location(
+    slack_post: SlackPost, locations: str | None
+) -> None:
+    if locations is not None:
+        slack_post.locations.write_text(locations, encoding="utf-8")
+
+    result = slack_post.run(WEBHOOK)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "nothing is posted" in result.stdout
+    assert not slack_post.args.exists()
+
+
+def test_without_a_webhook_the_post_warns_and_sends_nothing(slack_post: SlackPost) -> None:
+    slack_post.locations.write_text(VERIFIED_LOCATIONS[0] + "\n", encoding="utf-8")
+
+    result = slack_post.run("")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith("::warning title=Slack not configured::")
+    assert not slack_post.args.exists()
 
 
 SARIF = {"runs": [{"results": [{"ruleId": "generic-api-key"}, {"ruleId": "github-pat"}]}]}
@@ -879,5 +1061,6 @@ def test_slack_raises_the_alarm_when_trufflehog_did_not_pass(
     assert text[-3].startswith(
         f":rotating_light: *permitio/permit-python - TruffleHog: {trufflehog_result}.*"
     )
+    assert "Where each working secret is was posted before this message." in text[-3]
     assert text[-2] == ">https://run"
     assert text[-1] == ":warning: *gitleaks: failure.* The history was not scanned. See https://run"

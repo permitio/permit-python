@@ -107,8 +107,10 @@ jobs:
   # TruffleHog on the history, keeping only verified secrets: candidates it
   # confirmed still work by authenticating with them at their provider
   # (.github/scripts/trufflehog-verified.sh). Each candidate it finds is sent to its
-  # provider, which may log a failed sign-in. A verified secret fails the job, and
-  # Slack says so; the log names its file, line and detector, never the secret.
+  # provider, which may log a failed sign-in. A verified secret fails the job. The
+  # log is as public as the repository, so it gives only how many secrets there are
+  # and their detectors; the job posts each one's file, line and commit to Slack.
+  # Nothing shows the secret.
   trufflehog:
     name: TruffleHog (verified secrets)
     runs-on: ubuntu-24.04
@@ -139,7 +141,39 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
       - name: Scan the history for verified secrets
+        env:
+          LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
         run: .github/scripts/trufflehog-verified.sh
+
+      # Where each verified secret is, which the scan left out of the log. curl
+      # posts it, so it never reaches a log, as an action's inputs or a step's env
+      # would. It runs when the scan failed, and posts when the scan wrote a location.
+      - name: Post where the verified secrets are to Slack
+        if: ${{ failure() }}
+        env:
+          LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! -s ${LOCATIONS_FILE} ]]; then
+            echo "The scan wrote no location of a verified secret, so nothing is posted."
+            exit 0
+          fi
+          if [[ -z ${SLACK_WEBHOOK_URL} ]]; then
+            echo "::warning title=Slack not configured::SLACK_WEBHOOK_URL is not set, so where each verified secret is was not posted. Run LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh in a clone to see it."
+            exit 0
+          fi
+          payload="${RUNNER_TEMP}/trufflehog-slack.json"
+          jq -Rs --arg repo "${REPO}" --arg run "${RUN_URL}" '{text: (
+            ":rotating_light: *\($repo) - TruffleHog verified secrets that still work.*"
+            + " Revoke each one where it was issued.\n" + . + ">\($run)")}' \
+            "${LOCATIONS_FILE}" >"${payload}"
+          # The webhook goes to curl on stdin, not on its command line.
+          printf 'url = "%s"\n' "${SLACK_WEBHOOK_URL}" |
+            curl --config - --fail --silent --show-error --max-time 30 --retry 3 \
+              --header "Content-Type: application/json" --data-binary "@${payload}"
 
   # Weekly only. A scheduled run has no PR to comment on, so Slack is the only
   # channel that reaches a person -- which is why it carries the findings
@@ -242,7 +276,7 @@ jobs:
             if [ "${TRUFFLEHOG_RESULT}" = success ]; then
               echo "*Secret scan:* TruffleHog found no verified secret in the history."
             else
-              echo ":rotating_light: *${REPO} - TruffleHog: ${TRUFFLEHOG_RESULT}.* It found a working secret in the history, or did not complete. The run's log says which; revoke a working secret where it was issued."
+              echo ":rotating_light: *${REPO} - TruffleHog: ${TRUFFLEHOG_RESULT}.* It found a working secret in the history, or did not complete; the run's log says which. Where each working secret is was posted before this message. Revoke each one where it was issued."
               echo ">${RUN_URL}"
             fi
             if [ "${GITLEAKS_RESULT}" = success ]; then

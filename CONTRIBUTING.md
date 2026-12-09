@@ -466,8 +466,10 @@ Every Monday, with the dependency audit, `security.yml` scans the whole history 
 - `TruffleHog (verified secrets)` runs TruffleHog through
   `.github/scripts/trufflehog-verified.sh` and keeps only the secrets it verified, by
   authenticating with each candidate at its provider, still work. A verified secret fails
-  the job and the Slack message, which carries both results, says so; the log names its
-  file, line, commit and detector, never the secret. Revoke it where it was issued. Its
+  the job, and the weekly Slack message, which carries both results, says so. The job's log
+  is as public as the repository, so it gives only how many verified secrets there are and
+  their detectors; the job posts each one's file, line and commit to Slack itself. Nothing
+  shows the secret. Revoke it where it was issued. Its
   candidates include credentials in URLs, so the hosts they name get a sign-in attempt each
   week, and providers may log a failed sign-in.
 
@@ -488,8 +490,8 @@ The workflows read two repository secrets and no other:
   for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
   skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
-  `security.yml`, `schema-drift.yml` and `api-coverage.yml` post to. Without it they post
-  nothing and log a warning.
+  `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
+  secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
