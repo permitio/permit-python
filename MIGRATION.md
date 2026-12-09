@@ -139,7 +139,8 @@ it, so declare the ones your code imports first (C2).
       advisories that 3.14.4 fixes. A project whose aiohttp pin allows nothing from 3.14.5 up
       does not get permit 3.1.0.
     - permit 3.1.0 also raises the loguru floor, to `loguru>=0.8.0,<1`, the release it is tested
-      on. A project whose loguru pin allows nothing from 0.8.0 up does not get permit 3.1.0.
+      on, which fixes CVE-2026-120217, a ReDoS in loguru 0.7.3's colour-markup parser. A
+      project whose loguru pin allows nothing from 0.8.0 up does not get permit 3.1.0.
       loguru 0.8.0 adds the UTC offset to the time in its default format
       (`2026-12-09 10:15:00.123 +02:00 | INFO | ...`). Its default stderr sink leaves out colour
       when `NO_COLOR` is set or `TERM` is `dumb`, and colours a stderr that is not a terminal

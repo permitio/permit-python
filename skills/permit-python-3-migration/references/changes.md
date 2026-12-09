@@ -83,8 +83,9 @@ pydantic 2.0 to 2.4.1 are excluded on every Python.
 
 permit 3.1.0 raises the aiohttp floor to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 has advisories that
 3.14.4 fixes. It also raises the loguru floor to `loguru>=0.8.0,<1` and the typing-extensions floor
-to `typing-extensions>=4.16.0,<5`, the releases permit is tested on. loguru 0.8.0 adds the UTC
-offset to the time in its default format. The scanner checks pins against the floors of the newest
+to `typing-extensions>=4.16.0,<5`, the releases permit is tested on. loguru 0.8.0 fixes
+CVE-2026-120217, a ReDoS in loguru 0.7.3's colour-markup parser, and adds the UTC offset to the
+time in its default format. The scanner checks pins against the floors of the newest
 3.x release, so it reports an aiohttp pin that allows nothing from 3.14.5 up, a loguru pin that
 allows nothing from 0.8.0 up, and a typing-extensions pin that allows nothing from 4.16.0 up.
 
