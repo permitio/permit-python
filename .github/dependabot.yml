@@ -8,10 +8,14 @@ updates:
   # (test.yml on every PR, security.yml weekly) scans it explicitly.
   # Dependabot's uv updates move uv.lock and the exact `==` pins of the dev
   # group. They leave a `>=` range as it is when the range already allows the
-  # new version (#160, #161 and #171 changed uv.lock only), so a runtime floor
-  # is raised by hand, in the pull request that takes the update. pydantic is
-  # the exception: Dependabot does not update it at all, not even in uv.lock
-  # (see `ignore` below).
+  # new version (#160, #161 and #171 left the aiohttp, multidict and loguru
+  # floors as they were), so a runtime floor is raised by hand, in the pull
+  # request that takes the update. Every runtime floor but pydantic's is the
+  # release uv.lock pins (CONTRIBUTING.md, "Dependencies"), and
+  # test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins in
+  # tests/test_offline_regressions.py fails on that pull request until the
+  # floor is raised. pydantic is the exception: Dependabot does not update it
+  # at all, not even in uv.lock (see `ignore` below).
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
@@ -39,17 +43,25 @@ updates:
       # Listed first, since a dependency joins the first group it matches. A new
       # lint rule or type-check error in one of these, or a prek release that
       # changes how the hooks run (prek is 0.x, where a minor release may break),
-      # must not hold up the runtime dependency updates grouped below, so they
-      # get a PR of their own.
+      # must not hold up the other updates grouped below, so they get a PR of
+      # their own.
       lint-tools:
         patterns: ["ruff", "mypy", "ty", "typos", "prek"]
       # The docs group's site builder, the API reference plugin and parser, and
       # the Markdown extensions mkdocs.yml enables (PER-16775). Zensical is
       # alpha, so any release can change what the docs job's gate sees; a bump
       # that breaks the site build gets a PR of its own rather than holding up
-      # the runtime dependency updates.
+      # the other updates.
       docs-tools:
         patterns: ["zensical", "mkdocstrings*", "griffe*", "pymdown-extensions"]
+      # Every runtime dependency in [project].dependencies but pydantic, which
+      # is ignored below; add a new one here. Their pull request fails the floor
+      # test named at the top until each floor is raised by hand, so they get a
+      # PR of their own, and the dev pins in minor-and-patch do not wait for
+      # it. A major update still gets a PR of its own.
+      runtime:
+        patterns: ["aiohttp", "multidict", "yarl", "typing-extensions", "loguru"]
+        update-types: ["minor", "patch"]
       minor-and-patch:
         update-types: ["minor", "patch"]
     ignore:

@@ -63,8 +63,10 @@ uv run --group pydantic-v1 ty check
   `[project].dependencies` to the same release, by hand. Dependabot's uv updates move only
   `uv.lock` and the exact pins of the `dev` group: they leave a `>=` floor that already
   allows the new release as it is. `tests/test_offline_regressions.py` fails while a floor
-  is below the release `uv.lock` resolves for it, and names each such floor. Update the
-  comment above the floor too. For aiohttp, typing-extensions and loguru, `skills/tests`
+  is below the release `uv.lock` resolves for it, and names each such floor. Dependabot
+  groups minor and patch runtime updates in the `runtime` group of `.github/dependabot.yml`,
+  apart from the dev pins, so add a new runtime dependency to that group's patterns. Update
+  the comment above the floor too. For aiohttp, typing-extensions and loguru, `skills/tests`
   fails until section C3 of `MIGRATION.md` and of the migration skill's
   `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor. pydantic
   is the exception: Dependabot does not update it, and its floors are set per Python range
