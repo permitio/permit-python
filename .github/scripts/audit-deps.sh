@@ -197,7 +197,7 @@ echo "::endgroup::"
 trivy_variables=()
 for name in $(compgen -e); do
   case "${name}" in
-    TRIVY_*) trivy_variables+=("${name}") ;;
+  TRIVY_*) trivy_variables+=("${name}") ;;
   esac
 done
 if [ "${#trivy_variables[@]}" -gt 0 ]; then
