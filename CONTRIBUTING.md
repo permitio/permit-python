@@ -222,7 +222,8 @@ See [skills/tests/README.md](skills/tests/README.md).
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
-API coverage report, the docs build gate, the skipped-test check and the release tag check (see
+API coverage report, the docs build gate, the skipped-test check, the secret scans (see
+[Secret scanning](#secret-scanning)) and the release tag check (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
@@ -234,6 +235,8 @@ those listed under [Repository secrets](#repository-secrets); `test_check_docs_b
 workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq, and `test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
+`test_secret_scans.py` runs the secret scan scripts against planted git repositories and
+release archives, with stand-ins for the scanners, so it needs git, jq, tar and curl.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -249,7 +252,8 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
   .github/scripts/test_check_release_version.py \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
-  .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
+  .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
+  .github/scripts/test_secret_scans.py
 ```
 
 ### End-to-end tests
@@ -396,6 +400,29 @@ run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
 actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
 that, with the options actionlint uses.
+
+### Secret scanning
+
+The `Secret Scan` job of `test.yml`, which `CI` needs, runs gitleaks on the commits a pull
+request adds (its base to its head), or on a push to `main` the commits the push adds,
+through `.github/scripts/gitleaks-scan.sh`. gitleaks reads its rules and allowlist from
+`.gitleaks.toml` and the findings accepted as not secret from `.gitleaksignore`. The job
+fails on a finding, printed as an annotation with where it is and its fingerprint but not
+the secret, and fails without scanning when `.gitleaks.toml` is missing or git cannot read
+the range. A secret that reached a commit stays in the history, so revoke it where it was
+issued; removing it in a later commit does not help. A finding that is not a secret goes in
+`.gitleaksignore`, by its fingerprint, with a comment saying why. To scan your branch the
+way the job does:
+
+```sh
+gitleaks git --config .gitleaks.toml --redact --log-opts="origin/main..HEAD"
+```
+
+The job installs gitleaks from its GitHub release, pinned by version and by the SHA-256 of
+the archive (`.github/scripts/install-release-binary.sh`). Dependabot does not update that
+pin: to move it, change the version and the checksum, taken from the release's
+`checksums.txt`, in every workflow that installs it. `test_secret_scans.py` checks that they
+pin the same one.
 
 ### Repository secrets
 

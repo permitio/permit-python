@@ -1316,9 +1316,50 @@ jobs:
           .github/scripts/test_check_release_version.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
           .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
+          .github/scripts/test_secret_scans.py
 
       - name: Shellcheck the shell scripts
         run: shellcheck .github/scripts/audit-deps.sh scripts/generate_models.sh
+
+  # gitleaks on the commits a pull request or a push adds, with the rules and
+  # allowlist in .gitleaks.toml and the accepted findings in .gitleaksignore
+  # (.github/scripts/gitleaks-scan.sh; CONTRIBUTING.md, "Secret scanning"). It fails
+  # on a finding, printed with the secret left out, and when it cannot scan: no
+  # .gitleaks.toml, or a range git cannot read. security.yml scans the whole history
+  # weekly.
+  gitleaks:
+    name: Secret Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The whole history, so both ends of the range are in the clone.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Dependabot does not update this pin. To move it, take the version and the
+      # linux_x64 archive's line of gitleaks_<version>_checksums.txt from
+      # https://github.com/gitleaks/gitleaks/releases, here and in security.yml.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          release="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          .github/scripts/install-release-binary.sh \
+            "${release}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "${GITLEAKS_SHA256}" gitleaks "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Scan the new commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: .github/scripts/gitleaks-scan.sh
 
   # A CVE gate that runs in a workflow an attacker can rewrite is not a gate.
   workflow-hardening:
@@ -1499,6 +1540,7 @@ jobs:
       - compatibility
       - dependency-review
       - docs
+      - gitleaks
       - migration-skill
       - pre-commit
       - pytest
@@ -1512,7 +1554,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          EXPECTED_JOBS: 11
+          EXPECTED_JOBS: 12
         run: |
           if ! results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<<"$NEEDS"); then
             echo "::error title=CI::Could not read the job results."
