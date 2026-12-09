@@ -5,10 +5,12 @@ a commit that does not declare that version, such as a v3.1.0 tag put on main
 before the release pull request merged, fails the release before anything is
 built or uploaded. PyPI accepts each version once.
 
-The tag is `vX.Y.Z` or `X.Y.Z`, optionally followed by a PEP 440 suffix such as
-`rc1` or `.post1`: the form the workflow's next step accepts and writes into
-pyproject.toml. The tag's `X.Y.Z` must equal, as text, the `X.Y.Z` that begins
-`[project].version`. The suffix is not compared.
+The tag is `vX.Y.Z`, optionally followed by a PEP 440 suffix such as `rc1` or
+`.post1`: the form the workflow's next step accepts and writes into pyproject.toml.
+A tag without the `v` fails: the pypi environment deploys only from tags matching
+`v[0-9]*`, so such a release would build and then fail to publish. The tag's `X.Y.Z`
+must equal, as text, the `X.Y.Z` that begins `[project].version`. The suffix is not
+compared.
 
 Usage:
     python check_release_version.py TAG PYPROJECT
@@ -78,6 +80,13 @@ def check(tag: str, pyproject: Path) -> int:
     except UnreadableProjectError as err:
         error("Unreadable project version", str(err))
         return 2
+    if TAG_VERSION.fullmatch(tag) is not None:
+        error(
+            "Invalid release tag",
+            f"{tag!r} has no v prefix. The pypi environment deploys only from tags matching "
+            f"v[0-9]*, so this release would build and then fail to publish. Use v{tag}.",
+        )
+        return 1
     tagged = tag.removeprefix("v")
     tagged_release = RELEASE.match(tagged)
     if TAG_VERSION.fullmatch(tagged) is None or tagged_release is None:

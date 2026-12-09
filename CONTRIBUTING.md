@@ -846,9 +846,9 @@ Pull requests build the site but never deploy it. `.github/workflows/docs-deploy
 (Deploy Docs) builds it through the same gate and deploys it to GitHub Pages when a release
 is published, or a prerelease is changed to a release (a prerelease itself does not deploy),
 and when started by hand with Run workflow. The site has one version, the latest release's.
-The `github-pages` environment accepts deploys from `main` and from `v*` tags only, so a
-release tagged `X.Y.Z` without the `v` publishes to PyPI but cannot deploy the site; run
-Deploy Docs from `main` instead. Deploy Docs does not wait for the PyPI upload
+The `github-pages` environment accepts deploys from `main` and from `v*` tags only. A
+release tagged `X.Y.Z` without the `v` deploys neither the site nor the package: the
+publish workflow fails it before it builds ([Releasing](#releasing)). Deploy Docs does not wait for the PyPI upload
 ([Releasing](#releasing)): if the publish workflow fails, the site documents a version PyPI
 does not have until the release is fixed.
 
@@ -872,9 +872,10 @@ To release version `X.Y.Z`:
    `main` only (see [The API reference site](#the-api-reference-site)).
 
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
-`published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z` or
-`X.Y.Z`, optionally with a PEP 440 suffix such as `rc1` or `.post1`. Any other tag,
-including the hyphenated `X.Y.Z-rc.N` form older releases used, fails the build. Its
+`published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z`,
+optionally with a PEP 440 suffix such as `rc1` or `.post1`. Any other tag fails the build,
+including `X.Y.Z` without the `v`, which the `pypi` environment would refuse to deploy
+after the build, and the hyphenated `X.Y.Z-rc.N` form older releases used. Its
 `X.Y.Z` must equal the `X.Y.Z` that `[project].version` in `pyproject.toml` begins with at
 the tagged commit (`.github/scripts/check_release_version.py`), so a tag on a commit that
 does not declare that version, such as one on `main` before the version-bump pull request
