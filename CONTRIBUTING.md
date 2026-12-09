@@ -160,9 +160,10 @@ A skipped test is a test that did not run, so CI fails a run that skipped one wi
 ticket. The `pytest` jobs and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
 and `.github/scripts/check_skipped_tests.py` reads it: each skipped test's reason must
 name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
-`.github/scripts/skipped_tests_allowlist.json` must name the test, a ticket and the
-reason. Entries are for tests that skip by design in some runs, such as the pydantic 1
-tests on pydantic 2. `e2e (cloud PDP)` fails on any skipped test. The check runs only in
+`.github/scripts/skipped_tests_allowlist.json` must name the test, the reason and a
+ticket: the ticket that explains the skip, or that the test waits for. Entries are for
+tests that skip by design in some runs, such as the pydantic 1 tests on pydantic 2, and
+for tests CI cannot run yet. `e2e (cloud PDP)` fails on any skipped test. The check runs only in
 those jobs; to run it on a local run:
 
 ```sh

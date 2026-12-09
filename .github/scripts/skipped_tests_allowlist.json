@@ -7,7 +7,7 @@
     },
     {
       "test": "tests.test_environment_copy_e2e::test_copy_async_copies_an_environment_into_a_new_one",
-      "ticket": "PER-16737",
+      "ticket": "PER-20664",
       "reason": "copy_async() needs a project-level API key. The CI jobs hold the scratch environment's key, which is environment-level."
     },
     {

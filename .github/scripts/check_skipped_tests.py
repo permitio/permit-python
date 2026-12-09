@@ -7,9 +7,10 @@ skipped test fails, allowlisted or not.
 
 An allowlist entry names a module (``tests.test_cloud_pdp_e2e``) or one test function in
 it, with any parameters (``tests.test_fix_logging::test_the_pure_python_parser_is_in_use``),
-in the dotted form of the report's ``classname``. Each entry needs a ticket and a reason,
-and its module must exist. An entry that matches no skip in a run is not an error: the
-pydantic lanes skip different tests, and a run without the e2e tests skips none of theirs.
+in the dotted form of the report's ``classname``. Each entry needs a reason and a ticket:
+the ticket that explains the skip, or that the test waits for. Its module must exist. An
+entry that matches no skip in a run is not an error: the pydantic lanes skip different
+tests, and a run without the e2e tests skips none of theirs.
 
 Exit codes:
 
@@ -58,7 +59,10 @@ class Skipped:
 
 @dataclass(frozen=True)
 class Entry:
-    """An allowlist entry: a module or a test function, and the ticket it waits for."""
+    """An allowlist entry: a module or a test function, why it skips, and a ticket.
+
+    The ticket explains the skip, or is the one the test waits for.
+    """
 
     test: str
     ticket: str
