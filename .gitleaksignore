@@ -10,6 +10,10 @@
 ad7fc392a3fb49f39aab61874a618a10991848ef:tests/api/conftest.py:permit-api-key:11
 a10da901386116d3a6aeb9dd09c6f3bc803a2f53:tests/api/conftest.py:permit-api-key:13
 
+# A Codecov upload token in .github/workflows/test.yml, committed in 2022 and
+# removed in 2024. PER-20662 asks for it to be regenerated.
+f751b553246d57af1a1a8ad07cdd56508f76a707:.github/workflows/test.yml:generic-api-key:33
+
 # Not secrets: the placeholder text `<org level api key>` in a comment of a
 # workflow deleted since.
 83dbd231c388da11ac563aa77437cdcd592bdf66:.github/workflows/sdk-publish.yml:generic-api-key:26
