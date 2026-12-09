@@ -48,6 +48,11 @@ class _CallSite(NamedTuple):
     lineno: int
     module_globals: dict[str, Any]
 
+    def __repr__(self) -> str:
+        # Without the calling module's globals, which may hold a secret, such as an API key
+        # or a URL with a password: a traceback that prints each frame's values shows this.
+        return f"_CallSite(filename={self.filename!r}, lineno={self.lineno!r})"
+
     @classmethod
     def from_frame(cls, frame: FrameType | None) -> "_CallSite":
         """The line `frame` is running, or, with no frame, the place `warnings.warn` blames then.

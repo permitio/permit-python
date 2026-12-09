@@ -33,7 +33,7 @@ from permit.utils.context import Context, ContextStore
 from permit.utils.dicts import deep_merge
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import refuse_url_credentials, sdk_logger
+from permit.utils.sdk_logger import sdk_logger, url_refusal
 from permit.utils.sync import SyncClass
 
 if TYPE_CHECKING:
@@ -186,6 +186,9 @@ class Enforcer:
         # Every query refuses a pdp that may hold a user name or password before it is sent
         # (`_send_query`), so the messages written after one can show this URL as it is.
         self._base_url = self._config.pdp
+        # Worked out once, since pdp does not change: a refused query raises it before any of
+        # its frames holds the URL.
+        self._url_refusal = url_refusal("pdp", self._config.pdp)
         self._sessions = LoopSessions(ssl_context=self._config.ssl_context)
 
     def _use_sessions(self, sessions: LoopSessions) -> None:
@@ -202,9 +205,9 @@ class Enforcer:
         return self._context_store
 
     async def _send_query(
-        self, session: aiohttp.ClientSession, url: str, data: str
+        self, session: aiohttp.ClientSession, path: str, data: str
     ) -> aiohttp.ClientResponse:
-        """POST the decision query ``data`` to ``url``, and once more if its connection broke.
+        """POST the decision query ``data`` to ``path``, and once more if its connection broke.
 
         The session keeps connections open for reuse, and the PDP, or a proxy in between,
         may close one while it is idle, or just as a query goes out on it. aiohttp sends a GET
@@ -215,17 +218,19 @@ class Enforcer:
 
         Args:
             session: The session to send the query through.
-            url: The PDP route of the query.
+            path: The PDP route of the query, as in ``/allowed``.
             data: The query, as JSON.
 
         Returns:
             The PDP's response, its body not read yet: use it as an async context manager.
 
         Raises:
-            ValueError: If ``pdp`` may hold a user name or password (see
-                ``refuse_url_credentials``). Nothing is sent.
+            ValueError: If ``pdp`` may hold a user name or password (see ``url_refusal``).
+                Nothing is sent.
         """
-        refuse_url_credentials("pdp", self._base_url)
+        if self._url_refusal is not None:
+            raise ValueError(self._url_refusal)
+        url = f"{self._base_url}{path}"
         timeout = self._timeout_config.get("timeout", session.timeout)
         started = time.monotonic()
         try:
@@ -408,10 +413,9 @@ class Enforcer:
 
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
-        check_url = f"{self._base_url}/authorized_users"
         try:
             async with await self._send_query(
-                session, check_url, json.dumps(request_body)
+                session, "/authorized_users", json.dumps(request_body)
             ) as response:
                 if response.status != HTTPStatus.OK:
                     if response.status == HTTPStatus.NOT_IMPLEMENTED:
@@ -565,10 +569,9 @@ class Enforcer:
 
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
-        check_url = f"{self._base_url}/allowed/bulk"
         try:
             async with await self._send_query(
-                session, check_url, json.dumps(request_body)
+                session, "/allowed/bulk", json.dumps(request_body)
             ) as response:
                 if response.status != HTTPStatus.OK:
                     error_body = await read_error_body(response)
@@ -686,9 +689,8 @@ class Enforcer:
         }
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
-        check_url = f"{self._base_url}/allowed"
         try:
-            async with await self._send_query(session, check_url, json.dumps(body)) as response:
+            async with await self._send_query(session, "/allowed", json.dumps(body)) as response:
                 if response.status != HTTPStatus.OK:
                     if response.status == HTTPStatus.NOT_IMPLEMENTED:
                         msg = (
@@ -814,7 +816,7 @@ class Enforcer:
         session = await self._sessions.current()
         try:
             async with await self._send_query(
-                session, f"{self._base_url}/allowed_url", json.dumps(body)
+                session, "/allowed_url", json.dumps(body)
             ) as response:
                 if response.status == HTTPStatus.NOT_FOUND:
                     msg = container_pdp_only_message(
@@ -906,9 +908,10 @@ class Enforcer:
 
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
-        url = f"{self._base_url}/user-permissions"
         try:
-            async with await self._send_query(session, url, json.dumps(input_data)) as response:
+            async with await self._send_query(
+                session, "/user-permissions", json.dumps(input_data)
+            ) as response:
                 if response.status != HTTPStatus.OK:
                     msg = (
                         f"Permit.getUserPermissions() got an unexpected status code: "
@@ -995,9 +998,10 @@ class Enforcer:
 
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         session = await self._sessions.current()
-        url = f"{self._base_url}/user-tenants"
         try:
-            async with await self._send_query(session, url, json.dumps(body)) as response:
+            async with await self._send_query(
+                session, "/user-tenants", json.dumps(body)
+            ) as response:
                 if response.status != HTTPStatus.OK:
                     error_body = await read_error_body(response)
                     msg = (

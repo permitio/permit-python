@@ -14,7 +14,7 @@ from permit.utils.cloud_pdp import (
 )
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import refuse_url_credentials, sdk_logger, without_userinfo
+from permit.utils.sdk_logger import UrlSetting, sdk_logger, url_refusal, without_userinfo
 
 if TYPE_CHECKING:
     # The v1 API is what runs under either pydantic major, so type-check against it.
@@ -123,9 +123,9 @@ class SimpleHttpClient:
             ``PermitApiError`` that names the route and says it needs the container PDP.
             None, the default, for a route that every PDP, or the API, serves.
         url_setting: The SDK setting ``client_config["base_url"]`` comes from, ``api_url``
-            or ``pdp``. While that URL may hold a user name or password, each request raises
-            the ``ValueError`` of ``refuse_url_credentials``, which names the setting, and
-            sends nothing. None, the default, for a client whose ``base_url`` is its own:
+            or ``pdp``. When that URL may hold a user name or password, each request raises
+            a ``ValueError`` (see ``url_refusal``), which names the setting, and sends
+            nothing. None, the default, for a client whose ``base_url`` is its own:
             aiohttp sends the credentials such a URL holds as basic auth.
 
     Raises:
@@ -140,7 +140,7 @@ class SimpleHttpClient:
         *,
         sessions: LoopSessions | None = None,
         container_pdp_advice: str | None = None,
-        url_setting: str | None = None,
+        url_setting: UrlSetting | None = None,
     ) -> None:
         unsupported = sorted(set(client_config) - _CLIENT_CONFIG_KEYS)
         if unsupported:
@@ -157,7 +157,13 @@ class SimpleHttpClient:
         self._base_url = base_url
         self._sessions = sessions if sessions is not None else LoopSessions(ssl_context=None)
         self._container_pdp_advice = container_pdp_advice
-        self._url_setting = url_setting
+        # Worked out once, since the URL does not change: a refused request raises it before
+        # any of its frames holds the URL.
+        self._url_refusal = (
+            url_refusal(url_setting, str(self._server_url))
+            if url_setting is not None and self._server_url is not None
+            else None
+        )
 
     def _use_sessions(self, sessions: LoopSessions) -> None:
         """Send the requests through ``sessions`` from now on."""
@@ -294,15 +300,15 @@ class SimpleHttpClient:
 
         Raises:
             ValueError: If the client has a ``url_setting`` and its ``base_url`` may hold a
-                user name or password (see ``refuse_url_credentials``). Nothing is sent.
+                user name or password (see ``url_refusal``). Nothing is sent.
             PermitConnectionError: If the request takes longer than its total timeout.
             PermitApiError: If the answer has an error status, or its body is labelled JSON
                 but is not JSON the SDK can decode (see ``_read_answer``).
             aiohttp.ClientError: If the request fails otherwise, which ``handle_client_error``
                 raises as a ``PermitConnectionError``.
         """
-        if self._url_setting is not None and self._server_url is not None:
-            refuse_url_credentials(self._url_setting, str(self._server_url))
+        if self._url_refusal is not None:
+            raise ValueError(self._url_refusal)
         handled = sys.exc_info()[1]  # the application's, if any: left as it is
         url = f"{self._base_url}{url}"
         target = self._request_url(url)

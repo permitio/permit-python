@@ -144,6 +144,12 @@ permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
   of the URL's path as `%40`.
 - The client's start-up line, logged at DEBUG, and the warning for `proxy_facts_via_pdp` with
   the cloud PDP show such a URL as `<url with credentials hidden>`.
+- A traceback that shows each frame's values, as loguru's `diagnose=True` and error trackers
+  that record local variables do, does not show such a URL in the SDK's frames: a request
+  raises the `ValueError` before any of them holds the URL. Your application's frames still
+  show it wherever they hold it, such as a variable you read it into, and so does any value
+  whose text includes it: `repr()` and `str()` of the `PermitConfig` show `pdp` and `api_url`
+  as they were given.
 - Before 3.1.0, such a URL reached aiohttp. For a well-formed `http` or `https` URL, aiohttp
   raised a `ValueError` of its own, so a handler for that still catches this one. Some of
   the other forms raised `PermitConnectionError`, and now raise this `ValueError` too.

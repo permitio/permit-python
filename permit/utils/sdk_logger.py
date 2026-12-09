@@ -1,15 +1,17 @@
 import re
 import threading
 from collections.abc import Callable
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
 from yarl import URL
 
 REDACTED = "[REDACTED]"
+# The settings whose URL the SDK's requests go to.
+UrlSetting: TypeAlias = Literal["api_url", "pdp"]
 # What the client's start-up line, and the warning a client may issue as it is created, show
-# in place of an `api_url` or `pdp` that every request refuses (see `refuse_url_credentials`).
+# in place of an `api_url` or `pdp` that every request refuses (see `url_refusal`).
 CREDENTIALS_HIDDEN = "<url with credentials hidden>"
 # A secret shorter than this is not redacted: replacing a short value such as "token" in
 # every message would mangle the SDK's own text. Permit API keys are far longer.
@@ -180,41 +182,44 @@ def _may_hold_credentials(url: str) -> bool:
     return False
 
 
-def refuse_url_credentials(setting: str, url: str) -> None:
-    """Raise before a request to `url`, the SDK's `setting`, if it may hold credentials.
+def url_refusal(setting: UrlSetting, url: str) -> str | None:
+    """The message of the `ValueError` every request to `url`, the SDK's `setting`, raises.
 
     The SDK authenticates with the API key, which it sends in its `Authorization` header,
     and cannot send a user name or password in a URL as well. A URL that holds an `@`
     anywhere, or that does not parse as a URL, is refused, so no form of credentials
     reaches aiohttp, whose errors would show them.
 
-    Args:
-        setting: The setting `url` comes from, `api_url` or `pdp`. The error names it.
-        url: The setting's value. The error never shows it, nor any part of it.
+    A client works the message out once, when it is created, and raises it first thing in
+    each request. No frame of a refused request then holds the URL in a local variable, for
+    a traceback that shows each frame's values to print.
 
-    Raises:
-        ValueError: If `url` holds an `@` or does not parse as a URL.
+    Args:
+        setting: The setting `url` comes from. The message names it.
+        url: The setting's value. The message never shows it, nor any part of it.
+
+    Returns:
+        The message, or None for a URL the requests may go to.
     """
     if not _may_hold_credentials(url):
-        return
+        return None
     found = (
         "holds an '@', which in a URL marks a user name or password"
         if "@" in url
         else "does not parse as a URL"
     )
-    msg = (
+    return (
         f"{setting} {found}, so the SDK sent no request. The SDK authenticates with the API "
         f"key and cannot send credentials in a URL. Set {setting} to the server's URL with no "
         f"user name or password in it."
     )
-    raise ValueError(msg)
 
 
 def shown_url(url: str) -> str:
     """`url`, the SDK's `api_url` or `pdp`, as the SDK shows it before any request.
 
-    A URL that `refuse_url_credentials` refuses is shown as `<url with credentials hidden>`,
-    and any other as it is.
+    A URL that the requests refuse (see `url_refusal`) is shown as
+    `<url with credentials hidden>`, and any other as it is.
     """
     return CREDENTIALS_HIDDEN if _may_hold_credentials(url) else url
 
@@ -248,7 +253,7 @@ def redact_url_userinfo(text: str) -> str:
     every message it logs: aiohttp's error text and a response's body may each hold a URL
     with credentials, such as a redirect's `Location`, and so may the request URL of a
     `SimpleHttpClient` built without a `url_setting`. The SDK's own requests never carry
-    any: `refuse_url_credentials` refuses an `api_url` or `pdp` that may hold them.
+    any: they refuse an `api_url` or `pdp` that may hold them (see `url_refusal`).
 
     Two forms are not recognised and stay as written: a password that holds `/`, `?` or
     `#` unescaped, as in `http://user:pass/word@host`, which cannot be told from a host

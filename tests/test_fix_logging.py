@@ -46,9 +46,9 @@ from permit.utils.sdk_logger import (
     REDACTED,
     SdkLogger,
     redact_url_userinfo,
-    refuse_url_credentials,
     sdk_logger,
     shown_url,
+    url_refusal,
     without_userinfo,
 )
 from tests.utils import chained_exceptions
@@ -1146,6 +1146,50 @@ async def test_a_request_refuses_an_api_url_or_pdp_with_credentials(
     assert "Sending HTTP request" not in output
 
 
+async def refusal_raised_by(call: Callable[[], object]) -> ValueError:
+    """The ValueError ``call`` raises, caught in a frame that holds no URL.
+
+    A traceback starts at the frame that catches the error, so the test's own frame, which
+    holds the URL, is not in it.
+    """
+    try:
+        await resolved(call())
+    except ValueError as error:
+        return error
+    pytest.fail("the call raised no ValueError")
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize("template", REFUSED_URLS)
+async def test_the_frames_of_a_refused_request_show_no_credentials(
+    httpserver: HTTPServer, client_class: type[Permit], template: str
+) -> None:
+    """Neither a traceback that prints each frame's locals nor loguru's diagnose shows them.
+
+    Error trackers that record local variables print a frame's values as
+    capture_locals=True does.
+    """
+    url = refused_url(template, httpserver)
+    permit = client_class(PermitConfig(token=SENTINEL, api_url=url, pdp=url))
+    diagnosed: list[str] = []
+    sink_id = logger.add(diagnosed.append, level="ERROR", diagnose=True, backtrace=False)
+    try:
+        for call, _ in calls_and_settings(permit):
+            error = await refusal_raised_by(call)
+            with_locals = traceback.TracebackException.from_exception(error, capture_locals=True)
+            shown = "".join(with_locals.format())
+            logger.opt(exception=error).error("The application caught a refused request.")
+            [diagnosis] = diagnosed
+            diagnosed.clear()
+            for text in (shown, diagnosis):
+                assert str(error) in text
+                for secret in SECRETS:
+                    assert secret not in text
+    finally:
+        logger.remove(sink_id)
+    await resolved(permit.close())
+
+
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
 @pytest.mark.parametrize("url", ["http://[::1", "http://localhost:not-a-port"])
 async def test_a_request_refuses_an_api_url_or_pdp_that_does_not_parse(
@@ -1235,8 +1279,7 @@ def test_the_init_line_hides_an_api_url_or_pdp_that_requests_refuse(
     ],
 )
 def test_a_url_without_credentials_is_shown_as_it_is_and_not_refused(url: str) -> None:
-    refuse_url_credentials("pdp", url)
-
+    assert url_refusal("pdp", url) is None
     assert shown_url(url) == url
 
 
