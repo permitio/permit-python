@@ -55,7 +55,7 @@ jobs:
     # refuses to start the release when one asks for more, skipped or not.
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write # test.yml's comment and dependency-review jobs ask for it; both skip here
     secrets:
       PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
 

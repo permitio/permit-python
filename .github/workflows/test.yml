@@ -1120,7 +1120,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'release' }}
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write # creates or updates the audit comment on the PR
     env:
       SAME_REPO_PR: >-
         ${{ github.event_name == 'pull_request' &&
@@ -1258,7 +1258,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write # comment-summary-in-pr posts the review on the PR when it fails
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

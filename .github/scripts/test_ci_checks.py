@@ -1114,6 +1114,59 @@ def test_the_main_check_reads_the_whole_history(publish: dict[str, Any]) -> None
     assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
 
 
+# --- every pull-requests: write grant says why ------------------------------------
+
+PULL_REQUESTS_WRITE = re.compile(r"^\s*pull-requests\s*:\s*write\b(?P<rest>.*)$")
+
+
+def unexplained_write_grants(path: Path) -> tuple[list[str], list[str]]:
+    """Every `pull-requests: write` line in a file, and those with no comment saying why."""
+    grants: list[str] = []
+    unexplained: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        match = PULL_REQUESTS_WRITE.match(line)
+        if match is None:
+            continue
+        where = f"{path.name}:{number}"
+        grants.append(where)
+        comment = match["rest"].partition("#")[2]
+        if len(comment.split()) < 4:
+            unexplained.append(where)
+    return grants, unexplained
+
+
+def test_every_pull_requests_write_grant_says_why() -> None:
+    # A writable token on a pull request is what an attacker wants from a workflow, so each
+    # grant names the step that needs it, on its own line, where a reviewer sees it.
+    grants: list[str] = []
+    for path in [*workflow_files(), *action_files()]:
+        found, unexplained = unexplained_write_grants(path)
+        assert not unexplained, f"say why each needs pull-requests: write: {unexplained}"
+        grants.extend(found)
+    assert len(grants) == 3, grants
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"),
+    [
+        ("      pull-requests: write # posts the audit comment on the PR", "explained"),
+        ("      pull-requests: write", "unexplained"),
+        ("      pull-requests: write # needed", "unexplained"),
+        ("      pull-requests:   write   #   posts   the   audit   comment", "explained"),
+        ("      pull-requests: read", "no grant"),
+        ("    # pull-requests: write is granted per job", "no grant"),
+    ],
+)
+def test_unexplained_write_grants_reads_each_form(tmp_path: Path, line: str, kind: str) -> None:
+    path = tmp_path / "workflow.yml"
+    path.write_text(f"permissions:\n{line}\n", encoding="utf-8")
+
+    grants, unexplained = unexplained_write_grants(path)
+
+    assert grants == ([] if kind == "no grant" else ["workflow.yml:2"])
+    assert unexplained == (["workflow.yml:2"] if kind == "unexplained" else [])
+
+
 # --- every job has a time limit -----------------------------------------------
 
 
