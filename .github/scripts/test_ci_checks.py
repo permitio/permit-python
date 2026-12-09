@@ -930,7 +930,7 @@ def test_each_pytest_step_that_needs_a_key_or_the_pdp_runs_only_with_the_e2e_tes
         else:
             assert WITH_E2E in condition, step["name"]
             gated.append(step["name"])
-    assert len(gated) == 8, gated
+    assert len(gated) == 9, gated
 
 
 def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(

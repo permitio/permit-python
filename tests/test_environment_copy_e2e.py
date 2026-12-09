@@ -4,7 +4,9 @@
 ``get_copy_result()`` reports on it, through the environment the copy was started from.
 Both need a project-level API key, as ``copy()`` does, so the test reads the key from
 ``PROJECT_PDP_API_KEY``, as ``tests/endpoints/test_envs.py`` does, and skips, with the
-reason, when that key is not a project-level key.
+reason, when that key is not a project-level key. CI runs this module in a step of its own
+in one ``pytest`` lane, with the CI project's key (PER-20664), and fails that step when the
+test skips.
 
 The test makes its own source environment and copies it into a new one, in the project the
 key belongs to. Each key is unique to the run, and each delete is registered before the

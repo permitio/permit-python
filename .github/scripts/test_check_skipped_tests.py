@@ -562,8 +562,18 @@ def workflow() -> dict[str, Any]:
     return loaded
 
 
+COPY_TEST = "tests/test_environment_copy_e2e.py"
+COPY_STEP = "Environment copy test (project-level key)"
+# The expression a step reads the CI project's key with, not a key.
+PROJECT_KEY_EXPRESSION = "${{ secrets.PROJECT_API_KEY }}"
+
+
 def steps_running(workflow: dict[str, Any], job: str, text: str) -> list[dict[str, Any]]:
-    return [s for s in workflow["jobs"][job]["steps"] if text in str(s.get("run", ""))]
+    return [
+        s
+        for s in workflow["jobs"][job]["steps"]
+        if text in str(s.get("run", "")) and s.get("name") != COPY_STEP
+    ]
 
 
 @pytest.mark.parametrize("job", CHECK_JOBS)
@@ -581,6 +591,141 @@ def test_every_pytest_run_of_the_suite_writes_the_report_the_check_reads(
     assert "continue-on-error" not in check
     steps = workflow["jobs"][job]["steps"]
     assert all(steps.index(step) < steps.index(check) for step in suite_runs)
+
+
+def test_only_one_step_runs_the_environment_copy_test_and_only_it_has_the_project_key(
+    workflow: dict[str, Any],
+) -> None:
+    # copy_async() takes a project-level key, which only this step gets. Every run of the
+    # suite with the scratch environment's key leaves the module out, so none skips it.
+    steps = workflow["jobs"]["pytest"]["steps"]
+    (copy,) = [s for s in steps if s.get("name") == COPY_STEP]
+    assert copy["if"] == "env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'"
+    assert copy["env"]["PROJECT_PDP_API_KEY"] == PROJECT_KEY_EXPRESSION
+    assert set(copy["env"]) == {"PROJECT_PDP_API_KEY", "PERMIT_API_COVERAGE_RECORD"}
+    # Its own record: the recorder overwrites its file, and the lane's record is another.
+    assert copy["env"]["PERMIT_API_COVERAGE_RECORD"] == (
+        "${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl"
+    )
+    check = next(s for s in steps if "check_skipped_tests.py" in str(s.get("run", "")))
+    upload = next(s for s in steps if s.get("name") == "Upload the request record")
+    assert steps.index(check) < steps.index(copy) < steps.index(upload)
+
+    for job in CHECK_JOBS:
+        for step in steps_running(workflow, job, "pytest"):
+            if "check_skipped_tests.py" in step["run"] or '-m "not e2e"' in step["run"]:
+                continue
+            assert step["env"]["PROJECT_PDP_API_KEY"] == "${{ env.ENV_API_KEY }}", step["name"]
+            assert f"--ignore={COPY_TEST}" in step["run"], f"{job}: {step['name']}"
+
+    test_steps_with_the_project_key = [
+        f"{job_id}: {step.get('name')}"
+        for job_id, job in workflow["jobs"].items()
+        for step in job.get("steps", [])
+        if PROJECT_KEY_EXPRESSION in json.dumps(step.get("env", {}))
+        and "pytest" in str(step.get("run", ""))
+    ]
+    assert test_steps_with_the_project_key == [f"pytest: {COPY_STEP}"]
+
+
+# Stands in for uv in the copy step: `uv run --no-sync pytest ...` logs its arguments and
+# writes PLANTED_JUNIT to its --junitxml file, or exits PYTEST_EXIT; `uv run --no-sync
+# python ...` runs the real check_skipped_tests.py with this Python.
+STAND_IN_UV = """#!/usr/bin/env bash
+set -euo pipefail
+[ "$1 $2" = "run --no-sync" ] || { echo "unexpected uv call: $*" >&2; exit 2; }
+shift 2
+printf '%s\\n' "--- call" "$@" >> "${UV_LOG}"
+if [ "$1" = python ]; then
+  shift
+  exec "${PYTHON}" "$@"
+fi
+for arg in "$@"; do
+  case "${arg}" in
+  --junitxml=*) cp "${PLANTED_JUNIT}" "${arg#--junitxml=}" ;;
+  esac
+done
+exit "${PYTEST_EXIT:-0}"
+"""
+
+
+def run_copy_step(
+    workflow: dict[str, Any], tmp_path: Path, junit: str, pytest_exit: int = 0
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run the copy step's bash as GitHub runs it, with the stand-in uv on PATH."""
+    (copy,) = [s for s in workflow["jobs"]["pytest"]["steps"] if s.get("name") == COPY_STEP]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "uv").write_text(STAND_IN_UV, encoding="utf-8")
+    (bin_dir / "uv").chmod(0o755)
+    script = plant(tmp_path, copy["run"], "step.sh")
+    log = tmp_path / "uv.log"
+    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
+        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
+        env={
+            "PATH": f"{bin_dir}:/usr/bin:/bin",
+            "PYTHON": sys.executable,
+            "UV_LOG": str(log),
+            "PLANTED_JUNIT": str(plant(tmp_path, junit, "planted.xml")),
+            "PYTEST_EXIT": str(pytest_exit),
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        },
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    calls = [chunk.splitlines() for chunk in log.read_text(encoding="utf-8").split("--- call\n")]
+    return completed, calls[1:]
+
+
+COPY_CASE = (
+    "tests.test_environment_copy_e2e",
+    "test_copy_async_copies_an_environment_into_a_new_one",
+)
+
+
+def test_the_copy_step_runs_only_the_copy_module_and_checks_its_report(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    completed, calls = run_copy_step(workflow, tmp_path, report((*COPY_CASE, None)))
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    junit = tmp_path / "junit-environment-copy.xml"
+    assert calls == [
+        ["pytest", "--cache-clear", f"--junitxml={junit}", COPY_TEST],
+        [
+            "python",
+            ".github/scripts/check_skipped_tests.py",
+            str(junit),
+            "--no-skips",
+            "--summary",
+            str(tmp_path / "summary.md"),
+        ],
+    ]
+
+
+def test_the_copy_step_fails_when_the_test_skips(workflow: dict[str, Any], tmp_path: Path) -> None:
+    # What the test does with a key that is not project-level: it tested nothing.
+    skipped = report((*COPY_CASE, "copy_async() needs a project-level API key (PER-20664)"))
+
+    completed, _ = run_copy_step(workflow, tmp_path, skipped)
+
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+
+
+def test_the_copy_step_fails_when_the_test_fails(workflow: dict[str, Any], tmp_path: Path) -> None:
+    completed, calls = run_copy_step(workflow, tmp_path, report((*COPY_CASE, None)), 1)
+
+    assert completed.returncode == 1
+    assert [call[0] for call in calls] == ["pytest"]
+
+
+def test_the_environment_copy_test_has_no_allowlist_entry() -> None:
+    # Only one step runs it, and a skip there means it tested nothing.
+    entries = json.loads(ALLOWLIST.read_text(encoding="utf-8"))["skips"]
+    assert not [item for item in entries if item["test"].startswith("tests.test_environment_copy")]
 
 
 def test_the_cloud_leg_must_run_every_test(workflow: dict[str, Any]) -> None:

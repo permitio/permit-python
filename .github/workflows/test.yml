@@ -243,6 +243,8 @@ jobs:
       # PERMIT_API_COVERAGE_RECORD makes tests/api_coverage_recorder.py write down every
       # request the tests send. The `API Coverage` job below reads the e2e tests' requests
       # from it, for the operations exercised against the real API and PDP.
+      # tests/test_environment_copy_e2e.py needs a project-level key, so it runs in a
+      # step of its own below.
       - name: Test with pytest
         if: env.RUN_E2E == 'true'
         env:
@@ -253,7 +255,9 @@ jobs:
           PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-${{ matrix.dependency-group }}.jsonl
-        run: uv run --no-sync pytest -s --cache-clear --junitxml="${RUNNER_TEMP}/junit.xml" tests/
+        run: >-
+          uv run --no-sync pytest -s --cache-clear --junitxml="${RUNNER_TEMP}/junit.xml"
+          --ignore=tests/test_environment_copy_e2e.py tests/
 
       # On a Dependabot pull request, in place of the step above (see RUN_E2E). The
       # e2e tests are deselected, not skipped, so the check below passes them.
@@ -277,6 +281,28 @@ jobs:
           uv run --no-sync python .github/scripts/check_skipped_tests.py "${RUNNER_TEMP}/junit.xml"
           --allowlist .github/scripts/skipped_tests_allowlist.json
           --summary "$GITHUB_STEP_SUMMARY"
+
+      # copy_async() and get_copy_result() take a project-level key, and the scratch
+      # environment's key is environment-level, so tests/test_environment_copy_e2e.py runs
+      # here, in one lane, with the CI project's key (PER-20664). Only this pytest process
+      # gets that key: tests/endpoints/test_envs.py would use it too, and it makes and
+      # deletes environments with fixed keys in the CI project, which concurrent runs
+      # share. The test deletes both environments it makes, whether it passes or fails.
+      # It needs no PDP. --no-skips: the test skips when the key is not project-level,
+      # and then it tested nothing.
+      - name: Environment copy test (project-level key)
+        if: env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'
+        env:
+          PROJECT_PDP_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PERMIT_API_COVERAGE_RECORD: >-
+            ${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl
+        run: |
+          set -euo pipefail
+          report="${RUNNER_TEMP}/junit-environment-copy.xml"
+          uv run --no-sync pytest --cache-clear --junitxml="${report}" \
+            tests/test_environment_copy_e2e.py
+          uv run --no-sync python .github/scripts/check_skipped_tests.py "${report}" \
+            --no-skips --summary "$GITHUB_STEP_SUMMARY"
 
       # The record holds methods and paths only: no query strings, headers or bodies.
       - name: Upload the request record
@@ -548,6 +574,8 @@ jobs:
           echo "::error title=PDP did not become healthy::/healthy never returned 200 within 300s"
           exit 1
 
+      # tests/test_environment_copy_e2e.py runs in `pytest` only (see the step there that
+      # runs it).
       - name: Test with pytest
         env:
           PDP_URL: ${{ matrix.pdp-url }}
@@ -558,7 +586,8 @@ jobs:
           TESTS: ${{ matrix.tests }}
         run: >-
           uv run --no-sync pytest -s --cache-clear
-          --junitxml="${RUNNER_TEMP}/junit.xml" "${TESTS}"
+          --junitxml="${RUNNER_TEMP}/junit.xml"
+          --ignore=tests/test_environment_copy_e2e.py "${TESTS}"
 
       # As in `pytest`, every skipped test needs a ticket. The cloud leg must run
       # every test: tests/test_cloud_pdp_e2e.py skips itself unless PDP_URL is the

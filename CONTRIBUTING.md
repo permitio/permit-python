@@ -328,12 +328,25 @@ The jobs set:
   the PDP they would call is the cloud PDP.
 - `API_TIER=prod`: sends the SDK's API calls to `https://api.permit.io`.
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
-  `tests/endpoints/test_envs.py`. `tests/test_environment_copy_e2e.py` reads
-  `PROJECT_PDP_API_KEY` too, and skips, with the reason, unless it is a project-level key, so
-  it does not run in these jobs.
+  `tests/endpoints/test_envs.py`.
 - `PERMIT_API_COVERAGE_RECORD`, in the `pytest` jobs only: where the request recorder writes
   the requests the tests send. The `API Coverage` job reads the e2e tests' requests from
   it (see "API coverage report").
+
+`tests/test_environment_copy_e2e.py`, the e2e test of `environments.copy_async()` and
+`get_copy_result()`, needs a project-level key, which the scratch environment's key is not.
+So the jobs above leave it out (`--ignore`), and the `Environment copy test (project-level
+key)` step of `pytest (Pydantic pydantic>=2.0.0)` runs it on its own, with
+`PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
+that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
+fixed keys in the CI project, which concurrent runs share. The test makes two environments
+with keys unique to the run and deletes both when it ends, passed or failed. It skips, with
+the reason, unless the key is project-level, and the step runs the skipped-test check with
+`--no-skips`, so a skip fails it. With a project-level key of a throwaway project:
+
+```sh
+PROJECT_PDP_API_KEY="$PROJECT_API_KEY" uv run pytest tests/test_environment_copy_e2e.py
+```
 
 Without `API_TIER=prod` (or an explicit `PDP_CONTROL_PLANE`), `tests/conftest.py` sends API
 calls to `http://localhost:8000`. To reproduce the `pytest` jobs locally with an
@@ -485,10 +498,11 @@ The workflows read two repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
-  scratch environment with it, read that
-  environment's API key, and delete the environment when they end. The runs GitHub starts
-  for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
-  skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
+  scratch environment with it, read that environment's API key, and delete the environment
+  when they end. The pydantic 2 `pytest` job also gives it to
+  `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
+  key. The runs GitHub starts for Dependabot get Dependabot secrets only, so on Dependabot's
+  pull requests those jobs skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
   `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
   secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
