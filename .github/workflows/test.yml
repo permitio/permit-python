@@ -63,6 +63,15 @@ jobs:
             dependency-group: pydantic-v2
             pydantic-major: '2'
     name: pytest (Pydantic ${{ matrix.pydantic-version }})
+    # A run GitHub starts for Dependabot gets Dependabot's secrets, not the
+    # repository's, so PROJECT_API_KEY is empty and no scratch environment can be
+    # made. On a Dependabot pull request the e2e steps skip, and a step runs the
+    # offline tests and says so in the job summary; the e2e tests run on main once
+    # it merges. The condition names Dependabot twice: github.actor alone is
+    # whoever acted last, and a pull request someone else opened must still run
+    # its e2e tests.
+    env:
+      RUN_E2E: ${{ !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,6 +95,7 @@ jobs:
       # into the script body. zizmor flags the interpolated form as
       # template-injection; env-passing is the canonical fix.
       - name: Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ matrix.pydantic-version }}
+        if: env.RUN_E2E == 'true'
         id: create_env
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
@@ -119,6 +129,7 @@ jobs:
           echo "New env created with key: $ENV_KEY"
 
       - name: Fetch API_KEY of ${{ env.ENV_KEY }}
+        if: env.RUN_E2E == 'true'
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
@@ -150,6 +161,7 @@ jobs:
       # `-e PDP_API_KEY` with no value hands the container this step's variable,
       # so the key is not on docker's command line.
       - name: Start the PDP
+        if: env.RUN_E2E == 'true'
         env:
           PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_IMAGE: ${{ env.PINNED_PDP_IMAGE }}
@@ -200,6 +212,7 @@ jobs:
       # environment's first policy bundle and data have arrived, which has taken
       # 63-154s in CI. Until then the PDP restarts horizon about once a minute.
       - name: Wait for the PDP
+        if: env.RUN_E2E == 'true'
         run: |
           set -uo pipefail
           # Bound by elapsed time, not by tries: a probe can take up to 5s.
@@ -220,6 +233,7 @@ jobs:
       # request the tests send. The `API Coverage` job below reads the e2e tests' requests
       # from it, for the operations exercised against the real API and PDP.
       - name: Test with pytest
+        if: env.RUN_E2E == 'true'
         env:
           PDP_URL: http://localhost:7766
           API_TIER: prod
@@ -229,6 +243,20 @@ jobs:
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-${{ matrix.dependency-group }}.jsonl
         run: uv run --no-sync pytest -s --cache-clear --junitxml="${RUNNER_TEMP}/junit.xml" tests/
+
+      # On a Dependabot pull request, in place of the step above (see RUN_E2E). The
+      # e2e tests are deselected, not skipped, so the check below passes them.
+      - name: Offline tests (Dependabot pull request)
+        if: env.RUN_E2E != 'true'
+        run: |
+          set -euo pipefail
+          {
+            echo "**e2e tests skipped:** a Dependabot pull request gets Dependabot's"
+            echo "secrets, so PROJECT_API_KEY is empty. The offline tests ran; the e2e"
+            echo "tests run on main once this merges."
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-sync pytest -s --cache-clear -m "not e2e" \
+            --junitxml="${RUNNER_TEMP}/junit.xml" tests/
 
       # A test skipped without a ticket passes unnoticed, so this fails the job on
       # one: its skip reason must name a ticket, or an entry of the allowlist must
@@ -241,7 +269,7 @@ jobs:
 
       # The record holds methods and paths only: no query strings, headers or bodies.
       - name: Upload the request record
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.RUN_E2E == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-coverage-e2e-${{ matrix.dependency-group }}
@@ -259,7 +287,7 @@ jobs:
       # the job log is. The job log shows the first and last 512 KiB; the
       # pdp-log-${{ matrix.dependency-group }} artifact holds all of it.
       - name: PDP logs
-        if: failure()
+        if: failure() && env.RUN_E2E == 'true'
         env:
           ENV_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_HEALTHY_AT: ${{ env.PDP_HEALTHY_AT }}
@@ -301,7 +329,7 @@ jobs:
           echo "::${stop_token}::"
 
       - name: Upload the PDP log
-        if: failure()
+        if: failure() && env.RUN_E2E == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pdp-log-${{ matrix.dependency-group }}
@@ -367,7 +395,13 @@ jobs:
   #   a PDP container (see that module).
   # Each leg makes its own scratch environment, keyed by run, attempt and leg,
   # so it never shares one with a `pytest` lane, the other leg or a re-run.
+  # Skipped on a Dependabot pull request, which has no PROJECT_API_KEY (see
+  # RUN_E2E in `pytest`). zizmor's bot-conditions audit flags github.actor, as
+  # Dependabot can be the last actor on a pull request someone else opened; the
+  # condition also needs the pull request's author to be Dependabot, which no one
+  # else can make it.
   e2e-unpinned-pdp:
+    if: ${{ !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }} # zizmor: ignore[bot-conditions]
     name: e2e (${{ matrix.pdp }})
     # Starts once both `pytest` lanes pass, so it never repeats a failure they
     # already report. With them green, a red latest-PDP leg points at the PDP.

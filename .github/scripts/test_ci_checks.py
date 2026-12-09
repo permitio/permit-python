@@ -796,6 +796,91 @@ def test_workflow_hardening_runs_a_pinned_zizmor(workflow: dict[str, Any]) -> No
     assert zizmor["with"].get("online-audits", True) in (True, "true")
 
 
+# --- Dependabot pull requests ---------------------------------------------------
+
+# A run GitHub starts for Dependabot gets Dependabot's secrets, so PROJECT_API_KEY is
+# empty there. github.actor alone is whoever acted last, so the pull request's author
+# must be Dependabot too.
+DEPENDABOT_PR = (
+    "github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'"
+)
+WITH_E2E = "env.RUN_E2E == 'true'"
+OFFLINE_STEP = "Offline tests (Dependabot pull request)"
+# What a step needs a key, the PDP container or the e2e run for.
+E2E_PART = re.compile(r"PROJECT_API_KEY|ENV_API_KEY|permit-pdp|localhost:7766|api-coverage|pdp-log")
+
+
+def test_the_e2e_parts_skip_on_a_dependabot_pull_request_only(workflow: dict[str, Any]) -> None:
+    not_dependabot = f"${{{{ !({DEPENDABOT_PR}) }}}}"
+    assert workflow["jobs"]["pytest"]["env"] == {"RUN_E2E": not_dependabot}
+    assert workflow["jobs"][ADVISORY_JOB]["if"] == not_dependabot
+
+
+def test_each_pytest_step_that_needs_a_key_or_the_pdp_runs_only_with_the_e2e_tests(
+    workflow: dict[str, Any],
+) -> None:
+    gated: list[str] = []
+    for step in workflow["jobs"]["pytest"]["steps"]:
+        condition = str(step.get("if", ""))
+        if step.get("name") == OFFLINE_STEP:
+            assert condition == "env.RUN_E2E != 'true'"
+        elif not E2E_PART.search(json.dumps(step)):
+            # Runs on every pull request, the skipped-test check included.
+            assert "if" not in step, step["name"]
+        elif ALWAYS.search(condition):
+            # Cleanup: it finds nothing to remove when nothing was made.
+            assert "RUN_E2E" not in condition, step["name"]
+        else:
+            assert WITH_E2E in condition, step["name"]
+            gated.append(step["name"])
+    assert len(gated) == 8, gated
+
+
+def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
+    workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    step = find_step(workflow, ("pytest", OFFLINE_STEP))
+    assert "env" not in step
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$UV_ARGS"\n', encoding="utf-8")
+    uv.chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    summary = tmp_path / "summary.md"
+    args = tmp_path / "uv-args"
+
+    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
+        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
+        env={
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "RUNNER_TEMP": str(tmp_path),
+            "UV_ARGS": str(args),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    said = " ".join(summary.read_text(encoding="utf-8").split())
+    assert "e2e tests skipped" in said
+    assert "Dependabot" in said
+    assert args.read_text(encoding="utf-8").splitlines() == [
+        "run",
+        "--no-sync",
+        "pytest",
+        "-s",
+        "--cache-clear",
+        "-m",
+        "not e2e",
+        f"--junitxml={tmp_path}/junit.xml",
+        "tests/",
+    ]
+
+
 # --- every job has a time limit -----------------------------------------------
 
 

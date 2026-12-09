@@ -279,6 +279,13 @@ passed or not:
   error for its 404. The module runs only against the cloud PDP and skips anywhere else, so this
   job fails if any of its tests is skipped.
 
+A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
+no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
+opened, while Dependabot is the one that last updated it, the `pytest` jobs skip their e2e
+steps, run the suite with `-m "not e2e"` and say so in their job summary, and both `e2e`
+legs are skipped. The e2e tests run on `main` once the pull request merges. A push by anyone
+else to that pull request runs them as usual.
+
 The jobs set:
 
 - `PDP_API_KEY`: the scratch environment's API key. Every e2e test fails without it.
@@ -396,10 +403,9 @@ The workflows read two repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml` create their scratch environment with it, read that
-  environment's API key, and delete the environment when they end. The runs of a pull
-  request that Dependabot opened get Dependabot secrets only, so the key must also be a
-  Dependabot secret (Settings, Secrets and variables, Dependabot), or those jobs fail on
-  Dependabot's pull requests.
+  environment's API key, and delete the environment when they end. The runs GitHub starts
+  for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
+  skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
   `security.yml`, `schema-drift.yml` and `api-coverage.yml` post to. Without it they post
   nothing and log a warning.
