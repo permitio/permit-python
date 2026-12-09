@@ -228,7 +228,16 @@ jobs:
           PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-${{ matrix.dependency-group }}.jsonl
-        run: uv run --no-sync pytest -s --cache-clear tests/
+        run: uv run --no-sync pytest -s --cache-clear --junitxml="${RUNNER_TEMP}/junit.xml" tests/
+
+      # A test skipped without a ticket passes unnoticed, so this fails the job on
+      # one: its skip reason must name a ticket, or an entry of the allowlist must
+      # (.github/scripts/check_skipped_tests.py; CONTRIBUTING.md, "Skipped tests").
+      - name: Check that every skipped test has a ticket
+        run: >-
+          uv run --no-sync python .github/scripts/check_skipped_tests.py "${RUNNER_TEMP}/junit.xml"
+          --allowlist .github/scripts/skipped_tests_allowlist.json
+          --summary "$GITHUB_STEP_SUMMARY"
 
       # The record holds methods and paths only: no query strings, headers or bodies.
       - name: Upload the request record
@@ -506,24 +515,22 @@ jobs:
           uv run --no-sync pytest -s --cache-clear
           --junitxml="${RUNNER_TEMP}/junit.xml" "${TESTS}"
 
-      # Cloud leg only. tests/test_cloud_pdp_e2e.py skips itself unless PDP_URL is
-      # the cloud PDP. If that check and this leg's PDP_URL ever disagree, every
-      # test skips and the leg passes having tested nothing. The whole suite,
-      # which the latest-PDP leg runs, has tests that skip by design.
-      - name: Check that no test was skipped
-        if: matrix.all-must-run
+      # As in `pytest`, every skipped test needs a ticket. The cloud leg must run
+      # every test: tests/test_cloud_pdp_e2e.py skips itself unless PDP_URL is the
+      # cloud PDP, and if that check and this leg's PDP_URL ever disagree, every
+      # test skips and the leg passes having tested nothing.
+      - name: Check the skipped tests
+        env:
+          ALL_MUST_RUN: ${{ matrix.all-must-run }}
         run: |
           set -euo pipefail
-          uv run --no-sync python - "${RUNNER_TEMP}/junit.xml" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          suite = ET.parse(sys.argv[1]).getroot().find("testsuite")
-          tests, skipped = int(suite.get("tests")), int(suite.get("skipped"))
-          if skipped:
-              sys.exit(f"{skipped} of {tests} tests were skipped; this leg must run them all")
-          print(f"all {tests} tests ran")
-          PY
+          args=(--allowlist .github/scripts/skipped_tests_allowlist.json)
+          args+=(--summary "$GITHUB_STEP_SUMMARY")
+          if [[ "${ALL_MUST_RUN}" == true ]]; then
+            args+=(--no-skips)
+          fi
+          uv run --no-sync python .github/scripts/check_skipped_tests.py \
+            "${RUNNER_TEMP}/junit.xml" "${args[@]}"
 
       # The same log as in `pytest`, uploaded as pdp-log-${{ matrix.env-suffix }}.
       - name: PDP logs
@@ -1263,8 +1270,8 @@ jobs:
       # installed above and download its vulnerability database, the tests of
       # the release workflow's tag check, which read it with yq, the tests of
       # the wheel and sdist check, which read both workflows that run it, and
-      # the tests of the scratch environments' cleanup and of the PDP log steps,
-      # which run their bash.
+      # the tests of the scratch environments' steps and of the PDP log steps,
+      # which run their bash, and the tests of the skipped-test check.
       - name: Run CI script tests
         run: >-
           uv run --locked --only-dev
@@ -1274,7 +1281,7 @@ jobs:
           .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
           .github/scripts/test_check_release_version.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
-          .github/scripts/test_pdp_log_steps.py
+          .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
 
       - name: Shellcheck the shell scripts
         run: shellcheck .github/scripts/audit-deps.sh scripts/generate_models.sh

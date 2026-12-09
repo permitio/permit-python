@@ -134,6 +134,23 @@ Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`),
 one `import permit` issues on pydantic 1 on purpose. The migration skill's and the CI
 scripts' tests do the same with their own configs.
 
+### Skipped tests
+
+A skipped test is a test that did not run, so CI fails a run that skipped one without a
+ticket. The `pytest` jobs and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
+and `.github/scripts/check_skipped_tests.py` reads it: each skipped test's reason must
+name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
+`.github/scripts/skipped_tests_allowlist.json` must name the test, a ticket and the
+reason. Entries are for tests that skip by design in some runs, such as the pydantic 1
+tests on pydantic 2. `e2e (cloud PDP)` fails on any skipped test. The check runs only in
+those jobs; to run it on a local run:
+
+```sh
+uv run pytest -m "not e2e" --junitxml=junit.xml
+uv run python .github/scripts/check_skipped_tests.py junit.xml \
+  --allowlist .github/scripts/skipped_tests_allowlist.json
+```
+
 ### Both pydantic majors
 
 The SDK supports pydantic 1 and 2, and CI runs the suite once per major. Each major is a
@@ -205,7 +222,7 @@ See [skills/tests/README.md](skills/tests/README.md).
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
-API coverage report, the docs build gate and the release tag check (see
+API coverage report, the docs build gate, the skipped-test check and the release tag check (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
@@ -230,7 +247,9 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py \
   .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py \
   .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
-  .github/scripts/test_check_release_version.py
+  .github/scripts/test_check_release_version.py \
+  .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
+  .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
 ```
 
 ### End-to-end tests
