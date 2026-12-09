@@ -30,10 +30,12 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import tomllib
 import warnings
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 import pytest
@@ -54,11 +56,6 @@ from permit.api.models import (
 )
 from permit.sync import Permit as SyncPermit
 from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / "skills" / "permit-python-3-migration"
@@ -174,6 +171,8 @@ V2_FINDINGS: set[Row] = {
     ("app/async_app.py", 34, "W1", REVIEW),
     ("app/async_app.py", 35, "W1", REVIEW),
     ("app/async_app.py", 39, "A1", REVIEW),
+    ("app/encoded_keys.py", 11, "A7", SAFE),
+    ("app/encoded_keys.py", 15, "A7", REVIEW),
     ("app/models.py", 5, "A4", REVIEW),
     ("app/models.py", 6, "A3", REVIEW),
     ("app/models.py", 10, "W5", REVIEW),
@@ -723,6 +722,54 @@ def test_starred_arguments_make_a_deprecated_call_need_review(tmp_path: Path) ->
     ]
 
 
+def test_keys_encoded_with_quote_are_reported_wherever_a_permit_api_method_takes_them(
+    tmp_path: Path,
+) -> None:
+    write(
+        tmp_path,
+        {
+            "app.py": """
+            import urllib.parse
+            from urllib import parse
+            from urllib.parse import quote as q
+            from urllib.parse import quote_plus
+
+            from permit import Permit
+
+            permit = Permit(token="t")
+            api = permit.api
+
+
+            async def run(key, other):
+                await permit.api.users.get(urllib.parse.quote(key))
+                await api.tenants.get(parse.quote(key, safe=""))
+                await permit.api.users.assign_role({"user": q(key), "role": "r", "tenant": "t"})
+                await permit.api.resource_instances.get(instance_key=f"doc:{quote_plus(key)}")
+                await other.api.users.get(q(key))
+                await permit.api.users.get(key)
+                await permit.api.users.get(other.quote(key))
+                await permit.check(q(key), "read", "document")
+            """,
+            # No permit import and no traced client: an `.api` of something else.
+            "other.py": """
+            from urllib.parse import quote
+
+
+            async def run(client, key):
+                await client.api.items.get(quote(key))
+            """,
+        },
+    )
+
+    assert findings(tmp_path) == [
+        ("app.py", 13, "A7", SAFE),
+        ("app.py", 14, "A7", SAFE),
+        ("app.py", 15, "A7", SAFE),
+        ("app.py", 16, "A7", SAFE),
+        ("app.py", 17, "A7", REVIEW),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # W1, A4, A5: values that may be None
 # ---------------------------------------------------------------------------
@@ -866,6 +913,20 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             id="pip-compiled",
         ),
         pytest.param(
+            "requirements.txt",
+            """
+            permit>=3.0.0,<4
+            aiohttp==3.14.4
+            aiohttp==3.14.5
+            loguru>=0.7.3,<0.8
+            loguru>=0.7.3,<1
+            typing-extensions>=4.14.0,<4.16
+            typing-extensions>=4.14.0,<5
+            """,
+            [(2, "C3", SAFE), (4, "C3", SAFE), (6, "C3", SAFE)],
+            id="below-a-floor-raised-after-3.0.0",
+        ),
+        pytest.param(
             "pyproject.toml",
             """
             [project]
@@ -882,7 +943,13 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             [dependency-groups]
             dev = ["pydantic==1.10.13"]
             """,
-            [(4, "P1", SAFE), (10, "C3", SAFE), (13, "C3", SAFE), (13, "D1", REVIEW)],
+            [
+                (4, "P1", SAFE),
+                (5, "C3", SAFE),
+                (10, "C3", SAFE),
+                (13, "C3", SAFE),
+                (13, "D1", REVIEW),
+            ],
             id="pep621",
         ),
         pytest.param(
@@ -1545,7 +1612,21 @@ def test_the_removed_name_tables_match_the_scanner() -> None:
     assert set(removed_rows(MIGRATION, "A6")) == set(removed_rows(CHANGES, "A6"))
 
 
-def test_the_floor_tables_match_the_runtime_requirements() -> None:
+# What permit 3.0.0 declared. The floor tables in MIGRATION.md and references/changes.md
+# describe the upgrade to 3.0.0 and stay at it. A later 3.x release may raise one of these
+# floors (3.1.0 raises aiohttp's to 3.14.5 for advisories fixed in 3.14.4, and loguru's to
+# 0.8.0 and typing-extensions' to 4.16.0, the releases uv.lock pins), but never lowers one or
+# moves a ceiling. The scanner checks pins against the current floors in pyproject.toml, so a
+# pin it accepts lets the newest 3.x release install, and section C3 of both documents names
+# each floor raised since 3.0.0.
+PERMIT_3_0_0_REQUIREMENTS = {
+    "aiohttp": ">=3.14.3,<4",
+    "loguru": ">=0.7.3,<1",
+    "typing-extensions": ">=4.14.0,<5",
+}
+
+
+def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floors() -> None:
     with (REPO_ROOT / "pyproject.toml").open("rb") as file:
         dependencies = tomllib.load(file)["project"]["dependencies"]
     requirements: dict[str, list[Requirement]] = {}
@@ -1575,13 +1656,21 @@ def test_the_floor_tables_match_the_runtime_requirements() -> None:
         assert set(cells) == {"aiohttp", "loguru", "typing-extensions", "pydantic"}, path.name
         for name in ("aiohttp", "loguru", "typing-extensions"):
             specifier = SpecifierSet(cells[name].strip("`"))
-            assert [requirement.specifier for requirement in requirements[name]] == [specifier], (
-                name
-            )
-            assert scan.FLOOR_TEXT[name] == f"{name}{cells[name].strip('`')}"
+            assert specifier == SpecifierSet(PERMIT_3_0_0_REQUIREMENTS[name]), (path.name, name)
             floor = next(spec.version for spec in specifier if spec.operator == ">=")
             ceiling = next(spec.version for spec in specifier if spec.operator == "<")
-            assert scan.FLOORS[name] == [(Version(floor).release, Version(ceiling).release)], name
+            (current,) = requirements[name]
+            current_floor = next(s.version for s in current.specifier if s.operator == ">=")
+            current_ceiling = next(s.version for s in current.specifier if s.operator == "<")
+            assert Version(current_floor) >= Version(floor), name
+            assert current_ceiling == ceiling, name
+            current_text = f"{name}>={current_floor},<{current_ceiling}"
+            assert scan.FLOOR_TEXT[name] == current_text, name
+            assert scan.FLOORS[name] == [
+                (Version(current_floor).release, Version(current_ceiling).release)
+            ], name
+            if Version(current_floor) > Version(floor):
+                assert f"`{current_text}`" in doc_section(path, "C3"), (path.name, name)
         floors = re.findall(
             r"`>=([\d.]+),<2` or `>=([\d.]+)` on (?:Python )?(3\.\d+)(?:-(3\.\d+))?",
             cells["pydantic"],
@@ -1647,6 +1736,9 @@ def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
         # SKILL.md step 6 and D1: on pydantic 1, `import permit` warns once, so add this filter too.
         options = [*options, "-W", "ignore:Support for pydantic 1:DeprecationWarning"]
     (tmp_path / "test_flat.py").write_text(FLAT_CALL_TEST)
+    # no:asyncio: pytest-asyncio, from the dev group, would load too, and from 1.5.0 it warns
+    # that an option this test project has no config for is unset. Under -W error that warning,
+    # not permit's, would fail the run.
     command = [
         sys.executable,
         "-m",
@@ -1654,6 +1746,8 @@ def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
         "-q",
         "-p",
         "no:cacheprovider",
+        "-p",
+        "no:asyncio",
         *options,
         "test_flat.py",
     ]
@@ -1677,7 +1771,9 @@ def test_the_documented_warnings_as_errors_run_fails_on_a_flat_call(
     tmp_path: Path, path: Path
 ) -> None:
     command = re.search(
-        r"^\s*python -m pytest((?: -W (?:\"[^\"]+\"|\S+))+)\s*$", path.read_text(), re.MULTILINE
+        r"^\s*python -m pytest((?: -W (?:\"[^\"]+\"|[^\s\"]\S*))+)\s*$",
+        path.read_text(),
+        re.MULTILINE,
     )
     assert command, f"{path.name} has no `python -m pytest -W ...` command"
 
@@ -1861,6 +1957,20 @@ def test_the_guide_w1_diff_sends_only_the_fields_that_have_values(
 
     # The old code now clears last_name; the new code leaves it alone.
     assert bodies == [{"first_name": "Ada"}, {"first_name": "Ada", "last_name": None}]
+
+
+def test_the_guide_a7_diff_passes_the_key_unencoded(
+    httpserver: HTTPServer, config: PermitConfig
+) -> None:
+    httpserver.expect_request(f"{FACTS}/users/auth0|123", method="GET").respond_with_json(
+        user_json("auth0-123")
+    )
+    names = {"user_key": "auth0|123", "quote": quote}
+    before, after = diff_sides("A7")
+
+    assert run_snippet(after, {"permit": Permit(config), **names})["user"].key == "auth0-123"
+    with pytest.raises(ValueError, match=r"^user_key must not"):
+        run_snippet(before, {"permit": Permit(config), **names})
 
 
 def test_the_guide_w5_diff_matches_the_header_permit_sends(

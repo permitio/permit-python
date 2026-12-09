@@ -34,6 +34,9 @@ class RoleAssignmentsApi(BasePdpPermitApi):
     ) -> list[RoleAssignment]:
         """Retrieves a list of role assignments based on the specified filters.
 
+        Container PDP only: the cloud PDP does not serve ``/local/role_assignments``. It
+        answers 404, which this method raises as a ``PermitApiError`` that says so.
+
         Args:
             user_key: optional user filter, will only return role assignments granted to this user.
             role_key: optional role filter, will only return role assignments granting this role.
@@ -53,6 +56,8 @@ class RoleAssignmentsApi(BasePdpPermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The request is not sent.
         """
         params = pagination_params(page, per_page)
         if user_key is not None:

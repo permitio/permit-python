@@ -14,7 +14,7 @@ Three behaviours are pinned here:
    pydantic major.
 """
 
-import datetime
+import datetime as dt
 import json
 from collections.abc import Callable
 from decimal import Decimal
@@ -54,7 +54,7 @@ else:
     from pydantic.v1 import BaseModel
 
 # Pins how the encoder renders a datetime without an offset.
-FIXED_DATETIME = datetime.datetime(2024, 3, 1, 12, 30, 45)  # noqa: DTZ001 - naive on purpose
+FIXED_DATETIME = dt.datetime(2024, 3, 1, 12, 30, 45)  # noqa: DTZ001 - naive on purpose
 FIXED_UUID = UUID("11111111-2222-3333-4444-555555555555")
 
 
@@ -64,7 +64,7 @@ class Ack(BaseModel):
     ok: bool
 
 
-class Tier(str, Enum):
+class Tier(str, Enum):  # noqa: UP042 - the str-mixin enum an application passes, not StrEnum
     PRO = "pro"
 
 

@@ -1,10 +1,11 @@
 from enum import Enum
 
 from permit.exceptions import PermitContextChangeError
+from permit.utils.path_segments import path_segment
 from permit.utils.sdk_logger import sdk_logger
 
 
-class ApiKeyAccessLevel(str, Enum):
+class ApiKeyAccessLevel(str, Enum):  # noqa: UP042 - StrEnum would change str() of the members
     """The `ApiKeyAccessLevel` enum represents the access level of a Permit API Key."""
 
     WAIT_FOR_INIT = "WAIT_FOR_INIT"
@@ -69,6 +70,7 @@ class ApiContext:
     the full object hierarchy in every request.
 
     For example, in order to list roles, the user need to specify the (id or key) of the:
+
     - the org
     - the project
     - then environment
@@ -78,7 +80,8 @@ class ApiContext:
     from that context.
 
     We then get this kind of experience:
-    ```
+
+    ```python
     await permit.api.roles.list()
     ```
 
@@ -209,7 +212,16 @@ class ApiContext:
         Args:
             org: The organization key.
             project: The project key.
+
+        Raises:
+            ValueError: If ``project`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character: the SDK puts it in the URL path
+                of most requests, where it must be one segment.
+            PermitContextChangeError: If the API key cannot access the project.
         """
+        # Checked only: the API methods put the context's project and environment in their
+        # paths as they are, and a valid key or UUID needs no encoding.
+        path_segment(project, name="project")
         self.__verify_can_access_project(org, project)
         sdk_logger.debug(f"Setting project level context: {org}/{project}")
         self._context_level = ApiContextLevel.PROJECT
@@ -224,7 +236,16 @@ class ApiContext:
             org: The organization key.
             project: The project key.
             environment: The environment key.
+
+        Raises:
+            ValueError: If ``project`` or ``environment`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character: the SDK puts them
+                in the URL path of most requests, where each must be one segment.
+            PermitContextChangeError: If the API key cannot access the project or environment.
         """
+        # Checked only, as in set_project_level_context().
+        path_segment(project, name="project")
+        path_segment(environment, name="environment")
         self.__verify_can_access_environment(org, project, environment)
         sdk_logger.debug(f"Setting environment level context: {org}/{project}/{environment}")
         self._context_level = ApiContextLevel.ENVIRONMENT

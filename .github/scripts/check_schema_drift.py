@@ -32,11 +32,12 @@ and fails the check, so the allowlist shrinks when the models are regenerated.
 Contract (the workflow depends on it):
 
 * Exit 0: no new failing difference and no stale allowlist entry.
-* Exit 1: at least one new failing difference or stale allowlist entry.
+* Exit 1: the comparison completed and found at least one new failing difference or
+  stale allowlist entry, and the reports were written.
 * Exit 2: the comparison did not run -- the schema could not be fetched (a failed
   download is retried twice), the generator failed, a models file did not parse, the
-  allowlist is invalid, or any other error stopped it. A run that did not compare is
-  never reported as clean.
+  allowlist is invalid, a report could not be written, or any other error stopped it.
+  A run that did not compare is never reported as clean.
 * The markdown report goes to --summary (default stdout), diagnostics to stderr, and
   --github-output receives `failing=`, `informational=` and `stale=` counts.
 
@@ -575,7 +576,7 @@ def _download(url: str, target: Path) -> None:
             with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:  # noqa: S310
                 target.write_bytes(response.read())
         # A retry loop: one attempt per iteration, so the try belongs inside it.
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:  # noqa: PERF203
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
             if attempt == FETCH_ATTEMPTS:
                 msg = (
                     f"could not fetch the API schema from {url} in {FETCH_ATTEMPTS} attempts: {exc}"
@@ -692,31 +693,34 @@ def main(argv: list[str] | None = None) -> int:
         "--github-output", help="append failing=, informational= and stale= counts here"
     )
     args = parser.parse_args(argv)
+    try:
+        return _check_and_report(args)
+    except DriftError as exc:
+        print(f"schema drift check could not run: {exc}", file=sys.stderr)
+        return _did_not_run(str(exc), args.summary)
+    # Any other error, such as a file that is not UTF-8 or a report that cannot be
+    # written, is also a run that did not complete, not drift: exit 1 would read as
+    # drift with nothing listed.
+    except Exception as exc:  # noqa: BLE001 - mapped to exit 2 with its traceback on stderr
+        traceback.print_exc()
+        return _did_not_run(f"{type(exc).__name__}: {exc}", args.summary)
 
+
+def _check_and_report(args: argparse.Namespace) -> int:
     if args.generated:
         compared_with = f"`{_cell(args.generated)}`"
     else:
         compared_with = f"models generated from `{_cell(args.spec)}` by {GENERATOR_PACKAGE}"
-    try:
-        result = run(args)
-    except DriftError as exc:
-        print(f"schema drift check could not run: {exc}", file=sys.stderr)
-        _emit(_did_not_run_report(str(exc)), args.summary)
-        return 2
-    # Any other error, such as a file that is not UTF-8, is also a run that did not
-    # compare, not drift: exit 1 would read as drift with nothing listed.
-    except Exception as exc:  # noqa: BLE001 - mapped to exit 2 with its traceback on stderr
-        traceback.print_exc()
-        _emit(_did_not_run_report(f"{type(exc).__name__}: {exc}"), args.summary)
-        return 2
-
-    _emit(render(result, compared_with), args.summary)
+    result = run(args)
+    # The counts go out before the report, so a counts file that cannot be written
+    # leaves no clean report behind.
     if args.github_output:
         with Path(args.github_output).open("a", encoding="utf-8") as handle:
             handle.write(
                 f"failing={len(result.failing)}\ninformational={len(result.informational)}\n"
                 f"stale={len(result.stale)}\n"
             )
+    _emit(render(result, compared_with), args.summary)
     for difference in result.failing:
         print(
             f"new drift: {difference.id}: SDK {difference.sdk!r}, API schema {difference.spec!r}",
@@ -725,6 +729,15 @@ def main(argv: list[str] | None = None) -> int:
     for entry in result.stale:
         print(f"stale allowlist entry: {entry.id}", file=sys.stderr)
     return result.exit_code
+
+
+def _did_not_run(reason: str, summary: str | None) -> int:
+    """Write the did-not-run report and return exit 2, even when the report cannot be written."""
+    try:
+        _emit(_did_not_run_report(reason), summary)
+    except OSError as exc:
+        print(f"could not write the did-not-run report: {exc}", file=sys.stderr)
+    return 2
 
 
 def _did_not_run_report(reason: str) -> str:

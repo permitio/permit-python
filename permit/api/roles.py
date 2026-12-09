@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 
@@ -18,10 +18,14 @@ from permit.api.models import (
     AddRolePermissions,
     RemoveRolePermissions,
     RoleCreate,
+    RoleCreateBulk,
+    RoleCreateBulkOperation,
+    RoleCreateBulkOperationResult,
     RoleRead,
     RoleUpdate,
 )
-from permit.utils.model_input import ModelInput
+from permit.utils.model_input import ModelInput, ModelListInput
+from permit.utils.path_segments import path_segment
 
 
 class RolesApi(BasePermitApi):
@@ -31,6 +35,12 @@ class RolesApi(BasePermitApi):
     def __roles(self) -> SimpleHttpClient:
         return self._build_http_client(
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/roles"
+        )
+
+    @property
+    def __bulk_roles(self) -> SimpleHttpClient:
+        return self._build_http_client(
+            f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/bulk/roles"
         )
 
     @validate_arguments
@@ -55,8 +65,8 @@ class RolesApi(BasePermitApi):
             "", model=list[RoleRead], params=pagination_params(page, per_page)
         )
 
-    async def _get(self, role_key: str) -> RoleRead:
-        return await self.__roles.get(f"/{role_key}", model=RoleRead)
+    async def _get(self, role: str) -> RoleRead:
+        return await self.__roles.get(f"/{role}", model=RoleRead)
 
     @validate_arguments
     async def get(self, role_key: str) -> RoleRead:
@@ -72,10 +82,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(role_key)
+        return await self._get(role)
 
     @validate_arguments
     async def get_by_key(self, role_key: str) -> RoleRead:
@@ -93,10 +106,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(role_key)
+        return await self._get(role)
 
     @validate_arguments
     async def get_by_id(self, role_id: str) -> RoleRead:
@@ -114,10 +130,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_id, name="role_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(role_id)
+        return await self._get(role)
 
     @validate_arguments
     async def create(self, role_data: ModelInput[RoleCreate]) -> RoleRead:
@@ -153,10 +172,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__roles.patch(f"/{role_key}", model=RoleRead, json=role_data)
+        return await self.__roles.patch(f"/{role}", model=RoleRead, json=role_data)
 
     @validate_arguments
     async def delete(self, role_key: str) -> None:
@@ -169,10 +191,13 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__roles.delete(f"/{role_key}")
+        return await self.__roles.delete(f"/{role}")
 
     @validate_arguments
     async def assign_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
@@ -180,8 +205,8 @@ class RolesApi(BasePermitApi):
 
         Args:
             role_key: The key of the role.
-            permissions: An array of permission keys (<resourceKey:actionKey>) to be assigned to the
-                role.
+            permissions: An array of permission keys (`<resourceKey:actionKey>`) to be assigned
+                to the role.
 
         Returns:
             A RoleRead object representing the updated role.
@@ -190,11 +215,14 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.post(
-            f"/{role_key}/permissions",
+            f"/{role}/permissions",
             model=RoleRead,
             json=AddRolePermissions(permissions=permissions),
         )
@@ -205,8 +233,8 @@ class RolesApi(BasePermitApi):
 
         Args:
             role_key: The key of the role.
-            permissions: An array of permission keys (<resourceKey:actionKey>) to be removed from
-                the role.
+            permissions: An array of permission keys (`<resourceKey:actionKey>`) to be removed
+                from the role.
 
         Returns:
             A RoleRead object representing the updated role.
@@ -215,11 +243,57 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.delete(
-            f"/{role_key}/permissions",
+            f"/{role}/permissions",
             model=RoleRead,
             json=RemoveRolePermissions(permissions=permissions),
+        )
+
+    @validate_arguments
+    async def bulk_replace(
+        self, roles: ModelListInput[RoleCreateBulk]
+    ) -> RoleCreateBulkOperationResult:
+        """Creates or replaces roles in bulk, in one request.
+
+        Each role that does not exist is created. Each role that exists, by its ``key`` and
+        ``resource``, is replaced by the definition given here, so one that leaves out
+        ``permissions`` loses the actions it grants, though not its action groups.
+        ``extends`` is the exception: a role whose definition leaves it out, or sets it to
+        None, keeps the roles it extends now, and ``"extends": []`` removes them.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            roles: The roles, as ``RoleCreateBulk`` models or equivalent dicts. Each has a
+                ``key`` and a ``name``. A tenant role has no ``resource``, and its
+                ``permissions`` are ``"<resource>:<action>"`` keys; a resource role names its
+                ``resource``, and its ``permissions`` are that resource's action keys. Action
+                group keys are not accepted in ``permissions``, and the action groups a role
+                already grants are kept.
+
+        Returns:
+            The report: the roles created and the roles replaced. The API names a tenant role
+                by its key and a resource role by ``"<resource>#<role>"``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 422 for a
+                role the API rejects.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        roles = cast("list[RoleCreateBulk]", roles)
+        return await self.__bulk_roles.put(
+            "",
+            model=RoleCreateBulkOperationResult,
+            json=RoleCreateBulkOperation(operations=roles),
         )

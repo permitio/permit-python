@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import types
 import warnings
 from collections.abc import Awaitable, Callable
 from operator import attrgetter
@@ -128,14 +129,14 @@ class FacadeCase(NamedTuple):
     model: type | None
 
 
-NEW_USER = {"key": "user-1", "email": "user-1@example.com"}
-NEW_TENANT = {"key": "tenant-1", "name": "Tenant 1"}
-TENANT_CHANGES = {"name": "Renamed", "description": None}
-NEW_ROLE = {"key": "admin", "name": "Admin", "permissions": ["document:read"]}
-ROLE_CHANGES = {"description": "Administrators"}
-NEW_RESOURCE = {"key": "document", "name": "Document", "actions": {"read": {}}}
-RESOURCE_CHANGES = {"name": "Doc"}
-ASSIGNMENT = {"user": "user-1", "role": "admin", "tenant": "tenant-1"}
+NEW_USER: dict[str, Any] = {"key": "user-1", "email": "user-1@example.com"}
+NEW_TENANT: dict[str, Any] = {"key": "tenant-1", "name": "Tenant 1"}
+TENANT_CHANGES: dict[str, Any] = {"name": "Renamed", "description": None}
+NEW_ROLE: dict[str, Any] = {"key": "admin", "name": "Admin", "permissions": ["document:read"]}
+ROLE_CHANGES: dict[str, Any] = {"description": "Administrators"}
+NEW_RESOURCE: dict[str, Any] = {"key": "document", "name": "Document", "actions": {"read": {}}}
+RESOURCE_CHANGES: dict[str, Any] = {"name": "Doc"}
+ASSIGNMENT: dict[str, Any] = {"user": "user-1", "role": "admin", "tenant": "tenant-1"}
 
 # The methods that take a model or a dict have one case with each.
 CASES = [
@@ -379,6 +380,7 @@ def statement_line(helper: Callable[..., Any]) -> int:
     (function,) = ast.parse(inspect.getsource(helper)).body
     assert isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
     (statement,) = function.body
+    assert isinstance(helper, types.FunctionType)
     return helper.__code__.co_firstlineno + statement.lineno - 1
 
 

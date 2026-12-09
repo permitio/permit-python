@@ -8,29 +8,29 @@ issued.
 
 import ast
 import inspect
-import subprocess
-import sys
+import tomllib
 import warnings
 from collections.abc import AsyncIterator, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
+from operator import attrgetter
 from pathlib import Path
 from typing import Any, List, get_type_hints  # noqa: UP035 - 3.0.0's annotation, asserted below
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import aiohttp
 import pydantic
 import pytest
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 from packaging.version import Version
 from pydantic.v1 import ValidationError
 from pytest_httpserver import HTTPServer
 from werkzeug import Request
 
 import permit
-from permit import Permit, Resource, User, exceptions
+from permit import Permit, Resource, User
 from permit.api.context import ApiKeyAccessLevel
-from permit.api.elements import ElementsApi
 from permit.api.encoders import jsonable_encoder
 from permit.api.environments import EnvironmentsApi
 from permit.api.models import (
@@ -62,16 +62,11 @@ from permit.pdp_api.pdp_api_client import SyncPDPApi
 from permit.utils import pydantic_version
 from permit.utils.context import ContextStore
 from permit.utils.deprecation import deprecated
-from tests.utils import FACTS
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
+from tests.utils import FACTS, Call, call
 
 
 def role_assignment_read_payload() -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "id": str(uuid4()),
         "user": "user-1",
@@ -88,7 +83,7 @@ def role_assignment_read_payload() -> dict[str, Any]:
 
 
 def user_read_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "key": key,
         "id": str(uuid4()),
@@ -101,7 +96,7 @@ def user_read_payload(key: str) -> dict[str, Any]:
 
 
 def environment_read_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     return {
         "key": key,
         "name": key,
@@ -127,7 +122,8 @@ async def test_resource_instances_list_sends_detailed_filter_as_query_string(
     """detailed_key must reach the wire as a string: yarl rejects bool query values."""
     httpserver.expect_request(f"{FACTS}/resource_instances", method="GET").respond_with_json([])
 
-    await ResourceInstancesApi(config).list(detailed_key=True)
+    with pytest.warns(DeprecationWarning, match="detailed_key"):
+        await ResourceInstancesApi(config).list(detailed_key=True)
 
     assert single_request(httpserver).args["detailed"] == "true"
 
@@ -137,7 +133,8 @@ async def test_resource_instances_list_sends_detailed_false_as_query_string(
 ) -> None:
     httpserver.expect_request(f"{FACTS}/resource_instances", method="GET").respond_with_json([])
 
-    await ResourceInstancesApi(config).list(detailed_key=False)
+    with pytest.warns(DeprecationWarning, match="detailed_key"):
+        await ResourceInstancesApi(config).list(detailed_key=False)
 
     assert single_request(httpserver).args["detailed"] == "false"
 
@@ -239,10 +236,11 @@ async def test_users_unassign_role_sends_the_same_body_for_a_dict(
 def test_model_input_parameters_are_the_bare_model_at_runtime() -> None:
     # ModelInput and ModelListInput widen these annotations for type checkers only.
     # validate_arguments reads the runtime annotation and must still see the model.
-    # (It records the undecorated function as `raw_function`, which its types omit.)
-    create = UsersApi.create.raw_function  # type: ignore[attr-defined]
-    bulk_create = UsersApi.bulk_create.raw_function  # type: ignore[attr-defined]
-    sync = UsersApi.sync.raw_function  # type: ignore[attr-defined]
+    # (It records the undecorated function as `raw_function`, which its types omit: so it is
+    # read from the function's __dict__.)
+    create = vars(UsersApi.create)["raw_function"]
+    bulk_create = vars(UsersApi.bulk_create)["raw_function"]
+    sync = vars(UsersApi.sync)["raw_function"]
     assert get_type_hints(create)["user_data"] is UserCreate
     assert get_type_hints(bulk_create)["users"] == List[UserCreate]  # noqa: UP006 - as in 3.0.0
     # sync() passes an invalid dict through as it is, which a bare dict keeps doing.
@@ -250,12 +248,13 @@ def test_model_input_parameters_are_the_bare_model_at_runtime() -> None:
 
 
 def test_user_and_resource_aliases_work_with_isinstance() -> None:
-    # Type checkers see Dict[str, Any] in these aliases. At runtime they keep the
-    # bare dict, because isinstance rejects a parameterized one.
-    assert isinstance({"key": "user-1"}, User)
-    assert isinstance("user-1", User)
-    assert isinstance({"type": "document"}, Resource)
-    assert isinstance("document", Resource)
+    # Type checkers see Dict[str, Any] in these aliases, and reject them as isinstance's
+    # second argument. At runtime they keep the bare dict, because isinstance rejects a
+    # parameterized one: which is what this test checks.
+    assert isinstance({"key": "user-1"}, User)  # ty: ignore[invalid-argument-type]
+    assert isinstance("user-1", User)  # ty: ignore[invalid-argument-type]
+    assert isinstance({"type": "document"}, Resource)  # ty: ignore[invalid-argument-type]
+    assert isinstance("document", Resource)  # ty: ignore[invalid-argument-type]
 
 
 async def test_users_create_rejects_an_invalid_dict_before_sending_anything(
@@ -398,37 +397,6 @@ async def test_every_sdk_client_sends_the_standard_bearer_scheme(
     }
 
 
-async def test_elements_login_as_sends_canonical_uuid_strings(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    """UUID ids must be sent in canonical hyphenated form, not UUID.hex."""
-    httpserver.expect_request("/v2/auth/elements_login_as", method="POST").respond_with_json(
-        {"redirect_url": "http://elements.permit.test/login"}
-    )
-
-    await ElementsApi(config).login_as(
-        UUID("01234567-89ab-cdef-0123-456789abcdef"),
-        UUID("fedcba98-7654-3210-fedc-ba9876543210"),
-    )
-
-    assert single_request(httpserver).get_json() == {
-        "user_id": "01234567-89ab-cdef-0123-456789abcdef",
-        "tenant_id": "fedcba98-7654-3210-fedc-ba9876543210",
-    }
-
-
-async def test_elements_login_as_passes_string_ids_through(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request("/v2/auth/elements_login_as", method="POST").respond_with_json(
-        {"redirect_url": "http://elements.permit.test/login"}
-    )
-
-    await ElementsApi(config).login_as("user-1", "tenant-1")
-
-    assert single_request(httpserver).get_json() == {"user_id": "user-1", "tenant_id": "tenant-1"}
-
-
 async def test_tenants_delete_tenant_user_targets_the_tenant_membership(
     httpserver: HTTPServer, config: PermitConfig
 ) -> None:
@@ -539,58 +507,11 @@ async def test_handle_api_error_rejects_redirect_statuses(
         assert exc_info.value.status_code == status
 
 
-def test_permit_connection_error_still_caught_by_the_deprecated_base() -> None:
-    # Regression guard, not an endorsement. `PermitException` is deprecated,
-    # but consumers on 2.6.x catch it, and re-parenting PermitConnectionError
-    # onto PermitError would silently stop `except PermitException` from
-    # catching connection failures. Re-parent it in a major version, not here.
-    assert issubclass(PermitConnectionError, exceptions.PermitException)  # type: ignore[deprecated]
-
-
 def test_permit_connection_error_is_still_a_permit_error() -> None:
     error = PermitConnectionError("boom")
 
     assert isinstance(error, PermitError)
     assert error.original_error is None
-
-
-def test_importing_the_sdk_emits_no_deprecation_warning() -> None:
-    # On pydantic 1, importing permit warns on purpose that pydantic 1 support is deprecated
-    # (see test_fix_pydantic1_deprecation.py); the later -W option takes precedence.
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-W",
-            "error::DeprecationWarning",
-            "-W",
-            "ignore:Support for pydantic 1 is deprecated:DeprecationWarning",
-            "-c",
-            "import permit",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_permit_exception_still_warns_when_instantiated() -> None:
-    with pytest.warns(DeprecationWarning, match="Use PermitError instead"):
-        exceptions.PermitException("boom")  # type: ignore[deprecated]
-
-
-def test_permit_exception_still_warns_when_subclassed() -> None:
-    with pytest.warns(DeprecationWarning, match="Use PermitError instead"):
-
-        class _Custom(exceptions.PermitException):  # type: ignore[deprecated]
-            pass
-
-
-def test_permit_connection_error_instantiation_does_not_warn() -> None:
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        PermitConnectionError("boom")
 
 
 def test_check_query_context_is_optional() -> None:
@@ -600,7 +521,57 @@ def test_check_query_context_is_optional() -> None:
     assert CheckQuery.__optional_keys__ == {"context"}
 
 
+# How each decision call reports the status: "got an error: 501" (check), "status code: 501"
+# (get_user_permissions and bulk_check, which filter_objects calls). The message also holds
+# the PDP's URL, and a random httpserver port can contain 501, so a bare "501" proves nothing.
+NOT_IMPLEMENTED = r"(?:status code|got an error): 501\b"
+
+
+@pytest.mark.parametrize(
+    ("pdp_path", "target"),
+    [
+        pytest.param(
+            "/allowed",
+            call("check", "user-1", "read", {"type": "document", "tenant": "t1"}),
+            id="check",
+        ),
+        pytest.param(
+            "/user-permissions",
+            call("get_user_permissions", "user-1", tenants=["t1"]),
+            id="get_user_permissions",
+        ),
+        pytest.param(
+            "/allowed/bulk",
+            call(
+                "filter_objects",
+                "user-1",
+                "read",
+                {},
+                [{"type": "document", "key": "doc-1", "tenant": "t1"}],
+            ),
+            id="filter_objects",
+        ),
+    ],
+)
+async def test_a_pdp_answering_501_raises_a_connection_error_naming_the_status(
+    httpserver: HTTPServer, config: PermitConfig, pdp_path: str, target: Call
+) -> None:
+    """A PDP that does not implement a decision call answers 501 (Not Implemented).
+
+    The SDK must raise rather than return a decision, and say which status it got.
+    """
+    httpserver.expect_request(pdp_path, method="POST").respond_with_json(
+        {"detail": "not implemented"}, status=501
+    )
+
+    with pytest.raises(PermitConnectionError, match=NOT_IMPLEMENTED):
+        await attrgetter(target.path)(Permit(config))(*target.args, **target.kwargs)
+
+    assert single_request(httpserver).path == pdp_path
+
+
 PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
+UV_LOCK = PYPROJECT.with_name("uv.lock")
 
 
 def runtime_requirement(name: str, python_version: str) -> Requirement:
@@ -643,7 +614,7 @@ def pydantic_release_candidates() -> list[str]:
 PYDANTIC_CANDIDATES = pydantic_release_candidates()
 
 
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12", "3.13", "3.14"])
+@pytest.mark.parametrize("python_version", ["3.11", "3.12", "3.13", "3.14"])
 def test_pydantic_requirement_allows_no_release_affected_by_cve_2024_3772(
     python_version: str,
 ) -> None:
@@ -664,7 +635,6 @@ def test_pydantic_requirement_allows_no_release_affected_by_cve_2024_3772(
 @pytest.mark.parametrize(
     ("python_version", "pydantic_1_floor", "pydantic_2_floor"),
     [
-        ("3.10", "1.10.18", "2.4.2"),
         ("3.11", "1.10.18", "2.4.2"),
         ("3.12", "1.10.18", "2.4.2"),
         # pydantic 2.4.2-2.7.x need a pydantic-core with no Python 3.13 wheels.
@@ -686,7 +656,7 @@ def test_pydantic_requirement_allows_each_major_from_its_floor_up(
         assert [version for version in allowed if version.major == major] == expected
 
 
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12", "3.13"])
+@pytest.mark.parametrize("python_version", ["3.11", "3.12", "3.13"])
 @pytest.mark.parametrize("version", ["1.10.13", "1.10.17"])
 def test_pydantic_requirement_before_py314_rejects_1_10_17_and_older(
     python_version: str, version: str
@@ -697,7 +667,7 @@ def test_pydantic_requirement_before_py314_rejects_1_10_17_and_older(
     assert not runtime_requirement("pydantic", python_version).specifier.contains(version)
 
 
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12", "3.13", "3.14"])
+@pytest.mark.parametrize("python_version", ["3.11", "3.12", "3.13", "3.14"])
 def test_pydantic_requirement_rejects_2_0(python_version: str) -> None:
     # pydantic 2.0's pydantic.v1.parse_obj_as builds a pydantic 2 model, so every
     # API call that parses a response raises TypeError.
@@ -728,6 +698,52 @@ def test_runtime_floor_excludes_versions_broken_on_a_supported_python(
     name: str, python_version: str, broken: str
 ) -> None:
     assert not runtime_requirement(name, python_version).specifier.contains(broken)
+
+
+def test_multidict_floor_excludes_the_releases_with_cve_2026_104874() -> None:
+    # multidict 6.7.0 to 6.9.0 leak references in the items-view union and subtraction
+    # (CVE-2026-104874, GHSA-54p9-h82j-f925), fixed in 6.9.1. The dependency audit scans
+    # the floor, so it cannot see an advisory that affects only releases above it.
+    specifier = runtime_requirement("multidict", "3.11").specifier
+
+    for affected in ("6.7.0", "6.8.0", "6.9.0"):
+        assert not specifier.contains(affected), affected
+    assert specifier.contains("6.9.1")
+
+
+def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None:
+    # The floor is the release uv.lock pins, per CONTRIBUTING ("Dependencies"). Dependabot's
+    # uv updates move only uv.lock, so this test catches a floor left behind. pydantic is the
+    # exception: its range spans pydantic 1 and 2, and uv.lock pins one release of each.
+    with PYPROJECT.open("rb") as file:
+        dependencies = tomllib.load(file)["project"]["dependencies"]
+    with UV_LOCK.open("rb") as file:
+        packages = tomllib.load(file)["package"]
+    locked: dict[str, list[Version]] = {}
+    for package in packages:
+        locked.setdefault(canonicalize_name(package["name"]), []).append(
+            Version(package["version"])
+        )
+
+    lagging = []
+    for requirement in map(Requirement, dependencies):
+        name = canonicalize_name(requirement.name)
+        if name == "pydantic":
+            continue
+        assert requirement.marker is None, (
+            f"{requirement}: this test compares one floor per package with the lowest release"
+            " uv.lock resolves on any Python, so it cannot check a requirement split by marker"
+        )
+        floors = [Version(spec.version) for spec in requirement.specifier if spec.operator == ">="]
+        assert len(floors) == 1, f"{requirement}: expected one >= floor, got {floors}"
+        assert name in locked, f"{name} is a runtime dependency that uv.lock does not resolve"
+        lowest_locked = min(locked[name])
+        if floors[0] < lowest_locked:
+            lagging.append(
+                f"{name}>={floors[0]} is below the {lowest_locked} that uv.lock resolves:"
+                " raise the floor by hand (CONTRIBUTING, Dependencies)"
+            )
+    assert not lagging, "\n".join(lagging)
 
 
 def test_deprecated_decorator_keeps_async_functions_async() -> None:

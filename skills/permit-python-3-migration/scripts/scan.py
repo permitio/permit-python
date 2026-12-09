@@ -50,6 +50,7 @@ TITLES = {
     "A4": "Audit-log models accept what the API returns",
     "A5": "Relationship-tuple and API-key models accept what the API returns",
     "A6": "Other names no longer importable",
+    "A7": "permit 3.1.0 encodes the keys and ids in a URL path",
     "W1": "An explicit None is sent as null",
     "W5": "Authorization: Bearer",
     "D1": "pydantic 1 support is deprecated",
@@ -96,8 +97,10 @@ COROUTINE_RUNNERS = {
     "ensure_future",
     "wait_for",
 }
-# Modules whose import aliases the scan follows: permit, and asyncio for its runners.
-TRACED_MODULES = {"permit", "asyncio"}
+# Modules whose import aliases the scan follows: permit, asyncio for its runners, and urllib
+# for the quote() a key may be encoded with (A7).
+TRACED_MODULES = {"permit", "asyncio", "urllib"}
+QUOTE_FUNCTIONS = {"urllib.parse.quote", "urllib.parse.quote_plus"}
 
 ASYNC_CLIENTS = {"permit.Permit", "permit.permit.Permit"}
 SYNC_CLIENTS = {"permit.sync.Permit"}
@@ -230,17 +233,19 @@ IMPORT_IGNORE_CODES = {
 Version = Tuple[int, ...]
 Bound = Tuple[str, Version]
 
-# Allowed version ranges in permit 3.0.0, as [low, high) pairs; None is open.
+# Allowed version ranges in the newest permit 3.x release, as [low, high) pairs; None is open.
+# permit 3.1.0 raised the floors of aiohttp (3.14.3 to 3.14.5), loguru (0.7.3 to 0.8.0) and
+# typing-extensions (4.14.0 to 4.16.0).
 FLOORS: Dict[str, List[Tuple[Optional[Version], Optional[Version]]]] = {
-    "aiohttp": [((3, 14, 3), (4,))],
-    "typing-extensions": [((4, 14, 0), (5,))],
-    "loguru": [((0, 7, 3), (1,))],
+    "aiohttp": [((3, 14, 5), (4,))],
+    "typing-extensions": [((4, 16, 0), (5,))],
+    "loguru": [((0, 8, 0), (1,))],
     "pydantic": [((1, 10, 18), (2,)), ((2, 4, 2), None)],
 }
 FLOOR_TEXT = {
-    "aiohttp": "aiohttp>=3.14.3,<4",
-    "typing-extensions": "typing-extensions>=4.14.0,<5",
-    "loguru": "loguru>=0.7.3,<1",
+    "aiohttp": "aiohttp>=3.14.5,<4",
+    "typing-extensions": "typing-extensions>=4.16.0,<5",
+    "loguru": "loguru>=0.8.0,<1",
     "pydantic": (
         "pydantic>=1.10.18,<2 or >=2.4.2 (>=2.8.0 on Python 3.13; >=1.10.25,<2 or >=2.13 on 3.14)"
     ),
@@ -1380,7 +1385,7 @@ class SourceScan:
             self.imported[(id(self.resolve(alias, name)), name)] = qualname
 
     def collect_imports(self) -> None:
-        """Follow the permit and asyncio imports, and check each permit import."""
+        """Follow the permit, asyncio and urllib imports, and check each permit import."""
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -1395,7 +1400,7 @@ class SourceScan:
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                 top = node.module.split(".", 1)[0]
                 self.check_transitive_import(node, top)
-                if top == "asyncio":
+                if top in ("asyncio", "urllib"):
                     for alias in node.names:
                         self.import_as(alias, f"{node.module}.{alias.name}")
                 if top != "permit":
@@ -1689,6 +1694,7 @@ class SourceScan:
             )
         self.check_v2_method(node, func)
         self.check_api_dicts(node, func)
+        self.check_encoded_keys(node, func)
 
     def reads_page(self, call: ast.Call) -> bool:
         """Whether the call's result is read as a page.
@@ -2012,6 +2018,36 @@ class SourceScan:
                     "a None value in this body is now sent as null and clears the field: leave "
                     "the key out to keep the current value",
                 )
+
+    def check_encoded_keys(self, node: ast.Call, func: ast.Attribute) -> None:
+        """Flag a key encoded with urllib.parse.quote() and passed to a permit.api method."""
+        holder, traced = self.api_receiver(func)
+        if holder is None or not (traced or self.imports_permit):
+            return
+        message = (
+            "permit 3.1.0 percent-encodes each key and id it puts in a URL path, and raises "
+            "ValueError for one with a %: pass the key itself, without quote()"
+        )
+        if not traced:
+            client = self.source_of(holder)
+            message = (
+                f"`{client}` is not traced to a permit client in this file; if it is one, {message}"
+            )
+        for value in call_values(node):
+            if isinstance(value, ast.Call) and self.qualname(value.func) in QUOTE_FUNCTIONS:
+                self.add(value, "A7", SAFE if traced else REVIEW, message)
+
+
+def call_values(node: ast.Call) -> Iterator[ast.AST]:
+    """A call's arguments, the values of its dict arguments, and those in its f-strings."""
+    for argument in [*node.args, *(keyword.value for keyword in node.keywords)]:
+        yield argument
+        if isinstance(argument, ast.Dict):
+            yield from argument.values
+        elif isinstance(argument, ast.JoinedStr):
+            for part in argument.values:
+                if isinstance(part, ast.FormattedValue):
+                    yield part.value
 
 
 # ---------------------------------------------------------------------------

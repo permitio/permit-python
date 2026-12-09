@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  PYTHON_VERSION: "3.11"
+  PYTHON_VERSION: "3.14"
 
 jobs:
   # Split into build -> scan -> publish with hard `needs:` edges rather than
@@ -20,6 +20,9 @@ jobs:
   build:
     name: Build distribution
     runs-on: ubuntu-24.04
+    # Each job here usually takes under a minute. The timeouts end a hung
+    # step long before GitHub's default of six hours.
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           # This uv binary is the build backend for the published artifacts,
@@ -36,11 +39,27 @@ jobs:
           # asset), and not read from uv.lock: a Dependabot bump of the dev
           # group's uv must not change the tool that builds releases. Bump both
           # by hand; the uv_build bound in [build-system] must allow the version.
-          version: "0.12.18"
-          checksum: "89eadd7c76fc063887959510d5ba0ab1264dfd5f1143b925ddb73021a40acf16"
+          version: "0.13.10"
+          checksum: "bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c"
           # No cache on a job whose output is published: a poisoned cache
           # entry would flow straight into the release artifacts.
           enable-cache: false
+
+      # The tag must name the version this commit declares in pyproject.toml,
+      # so a tag on a commit that does not declare it, such as one on main before
+      # the release pull request merged, fails here, before anything is built:
+      # PyPI accepts each version once. A later commit that still declares the
+      # version passes. A suffix such as rc1 is not compared; the next step
+      # writes it into pyproject.toml. The tag goes through the environment, as
+      # in the next step. .github/scripts/test_check_release_version.py runs
+      # this step.
+      - name: Check the release tag against pyproject.toml
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: >-
+          uv run --no-project python .github/scripts/check_release_version.py
+          "${RELEASE_TAG}" pyproject.toml
 
       # The release tag is attacker-influenceable text, so it is passed through
       # the environment rather than interpolated into the shell body. zizmor
@@ -70,42 +89,15 @@ jobs:
       - name: Build Python package
         run: uv build --no-sources
 
-      # Type checkers read permit's annotations only when py.typed is in the
-      # installed package, and see the blocking client as blocking only through
-      # _sync_types.pyi. Neither is a .py file, so a packaging change can drop
-      # them without any import failing. Check the artifacts that get
-      # published: the wheel, and the sdist, since a wheel built from the sdist
-      # (pip install --no-binary, a distribution's packager) holds only what
-      # the sdist does.
-      - name: Check the wheel and sdist ship their type information
-        run: |
-          set -euo pipefail
-          uv run --no-project python - dist <<'PY'
-          import sys
-          import tarfile
-          import zipfile
-          from pathlib import Path
-
-          dist = Path(sys.argv[1])
-          wheels = sorted(dist.glob("*.whl"))
-          sdists = sorted(dist.glob("*.tar.gz"))
-          if len(wheels) != 1 or len(sdists) != 1:
-              found = [path.name for path in wheels + sdists]
-              sys.exit(f"expected one wheel and one sdist in {dist}, found {found}")
-          required = ["permit/py.typed", "permit/_sync_types.pyi"]
-          contents = {wheels[0]: set(zipfile.ZipFile(wheels[0]).namelist())}
-          # Every sdist path starts with its top-level permit-<version>/ directory.
-          with tarfile.open(sdists[0]) as sdist:
-              contents[sdists[0]] = {name.partition("/")[2] for name in sdist.getnames()}
-          for artifact, names in contents.items():
-              missing = [path for path in required if path not in names]
-              if missing:
-                  sys.exit(f"{artifact.name} is missing {missing}")
-              print(f"{artifact.name} ships {' and '.join(required)}")
-          PY
+      # Both artifacts that get published must ship py.typed and
+      # _sync_types.pyi, and neither may ship a package beside permit (see the
+      # script). test.yml's compatibility job runs the same script on pull
+      # requests, so a build that passes there passes here.
+      - name: Check the wheel and sdist contents
+        run: uv run --no-project python .github/scripts/check_dist_contents.py dist
 
       - name: Upload distribution
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -114,6 +106,7 @@ jobs:
   scan:
     name: Security Gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     needs: [build]
     steps:
       - name: Checkout code
@@ -122,12 +115,12 @@ jobs:
           persist-credentials: false
 
       - name: Python setup
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           # The uv pinned in uv.lock, so a new uv release cannot change which
           # trees get scanned.
@@ -146,10 +139,17 @@ jobs:
           format: table
           exit-code: "0"
           scanners: vuln
-          trivy-config: ""
-          # See the same step in security.yml: this only installs Trivy, and
+          # See the same step in .github/actions/dependency-audit: this only installs Trivy,
+          # trivy-config keeps its scan from reading the checkout's trivy.yaml, and
           # hide-progress keeps its empty scan from logging a warning.
+          trivy-config: /dev/null
           hide-progress: true
+          # The action's cache is on by default and restores the Trivy binary
+          # itself from the Actions cache, with no checksum check, so a cache
+          # entry would decide which scanner the release gate runs. Off: every
+          # release downloads the binary and checks it against the checksums
+          # of its Trivy release.
+          cache: false
           # The migration skill's sample apps pin vulnerable versions on
           # purpose and are never installed (skills/tests/README.md).
           skip-dirs: skills/tests/fixtures
@@ -171,21 +171,29 @@ jobs:
             "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
             "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
             "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
+            "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+            "docs-locked=/tmp/audit/trivy-docs-locked.json" \
             --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
             --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
             --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
             --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
+            --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
+            --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
             --context "release ${RELEASE_TAG}" \
             --blocking >> "$GITHUB_STEP_SUMMARY"
 
       # NEVER add continue-on-error here. That is the single most common way a
       # release gate becomes decorative.
       #
-      # Gates on the RUNTIME trees only. A HIGH in mypy or pytest is worth
-      # fixing, but it is never installed by anyone who runs `pip install
+      # Gates on the RUNTIME trees only. A HIGH in mypy, pytest or Zensical is
+      # worth fixing, but it is never installed by anyone who runs `pip install
       # permit` -- letting a dev-tool advisory block a security release would
-      # be exactly backwards. The dev tree is still rendered in the summary
-      # above, and the PR gate does block on it.
+      # be exactly backwards. The dev and docs trees are still rendered in the
+      # summary above, and the PR gate does block on them.
+      #
+      # The advisories .github/scripts/audit_exceptions.json accepts do not block
+      # here either, and an expired entry does. Without the dev and docs trees, an
+      # entry that matches nothing is not reported as stale here; the PR gate does that.
       #
       # A maintainer can release past this gate by setting the repository variable
       # RELEASE_SKIP_AUDIT_GATE to that release's exact tag (for example v3.0.1), so a
@@ -207,14 +215,16 @@ jobs:
             "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
             "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
             "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
+            "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
             --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
             --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
             --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
+            --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
             --gate
 
       - name: Upload audit artifacts
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dependency-audit
           path: /tmp/audit/
@@ -223,36 +233,35 @@ jobs:
   publish:
     name: Publish to PyPI
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: [scan]
+    # PyPI trusted publishing: this job holds no PyPI token. PyPI accepts its
+    # upload because this repository, this workflow file and this environment
+    # are registered as a trusted publisher of the permit project on pypi.org.
+    # Renaming any of the three stops releases until that registration is
+    # changed to match. PyPI does not check which branch or tag the job ran
+    # from, so a branch that edits this file to run on push could upload too.
+    # Nothing in this file can stop that. Only the pypi environment's settings
+    # can, and they must allow deployments from tags matching v* only and
+    # require a reviewer (CONTRIBUTING.md, "Releasing").
     environment:
       name: pypi
       url: https://pypi.org/p/permit
     permissions:
-      # id-token is what lets gh-action-pypi-publish attach PEP 740 build
-      # attestations. contents/pull-requests write were previously granted and
-      # never used -- nothing in this workflow commits or opens a PR.
-      id-token: write
+      id-token: write # OIDC token PyPI exchanges for an upload token; also signs attestations
     steps:
       # NODE_OPTIONS: the unzip library download-artifact v8.0.1 bundles still
       # calls the deprecated Buffer() constructor, so every download prints
       # DEP0005 (actions/download-artifact#484). This hides DEP0005 alone;
       # drop it once a release stops printing the warning.
       - name: Download distribution
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         env:
           NODE_OPTIONS: --disable-warning=DEP0005
         with:
           name: dist
           path: dist/
 
+      # No password: with no token given, the action authenticates by OIDC.
       - name: Publish package distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
-        with:
-          # zizmor: ignore[use-trusted-publishing]
-          # TODO: migrate to PyPI Trusted Publishing (OIDC) and drop this
-          # secret. That cannot be done from this repo alone -- it requires
-          # registering permitio/permit-python + this workflow filename +
-          # the "pypi" environment as a trusted publisher on PyPI first.
-          # Flipping the workflow before that is configured would break the
-          # next release, so it is deliberately left as a follow-up.
-          password: ${{ secrets.PYPI_TOKEN }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

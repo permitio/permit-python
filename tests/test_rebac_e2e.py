@@ -9,6 +9,7 @@ from loguru import logger
 
 from permit import Permit
 from permit.api.models import (
+    ActionBlockEditable,
     DerivedRoleBlockEdit,
     DerivedRoleRuleCreate,
     PermitBackendSchemasSchemaDerivedRoleRuleDerivationSettings,
@@ -20,6 +21,7 @@ from permit.api.models import (
     ResourceRoleCreate,
     RoleAssignmentCreate,
     RoleAssignmentRemove,
+    RoleBlockEditable,
     TenantCreate,
     UserCreate,
 )
@@ -91,18 +93,18 @@ ACCOUNT = ResourceCreate(
     urn=f"prn:gdrive:{ACCOUNT_KEY}",
     description="a google drive account",
     actions={
-        "create": {},
-        "invite-user": {},
-        "delete": {},
-        "view-members": {},
-        "create-folder": {},
-        "create-document": {},
+        "create": ActionBlockEditable(),
+        "invite-user": ActionBlockEditable(),
+        "delete": ActionBlockEditable(),
+        "view-members": ActionBlockEditable(),
+        "create-folder": ActionBlockEditable(),
+        "create-document": ActionBlockEditable(),
     },
     # tests creation of resource roles as part of the resource
     roles={
-        ADMIN: {
-            "name": "Admin",
-            "permissions": [
+        ADMIN: RoleBlockEditable(
+            name="Admin",
+            permissions=[
                 "create",
                 "invite-user",
                 "delete",
@@ -110,15 +112,15 @@ ACCOUNT = ResourceCreate(
                 "create-folder",
                 "create-document",
             ],
-        },
-        MEMBER: {
-            "name": "Member",
-            "permissions": [
+        ),
+        MEMBER: RoleBlockEditable(
+            name="Member",
+            permissions=[
                 "view-members",
                 "create-folder",
                 "create-document",
             ],
-        },
+        ),
     },
 )
 
@@ -128,10 +130,10 @@ FOLDER = ResourceCreate(
     urn=f"prn:gdrive:{FOLDER_KEY}",
     description="a folder",
     actions={
-        "read": {},
-        "rename": {},
-        "delete": {},
-        "create-document": {},
+        "read": ActionBlockEditable(),
+        "rename": ActionBlockEditable(),
+        "delete": ActionBlockEditable(),
+        "create-document": ActionBlockEditable(),
     },
     # tests creation of resource relations as part of the resource
     relations={
@@ -145,10 +147,10 @@ DOCUMENT = ResourceCreate(
     urn=f"prn:gdrive:{DOCUMENT_KEY}",
     description="a document",
     actions={
-        "read": {},
-        "update": {},
-        "delete": {},
-        "comment": {},
+        "read": ActionBlockEditable(),
+        "update": ActionBlockEditable(),
+        "delete": ActionBlockEditable(),
+        "comment": ActionBlockEditable(),
     },
 )
 
@@ -606,6 +608,8 @@ async def cleanup(permit: Permit) -> None:
         for assertion in ASSIGNMENTS_AND_ASSERTIONS:
             for assignment in assertion.assignments:
                 try:
+                    # Every assignment here names a tenant, which RoleAssignmentRemove requires.
+                    assert assignment.tenant is not None
                     await permit.api.role_assignments.unassign(
                         RoleAssignmentRemove(
                             user=assignment.user,
@@ -917,6 +921,9 @@ async def test_rebac_policy(permit: Permit) -> None:
                             f"deleting role assignment: ({assignment.user}, {assignment.role}, "
                             f"{assignment.resource_instance}) in tenant: {assignment.tenant}"
                         )
+                        # Every assignment here names a tenant, which RoleAssignmentRemove
+                        # requires.
+                        assert assignment.tenant is not None
                         await permit.api.role_assignments.unassign(
                             RoleAssignmentRemove(
                                 user=assignment.user,

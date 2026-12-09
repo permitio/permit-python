@@ -30,6 +30,7 @@ from permit.api.models import (
     UserUpdate,
 )
 from permit.utils.model_input import ModelInput, ModelListInput
+from permit.utils.path_segments import path_segment
 
 # sync() sends a dict that is not a valid UserCreate as it is, so the annotation
 # validate_arguments reads keeps the bare `dict` it always had: `Dict[str, Any]`
@@ -73,6 +74,10 @@ class UsersApi(BasePermitApi):
     async def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultUserRead:
         """Retrieves a list of users.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             page: The page number to fetch (default: 1).
             per_page: How many items to fetch per page (default: 100).
@@ -93,12 +98,16 @@ class UsersApi(BasePermitApi):
             params=pagination_params(page, per_page),
         )
 
-    async def _get(self, user_key: str) -> UserRead:
-        return await self.__users.get(f"/{user_key}", model=UserRead)
+    async def _get(self, user: str) -> UserRead:
+        return await self.__users.get(f"/{user}", model=UserRead)
 
     @validate_arguments
     async def get(self, user_key: str) -> UserRead:
         """Retrieves a user by its key.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_key: The key of the user.
@@ -110,10 +119,13 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(user_key)
+        return await self._get(user)
 
     @validate_arguments
     async def get_by_key(self, user_key: str) -> UserRead:
@@ -121,6 +133,10 @@ class UsersApi(BasePermitApi):
 
         Alias for the get method.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             user_key: The key of the user.
 
@@ -131,16 +147,23 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(user_key)
+        return await self._get(user)
 
     @validate_arguments
     async def get_by_id(self, user_id: str) -> UserRead:
         """Retrieves a user by its ID.
 
         Alias for the get method.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_id: The ID of the user.
@@ -152,14 +175,21 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        user = path_segment(user_id, name="user_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(user_id)
+        return await self._get(user)
 
     @validate_arguments
     async def create(self, user_data: ModelInput[UserCreate]) -> UserRead:
         """Creates a new user.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_data: The data for the new user.
@@ -180,6 +210,10 @@ class UsersApi(BasePermitApi):
     async def update(self, user_key: str, user_data: ModelInput[UserUpdate]) -> UserRead:
         """Updates a user.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             user_key: The key of the user.
             user_data: The updated data for the user.
@@ -191,14 +225,21 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__users.patch(f"/{user_key}", model=UserRead, json=user_data)
+        return await self.__users.patch(f"/{user}", model=UserRead, json=user_data)
 
     @validate_arguments
     async def sync(self, user: _UserSyncInput) -> UserRead:
         """Synchronizes user data by creating or updating a user.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user: The data of the user to be synchronized.
@@ -210,21 +251,29 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If the user's ``key`` is empty, ``"."`` or ``".."``, has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character, or, in a dict, is not a string.
+                Nothing is sent then.
         """
-        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
-        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         if isinstance(user, dict):
             user_key = user.get("key")
             if user_key is None:
                 msg = "required 'key' in input dictionary"
                 raise KeyError(msg)
+            key = path_segment(user_key, name="user['key']")
         else:
-            user_key = user.key
-        return await self.__users.put(f"/{user_key}", model=UserRead, json=user)
+            key = path_segment(user.key, name="user.key")
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        return await self.__users.put(f"/{key}", model=UserRead, json=user)
 
     @validate_arguments
     async def delete(self, user_key: str) -> None:
         """Deletes a user.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_key: The key of the user to delete.
@@ -233,14 +282,21 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
+        user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__users.delete(f"/{user_key}")
+        return await self.__users.delete(f"/{user}")
 
     @validate_arguments
     async def bulk_create(self, users: ModelListInput[UserCreate]) -> UserCreateBulkOperationResult:
         """Creates users in bulk.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             users: The users to create
@@ -255,6 +311,8 @@ class UsersApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        users = cast("list[UserCreate]", users)
         return await self.__bulk_operations.post(
             "",
             model=UserCreateBulkOperationResult,
@@ -270,6 +328,10 @@ class UsersApi(BasePermitApi):
         If the user exists - replaces it.
         Otherwise, creates previously non-existing users.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             users: The users to replace.
 
@@ -283,6 +345,8 @@ class UsersApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
+        # validate_arguments has already turned the argument into a list of models.
+        users = cast("list[UserCreate]", users)
         return await self.__bulk_operations.put(
             "",
             model=UserReplaceBulkOperationResult,
@@ -292,6 +356,10 @@ class UsersApi(BasePermitApi):
     @validate_arguments
     async def bulk_delete(self, users: builtins.list[str]) -> UserDeleteBulkOperationResult:
         """Deletes users in bulk.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             users: The users identities to delete. Each identity can be either the user key or the
@@ -317,6 +385,10 @@ class UsersApi(BasePermitApi):
     async def assign_role(self, assignment: ModelInput[RoleAssignmentCreate]) -> RoleAssignmentRead:
         """Assigns a role to a user in the scope of a given tenant.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             assignment: The role assignment details.
 
@@ -327,13 +399,16 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
-        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
-        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         # validate_arguments has already turned a dict argument into the model.
         assignment = cast("RoleAssignmentCreate", assignment)
+        user = path_segment(assignment.user, name="assignment.user")
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.post(
-            f"/{assignment.user}/roles",
+            f"/{user}/roles",
             model=RoleAssignmentRead,
             json=assignment.copy(exclude={"user"}),
         )
@@ -342,6 +417,10 @@ class UsersApi(BasePermitApi):
     async def unassign_role(self, unassignment: ModelInput[RoleAssignmentRemove]) -> None:
         """Unassigns a role from a user in the scope of a given tenant.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             unassignment: The role unassignment details.
 
@@ -349,13 +428,16 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``unassignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
-        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
-        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         # validate_arguments has already turned a dict argument into the model.
         unassignment = cast("RoleAssignmentRemove", unassignment)
+        user = path_segment(unassignment.user, name="unassignment.user")
+        await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
+        await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.delete(
-            f"/{unassignment.user}/roles",
+            f"/{user}/roles",
             json=unassignment.copy(exclude={"user"}),
         )
 
@@ -371,6 +453,10 @@ class UsersApi(BasePermitApi):
 
         The roles come from the given tenant if the tenant filter is provided, or from
         all tenants if it is not.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user: The key of the user.

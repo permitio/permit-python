@@ -14,6 +14,7 @@ from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import ConditionSetCreate, ConditionSetRead, ConditionSetUpdate
 from permit.utils.model_input import ModelInput
+from permit.utils.path_segments import path_segment
 
 
 class ConditionSetsApi(BasePermitApi):
@@ -47,8 +48,8 @@ class ConditionSetsApi(BasePermitApi):
             "", model=list[ConditionSetRead], params=pagination_params(page, per_page)
         )
 
-    async def _get(self, condition_set_key: str) -> ConditionSetRead:
-        return await self.__condition_sets.get(f"/{condition_set_key}", model=ConditionSetRead)
+    async def _get(self, condition_set: str) -> ConditionSetRead:
+        return await self.__condition_sets.get(f"/{condition_set}", model=ConditionSetRead)
 
     @validate_arguments
     async def get(self, condition_set_key: str) -> ConditionSetRead:
@@ -64,10 +65,13 @@ class ConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(condition_set_key)
+        return await self._get(condition_set)
 
     @validate_arguments
     async def get_by_key(self, condition_set_key: str) -> ConditionSetRead:
@@ -85,10 +89,13 @@ class ConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(condition_set_key)
+        return await self._get(condition_set)
 
     @validate_arguments
     async def get_by_id(self, condition_set_id: str) -> ConditionSetRead:
@@ -106,10 +113,13 @@ class ConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_id`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        condition_set = path_segment(condition_set_id, name="condition_set_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(condition_set_id)
+        return await self._get(condition_set)
 
     @validate_arguments
     async def create(self, condition_set_data: ModelInput[ConditionSetCreate]) -> ConditionSetRead:
@@ -147,11 +157,14 @@ class ConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__condition_sets.patch(
-            f"/{condition_set_key}",
+            f"/{condition_set}",
             model=ConditionSetRead,
             json=condition_set_data,
         )
@@ -167,7 +180,10 @@ class ConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__condition_sets.delete(f"/{condition_set_key}")
+        return await self.__condition_sets.delete(f"/{condition_set}")

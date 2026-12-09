@@ -6,9 +6,7 @@ loguru's default format, read through capsys, and a serialized (JSON) sink. Ever
 served by a local pytest_httpserver.
 """
 
-import builtins
 import dataclasses
-import importlib
 import inspect
 import json
 import os
@@ -19,6 +17,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import types
 from collections.abc import Callable, Iterator
@@ -37,10 +36,22 @@ from yarl import URL
 
 import permit.logger as permit_logger
 from permit import Permit, PermitConfig
+from permit.api.base import SimpleHttpClient
+from permit.config import LoggerConfig
 from permit.enforcement.enforcer import CheckQuery
 from permit.exceptions import PermitApiError, PermitConnectionError, scrub_request_info
 from permit.sync import Permit as SyncPermit
-from permit.utils.sdk_logger import REDACTED, SdkLogger, sdk_logger, without_userinfo
+from permit.utils.sdk_logger import (
+    CREDENTIALS_HIDDEN,
+    REDACTED,
+    SdkLogger,
+    redact_url_userinfo,
+    sdk_logger,
+    shown_url,
+    url_refusal,
+    without_userinfo,
+)
+from tests.utils import chained_exceptions
 
 SENTINEL = "permit_key_SENTINEL_9f8e7d6c5b4a39281706f5e4d3c2b1a0"
 # The key as given and as aiohttp lower-cases it in some of its error messages.
@@ -50,6 +61,9 @@ PROJECT_ID = "00000000-0000-4000-8000-00000000000b"
 ENV_ID = "00000000-0000-4000-8000-00000000000c"
 USERS = f"/v2/facts/{PROJECT_ID}/{ENV_ID}/users"
 WAIT_FOR_SYNC_WARNING = "Tried to wait for synced facts"
+# The start of the DeprecationWarning a client created with log.log_as_json issues (PER-16688,
+# tests/test_fix_log_as_json_deprecation.py).
+LOG_AS_JSON_DEPRECATED = r"^log\.log_as_json \(json\) is deprecated"
 
 
 def _probe() -> None:
@@ -151,7 +165,7 @@ def app_sinks(capsys: pytest.CaptureFixture[str]) -> Iterator[AppSinks]:
 
 def make_config(httpserver: HTTPServer, *, token: str = SENTINEL, **log: Any) -> PermitConfig:
     url = httpserver.url_for("").rstrip("/")
-    return PermitConfig(token=token, api_url=url, pdp=url, log=log)
+    return PermitConfig(token=token, api_url=url, pdp=url, log=LoggerConfig(**log))
 
 
 def serve(httpserver: HTTPServer) -> None:
@@ -173,6 +187,8 @@ def serve(httpserver: HTTPServer) -> None:
 
 
 BULK: list[CheckQuery] = [{"user": "user-1", "action": "read", "resource": "document"}]
+# The URL the tests ask permit.check_url() about.
+CHECKED_URL = "https://app.example.com/d-1"
 
 
 async def use_async_client(permit: Permit) -> None:
@@ -250,7 +266,9 @@ async def test_async_client_never_logs_the_api_key(
 ) -> None:
     serve(httpserver)
 
-    await use_async_client(Permit(make_config(httpserver, enable=True, json=as_json, **log)))
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        permit = Permit(make_config(httpserver, enable=True, json=as_json, **log))
+    await use_async_client(permit)
 
     assert_api_key_not_logged(httpserver, app_sinks, expected_levels)
 
@@ -267,7 +285,9 @@ def test_sync_client_never_logs_the_api_key(
 ) -> None:
     serve(httpserver)
 
-    use_sync_client(SyncPermit(make_config(httpserver, enable=True, json=as_json, **log)))
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        permit = SyncPermit(make_config(httpserver, enable=True, json=as_json, **log))
+    use_sync_client(permit)
 
     assert_api_key_not_logged(httpserver, app_sinks, expected_levels)
 
@@ -323,7 +343,7 @@ async def test_an_api_key_the_pdp_echoes_back_is_redacted(
 async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
     httpserver: HTTPServer,
 ) -> None:
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users"):
+    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants", "/allowed_url"):
         httpserver.expect_request(path, method="POST").respond_with_handler(echo_the_key)
     permit = Permit(make_config(httpserver))
     sync_permit = SyncPermit(make_config(httpserver))
@@ -333,6 +353,8 @@ async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
         lambda: permit.check("user-1", "read", "document"),
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
+        lambda: permit.get_user_tenants("user-1"),
+        lambda: permit.check_url("user-1", "GET", "https://app.example.com/d-1", "default"),
     ):
         with pytest.raises(PermitConnectionError) as error:
             await call()
@@ -570,7 +592,9 @@ def test_records_name_the_sdk_module_that_logged_them(
 def test_log_as_json_leaves_the_format_to_the_application_sinks(
     httpserver: HTTPServer, app_sinks: AppSinks, *, as_json: bool
 ) -> None:
-    with SyncPermit(make_config(httpserver, enable=True, json=as_json)).wait_for_sync():
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        permit = SyncPermit(make_config(httpserver, enable=True, json=as_json))
+    with permit.wait_for_sync():
         pass
 
     # One text line in the stderr sink and one JSON line in the JSON sink: the SDK
@@ -583,9 +607,7 @@ def test_log_as_json_leaves_the_format_to_the_application_sinks(
 DISABLED = [
     pytest.param({}, id="unset"),
     pytest.param({"enable": False}, id="false"),
-    pytest.param(
-        {"enable": False, "level": "debug", "label": "x", "json": True}, id="false-with-options"
-    ),
+    pytest.param({"enable": False, "level": "debug", "label": "x"}, id="false-with-options"),
     pytest.param({"enable": False, "level": "not-a-level"}, id="false-unknown-level"),
 ]
 
@@ -747,11 +769,12 @@ def _next_handler_id() -> int:
 def test_creating_many_clients_adds_no_sinks(httpserver: HTTPServer, app_sinks: AppSinks) -> None:
     first_free_id = _next_handler_id()
 
-    clients = [
-        client_class(make_config(httpserver, enable=True, json=True, label=f"client-{index}"))
-        for index in range(20)
-        for client_class in (Permit, SyncPermit)
-    ]
+    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
+        clients = [
+            client_class(make_config(httpserver, enable=True, json=True, label=f"client-{index}"))
+            for index in range(20)
+            for client_class in (Permit, SyncPermit)
+        ]
 
     assert _next_handler_id() == first_free_id + 1
     with clients[-1].wait_for_sync():
@@ -858,18 +881,6 @@ def assert_holds_no_key(error: BaseException) -> None:
         assert [text for text in shown if key in text] == []
 
 
-def chained_exceptions(error: BaseException) -> list[BaseException]:
-    """Every exception reachable from `error` through `__cause__` and `__context__`."""
-    found: list[BaseException] = []
-    pending: list[BaseException | None] = [error]
-    while pending:
-        current = pending.pop()
-        if current is not None and not any(current is seen for seen in found):
-            found.append(current)
-            pending += [current.__cause__, current.__context__]
-    return found
-
-
 @pytest.mark.parametrize("status", [200, 502])
 async def test_a_non_json_answer_raises_without_the_key_in_its_request_headers(
     httpserver: HTTPServer, status: int
@@ -916,20 +927,480 @@ def test_without_userinfo_never_raises(url: str, shown: str) -> None:
     assert without_userinfo(url) == shown
 
 
-def test_the_init_line_leaves_out_the_url_user_and_password(
-    httpserver: HTTPServer, app_sinks: AppSinks
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("https://user:pw@host/path", f"https://{REDACTED}@host/path"),
+        (
+            "GET http://u:pw@host:7766/x, status: 200",
+            f"GET http://{REDACTED}@host:7766/x, status: 200",
+        ),
+        ("error:\nftp://u:pw@host/allowed", f"error:\nftp://{REDACTED}@host/allowed"),
+        ("HTTPS://U:PW@HOST", f"HTTPS://{REDACTED}@HOST"),
+        ("http://user@host", f"http://{REDACTED}@host"),
+        ("http://u:pw@[::1]:7766", f"http://{REDACTED}@[::1]:7766"),
+        ("http://u:pw@[::1/allowed", f"http://{REDACTED}@[::1/allowed"),
+        ("http://u:pw@/allowed", f"http://{REDACTED}@/allowed"),
+        # A password with an "@" it should have escaped: replaced up to the host.
+        ("http://u:p@ss@host/x", f"http://{REDACTED}@host/x"),
+        # Every character RFC 3986 lets a password hold unescaped.
+        ("http://u:a1-._~!$&'()*+,;=%40@host", f"http://{REDACTED}@host"),
+        ("URL('ftp://u:pw@host/x')", f"URL('ftp://{REDACTED}@host/x')"),
+        # The API key was the user name or the password and is already replaced.
+        (f"http://{REDACTED}:pw@host/x", f"http://{REDACTED}@host/x"),
+        (f"http://u:{REDACTED}@host/x", f"http://{REDACTED}@host/x"),
+        (
+            "a http://u:pw@h1/x and https://v:pw2@h2",
+            f"a http://{REDACTED}@h1/x and https://{REDACTED}@h2",
+        ),
+    ],
+)
+def test_redact_url_userinfo_replaces_the_user_name_and_password(text: str, shown: str) -> None:
+    assert redact_url_userinfo(text) == shown
+
+
+# What may come right before a URL without a scheme: the text's start, whitespace, a quote,
+# an opening bracket, "=" or ",".
+@pytest.mark.parametrize("before", ["", " ", "\n", "'", '"', "(", "<", "[", "=", ","])
+def test_redact_url_userinfo_replaces_them_in_a_url_without_a_scheme(before: str) -> None:
+    assert redact_url_userinfo(f"{before}//u:pw@host/x") == f"{before}//{REDACTED}@host/x"
+
+
+# A character where a URL's host can end, whitespace or a double quote ends the search for
+# the "@" before the host.
+@pytest.mark.parametrize("end", [" ", "\t", "\n", "/", "?", "#", '"'])
+def test_redact_url_userinfo_stops_at_the_end_of_the_authority(end: str) -> None:
+    text = f"http://host{end}alice@example.com"
+    assert redact_url_userinfo(text) == text
+
+
+# A password may hold, unescaped, a character a URL may not hold there: aiohttp's error text
+# shows the URL as it was given. The whole password is still replaced.
+@pytest.mark.parametrize("char", ["[", "]", "<", ">", "\\", "^", "`", "{", "|", "}"])
+def test_redact_url_userinfo_replaces_a_password_holding_any_other_character(char: str) -> None:
+    assert redact_url_userinfo(f"http://u:p{char}w@host/x") == f"http://{REDACTED}@host/x"
+
+
+# The limit the README states under Logging: a password holding "/", "?" or "#" unescaped,
+# where a URL's host ends, and a URL without "//" are not recognised and stay as written.
+@pytest.mark.parametrize(
+    "url", ["http://u:p/w@host", "http://u:p?w@host", "http://u:p#w@host", "u:pw@host:7766"]
+)
+@pytest.mark.parametrize("remove_credentials", [redact_url_userinfo, without_userinfo])
+def test_url_credentials_of_the_documented_limit_stay_as_written(
+    remove_credentials: Callable[[str], str], url: str
 ) -> None:
-    url = httpserver.url_for("").rstrip("/").replace("://", "://proxy-user:proxy-password@")
-    config = PermitConfig(
-        token=SENTINEL, api_url=url, pdp=url, log={"enable": True, "level": "debug"}
+    assert remove_credentials(url) == url
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "http://host:7766/x",
+        "http://[::1]:7766/x",
+        "/v2/facts/p/e/users/alice@example.com",
+        # "//" inside a word is not the start of a URL.
+        "/v2/facts/p/e/users//alice@example.com",
+        "mailto:alice@example.com",
+        "{'url': 'http://host', 'email': 'alice@example.com'}",
+        '{"url":"http://host","email":"alice@example.com"}',
+        f"http://{REDACTED}@host",
+    ],
+)
+def test_redact_url_userinfo_leaves_text_without_url_credentials_as_it_is(text: str) -> None:
+    assert redact_url_userinfo(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("http://" + "a" * 100_000, id="long-authority-without-at"),
+        pytest.param(" //" + "a@" * 50_000, id="long-authority-with-ats"),
+        pytest.param("a:" * 100_000, id="many-colons"),
+        pytest.param(":" + "//a" * 70_000, id="many-slashes"),
+        pytest.param((" //" + "a" * 100) * 1_000, id="many-urls"),
+        pytest.param(" //" + REDACTED * 50_000, id="long-authority-of-redacted"),
+    ],
+)
+def test_redact_url_userinfo_takes_linear_time(text: str) -> None:
+    """A debug record may hold a large response, which a quadratic search would stall on.
+
+    Each text takes about 2 ms; a search that backtracks over every start of the run of
+    letters, as `[A-Za-z][A-Za-z0-9+.-]*://` does, takes about 5 s on the first one.
+    """
+    started = time.perf_counter()
+    redact_url_userinfo(text)
+    assert time.perf_counter() - started < 1
+
+
+# A user name and password in a URL, as a proxy URL may carry them (PER-16776).
+URL_USER = "proxy-user-4d2a"
+URL_PASSWORD = "proxy-password-8b3f"
+URL_CREDENTIALS = f"{URL_USER}:{URL_PASSWORD}@"
+
+
+async def call_the_pdp_the_api_and_the_pdp_api(permit: Permit) -> None:
+    """Send a check, a REST API request and a PDP API request, each of which fails."""
+    calls: list[Callable[[], object]] = [
+        lambda: permit.check("user-1", "read", "document"),
+        permit.api.users.list,
+        permit.pdp_api.role_assignments.list,
+    ]
+    for call in calls:
+        with pytest.raises(PermitConnectionError):
+            await resolved(call())
+
+
+def assert_url_credentials_not_logged(app_sinks: AppSinks) -> str:
+    """Check that no SDK record holds the URL's user name or password, and return the output."""
+    output = app_sinks.everything()
+    assert URL_USER not in output
+    assert URL_PASSWORD not in output
+    return output
+
+
+# Characters that look like "@", in place of it: yarl refuses to parse a host that NFKC
+# normalization would turn into one with an "@", so a request refuses these as URLs that do not
+# parse.
+FULLWIDTH_AT_SIGN = "http://{user}:{password}\uff20{address}"
+SMALL_AT_SIGN = "http://{user}:{password}\ufe6b{address}"
+UNPARSED_TEMPLATES = frozenset({FULLWIDTH_AT_SIGN, SMALL_AT_SIGN})
+
+# The api_url and pdp values every request refuses (PER-16776), as templates: {address} is the
+# test server's host and port. Each holds URL_USER, URL_PASSWORD or the API key, which nothing
+# the request raises or logs may show. Those in UNPARSED_TEMPLATES are refused as URLs that do
+# not parse, the others as URLs with an "@".
+REFUSED_URLS = [
+    pytest.param("http://{user}:{password}@{address}", id="user-and-password"),
+    pytest.param("http://{user}@{address}", id="user-only"),
+    # A password holding "/", "?" or "#" unescaped: the parser ends the host there.
+    pytest.param("http://{user}:{password}/x@{address}", id="slash-in-password"),
+    pytest.param("http://{user}:{password}?x@{address}", id="question-mark-in-password"),
+    pytest.param("http://{user}:{password}#x@{address}", id="hash-in-password"),
+    # Parsed as host "user", port 12345, and a path holding the rest of the password.
+    pytest.param("http://{user}:12345/{password}@{address}", id="password-read-as-a-port"),
+    pytest.param("{user}:{password}@{address}", id="without-slashes"),
+    pytest.param("http://{user}:{password}@[::1]:7766", id="ipv6-host"),
+    pytest.param("http://{user}:{password}@[::1", id="unclosed-ipv6-host"),
+    pytest.param("ftp://{user}:{password}@{address}", id="not-http"),
+    pytest.param("http://{user}:{password}@localhost:99999", id="port-out-of-range"),
+    pytest.param("ftp://{user}:{password}[x@{address}", id="password-with-a-bracket"),
+    pytest.param("ftp://{user}:{password}\\x@{address}", id="password-with-a-backslash"),
+    pytest.param("http://{key}:{password}@{address}", id="key-as-user-name"),
+    pytest.param("http://{user}:{key}@{address}", id="key-as-password"),
+    pytest.param(FULLWIDTH_AT_SIGN, id="fullwidth-at-sign"),
+    pytest.param(SMALL_AT_SIGN, id="small-at-sign"),
+]
+SECRETS = (URL_USER, URL_PASSWORD, *SENTINEL_SPELLINGS)
+
+
+def refused_url(template: str, httpserver: HTTPServer) -> str:
+    address = httpserver.url_for("").removeprefix("http://").rstrip("/")
+    return template.format(user=URL_USER, password=URL_PASSWORD, key=SENTINEL, address=address)
+
+
+def refusal(setting: str) -> str:
+    """The message of the ValueError a request raises for an api_url or pdp with an "@"."""
+    return (
+        f"{setting} holds an '@', which in a URL marks a user name or password, so the SDK sent "
+        f"no request. The SDK authenticates with the API key and cannot send credentials in a "
+        f"URL. Set {setting} to the server's URL with no user name or password in it."
     )
 
-    SyncPermit(config)
+
+def unparsed_refusal(setting: str) -> str:
+    """The message of the ValueError a request raises for an api_url or pdp that won't parse."""
+    example = {"api_url": "https://api.permit.io", "pdp": "http://localhost:7766"}[setting]
+    return (
+        f"{setting} does not parse as a URL, so the SDK sent no request. Set {setting} to a URL "
+        f"such as {example}: check its host and port, and the brackets around an IPv6 host."
+    )
+
+
+def calls_and_settings(permit: Permit) -> list[tuple[Callable[[], object], str]]:
+    """One call of each method that queries the PDP, and of each other kind of request.
+
+    Each comes with the setting it goes to: a REST API request, an Elements request and a
+    PDP API request besides the decision queries. A method that skipped the refusal would
+    send its request, or fail on the URL another way, so every test that refuses these
+    catches it.
+    """
+    resource = {"type": "document", "key": "doc-1"}
+    return [
+        (lambda: permit.check("user-1", "read", "document"), "pdp"),
+        (
+            lambda: permit.bulk_check(
+                [CheckQuery(user="user-1", action="read", resource=resource)]
+            ),
+            "pdp",
+        ),
+        (lambda: permit.check_url("user-1", "GET", "https://app.example/doc-1", "default"), "pdp"),
+        (lambda: permit.get_user_permissions("user-1"), "pdp"),
+        (lambda: permit.get_user_tenants("user-1"), "pdp"),
+        (lambda: permit.filter_objects("user-1", "read", {}, [resource]), "pdp"),
+        (lambda: permit.authorized_users("read", "document"), "pdp"),
+        (permit.api.users.list, "api_url"),
+        (lambda: permit.elements.login_as("user-1", "default"), "api_url"),
+        (permit.pdp_api.role_assignments.list, "pdp"),
+    ]
+
+
+def assert_shows_no_secret(error: BaseException) -> None:
+    """Check that the error's message, repr and traceback show no credential, nor a cause."""
+    shown = (str(error), repr(error), "".join(traceback.format_exception(error)))
+    for text in shown:
+        for secret in SECRETS:
+            assert secret not in text
+    assert error.__cause__ is None
+    assert error.__context__ is None
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize("template", REFUSED_URLS)
+async def test_a_request_refuses_an_api_url_or_pdp_with_credentials(
+    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit], template: str
+) -> None:
+    url = refused_url(template, httpserver)
+    permit = client_class(
+        PermitConfig(
+            token=SENTINEL, api_url=url, pdp=url, log=LoggerConfig(enable=True, level="debug")
+        )
+    )
+
+    expected = unparsed_refusal if template in UNPARSED_TEMPLATES else refusal
+    for call, setting in calls_and_settings(permit):
+        with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
+            await resolved(call())
+        assert str(caught.value) == expected(setting)
+        assert_shows_no_secret(caught.value)
+    await resolved(permit.close())
+
+    assert httpserver.log == []
+    output = app_sinks.everything()
+    for secret in SECRETS:
+        assert secret not in output
+    assert "Sending HTTP request" not in output
+
+
+async def refusal_raised_by(call: Callable[[], object]) -> ValueError:
+    """The ValueError ``call`` raises, caught in a frame that holds no URL.
+
+    A traceback starts at the frame that catches the error, so the test's own frame, which
+    holds the URL, is not in it.
+    """
+    try:
+        await resolved(call())
+    except ValueError as error:
+        return error
+    pytest.fail("the call raised no ValueError")
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize("template", REFUSED_URLS)
+async def test_the_frames_of_a_refused_request_show_no_credentials(
+    httpserver: HTTPServer, client_class: type[Permit], template: str
+) -> None:
+    """Neither a traceback that prints each frame's locals nor loguru's diagnose shows them.
+
+    Error trackers that record local variables print a frame's values as
+    capture_locals=True does.
+    """
+    url = refused_url(template, httpserver)
+    permit = client_class(PermitConfig(token=SENTINEL, api_url=url, pdp=url))
+    diagnosed: list[str] = []
+    sink_id = logger.add(diagnosed.append, level="ERROR", diagnose=True, backtrace=False)
+    try:
+        for call, _ in calls_and_settings(permit):
+            error = await refusal_raised_by(call)
+            with_locals = traceback.TracebackException.from_exception(error, capture_locals=True)
+            shown = "".join(with_locals.format())
+            logger.opt(exception=error).error("The application caught a refused request.")
+            [diagnosis] = diagnosed
+            diagnosed.clear()
+            for text in (shown, diagnosis):
+                assert str(error) in text
+                for secret in SECRETS:
+                    assert secret not in text
+    finally:
+        logger.remove(sink_id)
+    await resolved(permit.close())
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+@pytest.mark.parametrize("url", ["http://[::1", "http://localhost:not-a-port"])
+async def test_a_request_refuses_an_api_url_or_pdp_that_does_not_parse(
+    client_class: type[Permit], url: str
+) -> None:
+    permit = client_class(PermitConfig(token=SENTINEL, api_url=url, pdp=url))
+
+    for call, setting in calls_and_settings(permit):
+        with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
+            await resolved(call())
+        assert str(caught.value) == unparsed_refusal(setting)
+        assert url not in str(caught.value)
+        assert caught.value.__cause__ is None
+        assert caught.value.__context__ is None
+    await resolved(permit.close())
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+async def test_the_setting_without_credentials_still_works(
+    httpserver: HTTPServer, client_class: type[Permit]
+) -> None:
+    serve(httpserver)
+    good = httpserver.url_for("").rstrip("/")
+    bad = refused_url("http://{user}:{password}@{address}", httpserver)
+    bad_pdp = client_class(PermitConfig(token=SENTINEL, api_url=good, pdp=bad))
+    bad_api_url = client_class(PermitConfig(token=SENTINEL, api_url=bad, pdp=good))
+    facts_via_bad_pdp = client_class(
+        PermitConfig(token=SENTINEL, api_url=good, pdp=bad, proxy_facts_via_pdp=True)
+    )
+
+    await resolved(bad_pdp.api.users.list())
+    assert await resolved(bad_api_url.check("user-1", "read", "document")) is True
+    refused: list[tuple[Callable[[], object], str]] = [
+        (lambda: bad_pdp.check("user-1", "read", "document"), "pdp"),
+        (bad_pdp.pdp_api.role_assignments.list, "pdp"),
+        (bad_api_url.api.users.list, "api_url"),
+        # The API key's scope comes from api_url; the facts request then goes to pdp.
+        (facts_via_bad_pdp.api.users.list, "pdp"),
+    ]
+    for call, setting in refused:
+        with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
+            await resolved(call())
+        assert str(caught.value) == refusal(setting)
+        assert_shows_no_secret(caught.value)
+    for permit in (bad_pdp, bad_api_url, facts_via_bad_pdp):
+        await resolved(permit.close())
+
+    sent = [(request.method, request.path) for request, _ in httpserver.log]
+    assert sorted(sent) == sorted(
+        [
+            ("GET", "/v2/api-key/scope"),
+            ("GET", USERS),
+            ("POST", "/allowed"),
+            ("GET", "/v2/api-key/scope"),
+        ]
+    )
+
+
+@pytest.mark.parametrize("setting", ["api_url", "pdp"])
+@pytest.mark.parametrize("template", REFUSED_URLS)
+def test_the_init_line_hides_an_api_url_or_pdp_that_requests_refuse(
+    httpserver: HTTPServer, app_sinks: AppSinks, template: str, setting: str
+) -> None:
+    good = httpserver.url_for("").rstrip("/")
+    refused = refused_url(template, httpserver)
+    log = LoggerConfig(enable=True, level="debug")
+    if setting == "api_url":
+        config = PermitConfig(token=SENTINEL, api_url=refused, pdp=good, log=log)
+        shown = f"api_url={CREDENTIALS_HIDDEN}, pdp={good}"
+    else:
+        config = PermitConfig(token=SENTINEL, api_url=good, pdp=refused, log=log)
+        shown = f"api_url={good}, pdp={CREDENTIALS_HIDDEN}"
+
+    SyncPermit(config).close()
 
     [record] = [r for r in app_sinks.sdk_records() if "SDK initialized" in r["message"]]
-    assert "proxy-password" not in record["message"]
-    assert "proxy-user" not in record["message"]
-    assert httpserver.url_for("").rstrip("/") in record["message"]
+    assert record["message"] == f"[Permit] Permit SDK initialized: {shown}"
+    for secret in SECRETS:
+        assert secret not in app_sinks.everything()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.permit.io",
+        "http://localhost:7766",
+        "http://[::1]:7766",
+        "https://pdp.example.com/prefix/",
+        # An "@" in the path, percent-encoded.
+        "https://pdp.example.com/team%40example.com",
+    ],
+)
+def test_a_url_without_credentials_is_shown_as_it_is_and_not_refused(url: str) -> None:
+    assert url_refusal("pdp", url) is None
+    assert shown_url(url) == url
+
+
+@pytest.mark.parametrize("setting", ["api_url", "pdp"])
+@pytest.mark.parametrize("template", REFUSED_URLS)
+def test_repr_and_str_of_the_config_hide_a_url_that_requests_refuse(
+    setting: str, template: str
+) -> None:
+    url = template.format(
+        user=URL_USER, password=URL_PASSWORD, key=SENTINEL, address="127.0.0.1:7766"
+    )
+    good = "http://127.0.0.1:7766"
+    other = "pdp" if setting == "api_url" else "api_url"
+    config = (
+        PermitConfig(token=SENTINEL, api_url=url, pdp=good)
+        if setting == "api_url"
+        else PermitConfig(token=SENTINEL, api_url=good, pdp=url)
+    )
+
+    for shown in (repr(config), str(config)):
+        assert f"{setting}={CREDENTIALS_HIDDEN!r}" in shown
+        assert f"{other}={good!r}" in shown
+        for secret in SECRETS:
+            assert secret not in shown
+    assert getattr(config, setting) == url
+    assert getattr(config.copy(), setting) == url
+
+
+def redirect_to_a_url_with_credentials(_: Request) -> Response:
+    """A redirect to a URL aiohttp does not follow, which its error's text then shows."""
+    location = f"ftp://{URL_CREDENTIALS}elsewhere.example/x"
+    return Response(status=302, headers={"Location": location})
+
+
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+async def test_url_credentials_in_a_redirect_location_are_not_logged(
+    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit]
+) -> None:
+    httpserver.expect_request("/v2/api-key/scope", method="GET").respond_with_json(
+        {"organization_id": ORG_ID, "project_id": PROJECT_ID, "environment_id": ENV_ID}
+    )
+    for path, method in ((USERS, "GET"), ("/allowed", "POST"), ("/local/role_assignments", "GET")):
+        httpserver.expect_request(path, method=method).respond_with_handler(
+            redirect_to_a_url_with_credentials
+        )
+
+    await call_the_pdp_the_api_and_the_pdp_api(
+        client_class(make_config(httpserver, enable=True, level="debug"))
+    )
+
+    output = assert_url_credentials_not_logged(app_sinks)
+    errors = [r for r in app_sinks.sdk_records() if r["level"]["name"] == "ERROR"]
+    assert len(errors) == 3
+    for record in errors:
+        assert f"ftp://{REDACTED}@elsewhere.example/x" in record["message"]
+    assert SENTINEL not in output
+
+
+@pytest.mark.parametrize("scheme", [pytest.param("http:", id="http"), pytest.param("", id="none")])
+async def test_the_request_lines_of_a_url_with_credentials_leave_them_out(
+    httpserver: HTTPServer, app_sinks: AppSinks, scheme: str
+) -> None:
+    """A SimpleHttpClient whose base_url is a whole URL logs that URL with each request.
+
+    aiohttp sends a URL without a scheme, such as //host/path, over HTTP.
+    """
+    httpserver.expect_request("/probe", method="GET").respond_with_json({"ok": True})
+    server = httpserver.url_for("").rstrip("/").replace("http://", f"{scheme}//{URL_CREDENTIALS}")
+    client = SimpleHttpClient({"headers": {}}, base_url=server)
+
+    assert await client.get("/probe", model=dict) == {"ok": True}
+
+    # aiohttp sent the URL's credentials, as basic auth.
+    [(request, _)] = httpserver.log
+    assert request.authorization is not None
+    assert request.authorization.username == URL_USER
+    output = assert_url_credentials_not_logged(app_sinks)
+    shown = httpserver.url_for("/probe").replace("http://", f"{scheme}//{REDACTED}@")
+    assert f"Sending HTTP request: GET {shown}" in output
+    assert f"Received HTTP response: GET {shown}, status: 200" in output
 
 
 def test_wait_for_sync_runs_a_subclass_s_own_setup(httpserver: HTTPServer) -> None:
@@ -1067,15 +1538,44 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
     aiohttp lower-cases the Content-Type it puts in the message of the error it raises for
     an answer that isn't JSON, so the key, which has capital letters, is there in lower case.
     """
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-permissions"):
-        httpserver.expect_request(path, method="POST").respond_with_handler(
-            answer_with_the_key_in_the_content_type
-        )
     httpserver.expect_request(f"{USERS}/user-7", method="GET").respond_with_handler(
         answer_with_the_key_in_the_content_type
     )
-    # After the handlers above: the first one registered for a request answers it.
+    # After the handler above: the first one registered for a request answers it.
     serve(httpserver)
+    permit = Permit(make_config(httpserver, token=token))
+
+    with pytest.raises(PermitConnectionError) as caught:
+        await permit.api.users.get("user-7")
+
+    # The aiohttp error's text is in the message, the key replaced.
+    assert f"echo={REDACTED}" in str(caught.value)
+    assert_holds_no_key(caught.value)
+    # The key is replaced in the response headers the error keeps, so it is attached.
+    assert isinstance(caught.value.original_error, aiohttp.ContentTypeError)
+
+
+# A key read from a file may end with a space, which the echo drops.
+@pytest.mark.parametrize("token", [SENTINEL, f"{SENTINEL} "], ids=["key", "padded-key"])
+async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
+    httpserver: HTTPServer, token: str
+) -> None:
+    """The error names the answer's media type, without the header's parameters.
+
+    The SDK reads the answer itself rather than report aiohttp's error as a connection
+    failure (PER-17033), so no aiohttp error, and no request headers, go with it.
+    """
+    for path in (
+        "/allowed",
+        "/allowed/bulk",
+        "/authorized_users",
+        "/user-permissions",
+        "/user-tenants",
+        "/allowed_url",
+    ):
+        httpserver.expect_request(path, method="POST").respond_with_handler(
+            answer_with_the_key_in_the_content_type
+        )
     permit = Permit(make_config(httpserver, token=token))
     sync_permit = SyncPermit(make_config(httpserver, token=token))
 
@@ -1084,7 +1584,8 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_permissions("user-1"),
-        lambda: permit.api.users.get("user-7"),
+        lambda: permit.get_user_tenants("user-1"),
+        lambda: permit.check_url("user-1", "GET", CHECKED_URL, "t1"),
     ]
     raised: list[PermitConnectionError] = []
     for call in calls:
@@ -1095,12 +1596,12 @@ async def test_a_connection_error_holds_no_key_from_the_aiohttp_error_text(
         sync_permit.check("user-1", "read", "document")
     raised.append(caught.value)
 
+    assert len(raised) == 7
     for error in raised:
-        # The aiohttp error's text is in the message, the key replaced.
-        assert f"echo={REDACTED}" in str(error)
+        assert "the answer is labelled text/html, not JSON" in str(error)
+        assert "Response body: not json" in str(error)
         assert_holds_no_key(error)
-        # The key is replaced in the response headers the error keeps, so it is attached.
-        assert isinstance(error.original_error, aiohttp.ContentTypeError)
+        assert error.original_error is None
 
 
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
@@ -1109,7 +1610,8 @@ def test_a_subclass_s_own_connect_method_is_not_called_by_the_sdk(
 ) -> None:
     """The SDK's constructor calls no method an application's subclass may define."""
 
-    class AppPermit(client_class):  # type: ignore[valid-type,misc]
+    # Type checkers take only a class they can name as a base, not the parameter's class.
+    class AppPermit(client_class):  # type: ignore[valid-type,misc]  # ty: ignore[unsupported-base]
         def _connect(self, url: str) -> str:
             return url
 
@@ -1162,6 +1664,10 @@ LAZY_DEBUG_CALLS: list[Any] = [
     pytest.param(lambda permit: permit.bulk_check(BULK), id="bulk_check"),
     pytest.param(lambda permit: permit.authorized_users("read", "document"), id="authorized_users"),
     pytest.param(lambda permit: permit.get_user_permissions("user-1"), id="get_user_permissions"),
+    pytest.param(lambda permit: permit.get_user_tenants("user-1"), id="get_user_tenants"),
+    pytest.param(
+        lambda permit: permit.check_url("user-1", "GET", CHECKED_URL, "t1"), id="check_url"
+    ),
 ]
 
 
@@ -1187,6 +1693,8 @@ def test_a_record_loguru_drops_is_not_built_or_scrubbed(
         {"resource": "document:*", "tenant": "default", "users": {}}
     )
     httpserver.expect_request("/user-permissions", method="POST").respond_with_json({})
+    httpserver.expect_request("/user-tenants", method="POST").respond_with_json([])
+    httpserver.expect_request("/allowed_url", method="POST").respond_with_json({"allow": True})
     calls: list[str] = []
     real_scrub = sdk_logger.scrub
 
@@ -1235,7 +1743,7 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         body = b"\xff rejected key: " + request.headers["Authorization"].encode()
         return Response(body, status=403, content_type="text/plain; charset=utf-8")
 
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users"):
+    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants", "/allowed_url"):
         httpserver.expect_request(path, method="POST").respond_with_handler(handler)
     permit = client_class(make_config(httpserver))
 
@@ -1243,6 +1751,8 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         lambda: permit.check("user-1", "read", "document"),
         lambda: permit.bulk_check(BULK),
         lambda: permit.authorized_users("read", "document"),
+        lambda: permit.get_user_tenants("user-1"),
+        lambda: permit.check_url("user-1", "GET", CHECKED_URL, "t1"),
     ):
         with pytest.raises(PermitConnectionError) as caught:
             await resolved(call())
@@ -1429,8 +1939,11 @@ def test_a_cause_cycle_is_walked_once(tmp_path: Path) -> None:
 
 def test_an_error_whose_text_cannot_be_replaced_is_not_attached(httpserver: HTTPServer) -> None:
     class FixedArgsError(aiohttp.ClientError):
+        # Read-only, unlike an exception's args: what this test is about.
         @property
-        def args(self) -> tuple[object, ...]:  # type: ignore[override]
+        def args(  # type: ignore[override]  # ty: ignore[incompatible-property-override]
+            self,
+        ) -> tuple[object, ...]:
             return (f"fixed {SENTINEL}",)
 
     Permit(make_config(httpserver))
@@ -1505,8 +2018,11 @@ class AppHeadersError(Exception):
 class AppFixedArgsError(Exception):
     """An application's exception whose args can't be set."""
 
+    # Read-only, unlike an exception's args: what this class is for.
     @property
-    def args(self) -> tuple[object, ...]:  # type: ignore[override]
+    def args(  # type: ignore[override]  # ty: ignore[incompatible-property-override]
+        self,
+    ) -> tuple[object, ...]:
         return (f"fixed {SENTINEL}",)
 
 
@@ -1717,8 +2233,11 @@ def test_the_raw_answers_hold_no_key_on_the_pure_python_parser() -> None:
 
 
 class _FixedArgsClientError(aiohttp.ClientError):
+    # Read-only, unlike an exception's args: what this class is for.
     @property
-    def args(self) -> tuple[object, ...]:  # type: ignore[override]
+    def args(  # type: ignore[override]  # ty: ignore[incompatible-property-override]
+        self,
+    ) -> tuple[object, ...]:
         return (f"fixed {SENTINEL}",)
 
 
@@ -1778,17 +2297,10 @@ def application_error_never_raised() -> BaseException:
     return ValueError(f"the application's {SENTINEL}")
 
 
-def key_held_under_an_application_error() -> BaseException:
+def key_held_under_an_application_error() -> Exception:
     middle = aiohttp_double.calling(lambda: raise_(ValueError("the application's")))
     middle.__cause__ = aiohttp_double.raised(aiohttp.ClientError(f"under it {SENTINEL}"))
-    return cast("BaseException", middle)
-
-
-# A builtin from Python 3.11; on Python 3.10, the backport that pytest depends on there.
-EXCEPTION_GROUP: Any = (
-    getattr(builtins, "ExceptionGroup", None)
-    or importlib.import_module("exceptiongroup").ExceptionGroup
-)
+    return cast("Exception", middle)
 
 
 class _EchoClientError(aiohttp.ClientError):
@@ -1825,12 +2337,12 @@ def key_only_in_the_args_of_an_application_error() -> BaseException:
 def key_held_under_a_member_of_a_group() -> BaseException:
     # The group is raised within the request, its member by the application.
     member = key_held_under_an_application_error()
-    return cast("BaseException", aiohttp_double.raised(EXCEPTION_GROUP("group", [member])))
+    return cast("BaseException", aiohttp_double.raised(ExceptionGroup("group", [member])))
 
 
 def key_held_in_a_member_of_an_application_group() -> BaseException:
     member = aiohttp_double.raised(_EchoClientError(f"Bearer {SENTINEL}"))
-    group = EXCEPTION_GROUP("the application's", [member])
+    group = ExceptionGroup("the application's", [member])
     return cast("BaseException", aiohttp_double.calling(lambda: raise_(group)))
 
 
@@ -1867,7 +2379,7 @@ def test_the_members_of_an_exception_group_under_an_aiohttp_error_are_scrubbed(
     member = aiohttp_double.raised(_EchoClientError(f"Bearer {SENTINEL}"))
     member.__cause__ = aiohttp_double.raised(ValueError(f"under the member {SENTINEL}"))
     outer = aiohttp_double.raised(aiohttp.ClientError("outer"))
-    outer.__cause__ = aiohttp_double.raised(EXCEPTION_GROUP("group", [member]))
+    outer.__cause__ = aiohttp_double.raised(ExceptionGroup("group", [member]))
 
     error = PermitConnectionError("the request failed", error=outer)
 

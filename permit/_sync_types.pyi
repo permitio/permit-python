@@ -5,9 +5,17 @@ import builtins
 from typing import Any
 from uuid import UUID
 
+from permit.api.access_requests import ScopeKey
 from permit.api.base import BasePermitApi
 from permit.api.elements import EmbeddedLoginRequestOutput, UserLoginAsResponse
 from permit.api.models import (
+    AccessRequestApproved,
+    AccessRequestCanceled,
+    AccessRequestDenied,
+    AccessRequestRead,
+    AccessRequestReview,
+    AccessRequestReviewDeny,
+    AccessRequestUserCreate,
     APIKeyRead,
     BulkRoleAssignmentReport,
     BulkRoleUnAssignmentReport,
@@ -23,14 +31,26 @@ from permit.api.models import (
     ElementsUserInviteApprove,
     ElementsUserInviteCreate,
     ElementsUserInviteRead,
+    ElementsUserInviteUpdate,
     EnvironmentCopy,
     EnvironmentCreate,
     EnvironmentRead,
     EnvironmentStats,
     EnvironmentUpdate,
+    GroupAddRole,
+    GroupAssignment,
+    GroupCreate,
+    GroupRead,
+    GroupReadSchema,
+    PaginatedResultAccessRequestList,
     PaginatedResultElementsUserInviteRead,
+    PaginatedResultGroupReadSchema,
     PaginatedResultRelationRead,
+    PaginatedResultRelationshipTupleDetailedRead,
+    PaginatedResultResourceInstanceDetailedRead,
+    PaginatedResultRoleAssignmentDetailedRead,
     PaginatedResultUserRead,
+    PDPDataRefreshResponse,
     PermitBackendSchemasSchemaDerivedRoleRuleDerivationSettings,
     ProjectCreate,
     ProjectRead,
@@ -42,6 +62,7 @@ from permit.api.models import (
     RelationshipTupleDelete,
     RelationshipTupleDeleteBulkOperationResult,
     RelationshipTupleRead,
+    RequestStatus,
     ResourceActionCreate,
     ResourceActionGroupCreate,
     ResourceActionGroupRead,
@@ -67,8 +88,11 @@ from permit.api.models import (
     RoleAssignmentRead,
     RoleAssignmentRemove,
     RoleCreate,
+    RoleCreateBulk,
+    RoleCreateBulkOperationResult,
     RoleRead,
     RoleUpdate,
+    TaskResultEnvironmentRead,
     TenantCreate,
     TenantCreateBulkOperationResult,
     TenantDeleteBulkOperationResult,
@@ -84,7 +108,7 @@ from permit.api.models import (
 from permit.api.users import _UserSyncInput
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Action, CheckQuery, Resource, User
-from permit.enforcement.interfaces import AuthorizedUsersResult
+from permit.enforcement.interfaces import AuthorizedUsersResult, TenantDetails
 from permit.pdp_api.base import BasePdpPermitApi
 from permit.pdp_api.models import RoleAssignment
 from permit.utils.context import Context, ContextStore
@@ -101,10 +125,323 @@ class SyncElementsApi(BasePermitApi):
             tenant_id: The key or ID of the tenant the user will be able to access.
 
         Returns:
-            The login ticket, including the URL that completes the login.
+            The login ticket. Your login route returns the part of it that the frontend's
+                Elements login method reads: a redirect to `redirect_url` for the cookie
+                login, `content` for the bearer-token and header logins, and
+                `{"url": element_bearer_token}` for the private-browsing login. The API
+                answers a refused login, such as one with a read-only API key, with status
+                200: `error` and `error_code` are set and `token` is None.
 
         Raises:
             PermitApiError: If the API returns an error HTTP status code.
+            ValueError: If ``api_url`` holds an ``@``, as a URL with a user name or
+                password does, or does not parse as a URL. The request is not sent.
+        """
+
+class SyncAccessRequestsApi(BasePermitApi):
+    """File and review access requests: a user asks for a role, a reviewer grants or refuses it.
+
+    Early access: the API may change.
+
+    An access request asks for a role in a tenant, or, through an element of resource
+    instances (ReBAC), a role on one resource instance. It is filed through a Permit Elements
+    element, by its key or id. While it is pending, the requester can cancel it and a
+    reviewer can deny it or approve it; approving it assigns the role to the requester.
+
+    Every method acts as one user in one tenant, which the keyword-only arguments
+    ``user_key`` and ``tenant_key`` name, by key or id, through the element
+    ``elements_config_key``. The API decides what the call may do from that user's roles in
+    that tenant and the permission levels the element gives those roles, as the element's
+    own interface would for that user: who may file a request, who sees which requests, and
+    who may review one. The user must belong to the tenant.
+
+    Each scope argument is a key or id: a UUID, or a string made only of letters, digits and
+    the characters ``|@+-._``, other than ``.`` and ``..``. Any other value, such as one with
+    a ``/``, could make the request name another user, tenant or element, so the method
+    raises ``pydantic.v1.ValidationError`` and sends nothing.
+
+    Every method needs an environment-level API key, or a project- or organization-level
+    key with the SDK's API context set to the environment. Each request goes to the Permit
+    REST API, also with ``proxy_facts_via_pdp`` on.
+    """
+    def list(
+        self,
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+        status: RequestStatus | None = None,
+        role: str | UUID | None = None,
+        resource: str | UUID | None = None,
+        resource_instance: str | UUID | None = None,
+        page: int = 1,
+        per_page: int = 100,
+    ) -> PaginatedResultAccessRequestList:
+        """Lists the access requests filed through an element that the user may see.
+
+        Early access: the API may change.
+
+        A user whose permission level in the element lets them review requests sees every
+        request filed through it; other users see at most the requests they filed. A filter
+        is sent only when given.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            elements_config_key: The key or id of the element the requests were filed
+                through.
+            user_key: The key or id of the user the call acts as.
+            tenant_key: The key or id of the tenant the user acts in.
+            status: Only the requests with this status, such as ``RequestStatus.pending``.
+            role: Only the requests for this role, by key or id.
+            resource: Only the requests for a role on this resource type, by key or id.
+            resource_instance: For an element of resource instances (ReBAC), the resource
+                instance whose requests to list, by id or ``"<resource>:<key>"``. The API
+                requires it for such an element and ignores it for an element of tenants.
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many requests to fetch per page, at most 100 (default: 100).
+
+        Returns:
+            One page of access requests, with the total count. Each one names its
+                requester, by ``requesting_user_id``, email and names.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``status`` is not a request status. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the user does not belong to the tenant, 403 when the user's permission level
+                in the element does not let them see requests, or 404 when there is no such
+                element or no such role or resource to filter by.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def get(
+        self,
+        access_request_id: UUID,
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+    ) -> AccessRequestRead:
+        """Retrieves an access request, for a user who may review it.
+
+        Early access: the API may change.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            access_request_id: The id of the access request.
+            elements_config_key: The key or id of the element the request was filed through.
+            user_key: The key or id of the user the call acts as.
+            tenant_key: The key or id of the tenant the user acts in.
+
+        Returns:
+            The access request.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``access_request_id`` is not a UUID. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the user does not belong to the tenant, 403 when the user's permission level
+                in the element does not let them review the request, or 404 when there is no
+                such element or request.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def create(
+        self,
+        access_request: ModelInput[AccessRequestUserCreate],
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+    ) -> AccessRequestRead:
+        """Files an access request, as the user who asks for the role.
+
+        Early access: the API may change.
+
+        The request is pending until a reviewer approves or denies it, or the user cancels
+        it. Its ``access_request_details`` name the ``tenant`` and the ``role``, by key or
+        id. Through an element of resource instances (ReBAC), they also name the
+        ``resource`` or the ``resource_instance`` the role is on; through an element of
+        tenants, the API ignores the ``resource``.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            access_request: The request: its ``access_request_details`` and, optionally, a
+                ``reason`` the reviewers see.
+            elements_config_key: The key or id of the element to file the request through.
+            user_key: The key or id of the user who asks for the role.
+            tenant_key: The key or id of the tenant the user acts in, which must be the
+                tenant the request names.
+
+        Returns:
+            The pending access request.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``access_request`` lacks the tenant or the role. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the user does not belong to the tenant, 403 when the user's permission level
+                in the element does not let them file requests or the request names another
+                tenant, or 404 when there is no such element, role or resource.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def approve(
+        self,
+        access_request_id: UUID,
+        review: ModelInput[AccessRequestReview],
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+    ) -> AccessRequestApproved:
+        """Approves a pending access request, as its reviewer, and grants the role it asks for.
+
+        Early access: the API may change.
+
+        The API assigns the requester the role the request names, in its tenant, or on its
+        resource instance through an element of resource instances (ReBAC).
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            access_request_id: The id of the access request.
+            review: The review: an optional ``reviewer_comment`` the requester sees. Pass
+                ``{}`` for none.
+            elements_config_key: The key or id of the element the request was filed through.
+            user_key: The key or id of the reviewer the call acts as.
+            tenant_key: The key or id of the tenant the reviewer acts in.
+
+        Returns:
+            The approved access request, with its reviewer and review time.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``access_request_id`` is not a UUID. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the reviewer does not belong to the tenant, 403 when the request is not
+                pending, was filed by the reviewer, or asks for a role the reviewer's
+                permission level in the element does not let them grant, or 404 when there
+                is no such element or request.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def deny(
+        self,
+        access_request_id: UUID,
+        review: ModelInput[AccessRequestReviewDeny],
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+    ) -> AccessRequestDenied:
+        """Denies a pending access request, as its reviewer. No role is granted.
+
+        Early access: the API may change.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            access_request_id: The id of the access request.
+            review: The review: an optional ``reviewer_comment`` the requester sees. Pass
+                ``{}`` for none.
+            elements_config_key: The key or id of the element the request was filed through.
+            user_key: The key or id of the reviewer the call acts as.
+            tenant_key: The key or id of the tenant the reviewer acts in.
+
+        Returns:
+            The denied access request, with its reviewer and review time.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``access_request_id`` is not a UUID. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the reviewer does not belong to the tenant, 403 when the request is not
+                pending, was filed by the reviewer, or asks for a role the reviewer's
+                permission level in the element does not let them grant, or 404 when there
+                is no such element or request.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def cancel(
+        self,
+        access_request_id: UUID,
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+    ) -> AccessRequestCanceled:
+        """Cancels a pending access request, as the user who filed it.
+
+        Early access: the API may change.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            access_request_id: The id of the access request.
+            elements_config_key: The key or id of the element the request was filed through.
+            user_key: The key or id of the user who filed the request.
+            tenant_key: The key or id of the tenant the user acts in.
+
+        Returns:
+            The canceled access request.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``access_request_id`` is not a UUID. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the user does not belong to the tenant, 403 when the request is not pending
+                or another user filed it, or 404 when there is no such element or request.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def update_reviewer(
+        self,
+        access_request_id: UUID,
+        reviewer: ModelInput[AccessRequestReview],
+        *,
+        elements_config_key: ScopeKey,
+        user_key: ScopeKey,
+        tenant_key: ScopeKey,
+    ) -> AccessRequestRead:
+        """Changes a pending access request as its reviewer: the role it asks for, or a comment.
+
+        Early access: the API may change.
+
+        Only the fields set in ``reviewer`` are sent. The request stays pending.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            access_request_id: The id of the access request.
+            reviewer: The change: a ``role``, by key or id, to ask for in place of the
+                request's role, and a ``reviewer_comment``.
+            elements_config_key: The key or id of the element the request was filed through.
+            user_key: The key or id of the reviewer the call acts as.
+            tenant_key: The key or id of the tenant the reviewer acts in.
+
+        Returns:
+            The access request, still pending.
+
+        Raises:
+            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+                ``access_request_id`` is not a UUID. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 401 when
+                the reviewer does not belong to the tenant, 403 when the request is not
+                pending or the reviewer's permission level in the element does not let them
+                review it, or 404 when there is no such element, request or role.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
         """
 
 class SyncConditionSetRulesApi(BasePermitApi):
@@ -116,13 +453,13 @@ class SyncConditionSetRulesApi(BasePermitApi):
         resource_set_key: str | None = None,
         page: int = 1,
         per_page: int = 100,
-    ) -> list[ConditionSetRuleRead]:
+    ) -> builtins.list[ConditionSetRuleRead]:
         """Retrieves a list of condition set rule rules.
 
         Args:
             user_set_key: the key of the userset, if used only rules matching that userset will be
                 fetched.
-            permission_key: the key of the permission, formatted as <resource>:<action>.
+            permission_key: the key of the permission, formatted as `<resource>:<action>`.
                 if used, only rules granting that permission will be fetched.
             resource_set_key: the key of the resourceset, if used only rules matching that
                 resourceset will be fetched.
@@ -167,7 +504,7 @@ class SyncConditionSetRulesApi(BasePermitApi):
 
 class SyncConditionSetsApi(BasePermitApi):
     """Manage condition sets (user sets and resource sets) for ABAC policies."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[ConditionSetRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ConditionSetRead]:
         """Retrieves a list of condition sets.
 
         Args:
@@ -195,6 +532,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, condition_set_key: str) -> ConditionSetRead:
         """Retrieves a condition set by its key.
@@ -211,6 +550,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, condition_set_id: str) -> ConditionSetRead:
         """Retrieves a condition set by its ID.
@@ -227,6 +568,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_id`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, condition_set_data: ModelInput[ConditionSetCreate]) -> ConditionSetRead:
         """Creates a new condition set.
@@ -258,6 +601,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, condition_set_key: str) -> None:
         """Deletes a condition set.
@@ -269,6 +614,8 @@ class SyncConditionSetsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncDeprecatedApi(BasePermitApi):
@@ -329,7 +676,9 @@ class SyncDeprecatedApi(BasePermitApi):
 class SyncEnvironmentsApi(BasePermitApi):
     """Manage the environments of a project."""
     def __init__(self, config: PermitConfig) -> None: ...
-    def list(self, project_key: str, page: int = 1, per_page: int = 100) -> list[EnvironmentRead]:
+    def list(
+        self, project_key: str, page: int = 1, per_page: int = 100
+    ) -> builtins.list[EnvironmentRead]:
         """Retrieves a list of environments.
 
         Args:
@@ -344,6 +693,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get(self, project_key: str, environment_key: str) -> EnvironmentRead:
         """Gets an environment by project key and environment key.
@@ -359,6 +710,9 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_by_key(self, project_key: str, environment_key: str) -> EnvironmentRead:
         """Gets an environment by project key and environment key.
@@ -376,6 +730,9 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_by_id(self, project_id: str, environment_id: str) -> EnvironmentRead:
         """Gets an environment by project ID and environment ID.
@@ -393,6 +750,9 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_id`` or ``environment_id`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_stats(self, project_key: str, environment_key: str) -> EnvironmentStats:
         """Retrieves statistics and metadata for an environment.
@@ -408,6 +768,9 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_api_key(self, project_key: str, environment_key: str) -> APIKeyRead:
         """Retrieves the API key that grants access for an environment.
@@ -423,6 +786,9 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def create(
         self, project_key: str, environment_data: ModelInput[EnvironmentCreate]
@@ -440,6 +806,8 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def update(
         self,
@@ -461,6 +829,9 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def copy(
         self, project_key: str, environment_key: str, copy_params: ModelInput[EnvironmentCopy]
@@ -479,6 +850,90 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
+        """
+    def copy_async(
+        self,
+        project_key: str,
+        environment_key: str,
+        copy_params: ModelInput[EnvironmentCopy],
+        *,
+        wait: float | None = None,
+    ) -> TaskResultEnvironmentRead:
+        """Starts copying an environment as a task, and returns the task.
+
+        It copies what ``copy()`` copies, but runs the copy as a task on Permit's servers
+        instead of holding the request open until the copy ends, which can take longer
+        than an HTTP request lasts for a large environment. Poll the task with
+        ``get_copy_result()``, through the same project and environment.
+
+        Needs a project-level API key, or an organization-level one, as ``copy()`` does. The
+        API also checks the key's permissions on the target: write access to the project
+        to copy into a new environment, or to the target environment to copy into an
+        existing one.
+
+        Args:
+            project_key: The key or id of the project.
+            environment_key: The key or id of the environment to copy from.
+            copy_params: What to copy, and where to: a new environment or an existing one
+                (``target_env``), and what to do on a conflict.
+            wait: How many seconds the API waits for the copy to finish before it answers.
+                Not sent when None: the API then answers at once. The API waits at most 60
+                seconds, however large the value. A request that takes longer than
+                ``api_timeout``, when it is set, raises ``PermitConnectionError``.
+
+        Returns:
+            The copy task: its ``task_id`` and ``status``, which is ``processing`` while
+                the copy waits for a worker or runs. Once the copy has ended within
+                ``wait``, ``result`` holds the target environment on success and ``error``
+                the API's error details on failure.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 403 when
+                the key may not write to the target, or 503 when the target is protected by
+                a policy guard whose decision point cannot be reached. Nothing is copied
+                then.
+            PermitContextError: If the API key is narrower than project level.
+            ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key`` or
+                ``environment_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
+        """
+    def get_copy_result(
+        self, project_key: str, environment_key: str, task_id: str, *, wait: float | None = None
+    ) -> TaskResultEnvironmentRead:
+        """Retrieves the state of a copy task that ``copy_async()`` started.
+
+        Ask through the project and environment the copy was started from. A copy that
+        failed is returned with its error, not raised.
+
+        Needs a project-level API key, or an organization-level one, as ``copy_async()``
+        does. The API checks the key's permissions on the copy's target again on every
+        call.
+
+        Args:
+            project_key: The key or id of the project.
+            environment_key: The key or id of the environment the copy was started from.
+            task_id: The ``task_id`` that ``copy_async()`` returned.
+            wait: How many seconds the API waits for the copy to finish before it answers.
+                Not sent when None: the API then answers at once. The API waits at most 60
+                seconds, however large the value. A request that takes longer than
+                ``api_timeout``, when it is set, raises ``PermitConnectionError``.
+
+        Returns:
+            The copy task: its ``status`` is ``processing`` while the copy waits for a
+                worker or runs, then ``success``, with the target environment in
+                ``result``, or ``failure``, with the API's error details in ``error``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when
+                no copy task with this id was started from this environment, or its record
+                has expired.
+            PermitContextError: If the API key is narrower than project level.
+            ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key``,
+                ``environment_key`` or ``task_id`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, project_key: str, environment_key: str) -> None:
         """Deletes an environment.
@@ -491,12 +946,402 @@ class SyncEnvironmentsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
+        """
+
+class SyncGroupsApi(BasePermitApi):
+    """Manage groups, whose members inherit the roles granted to the group.
+
+    A group is an instance of a group resource type (``group`` unless you name another) in
+    one tenant. A group resource type is any resource type with a ``member`` role;
+    ``create()`` adds that role to the type if it has none. A user added to a group gets
+    the ``member`` role on the group instance.
+
+    A role granted to a group is a resource role on one resource instance, and it reaches
+    the group's members through ReBAC: a role derivation grants it to every user who has
+    the ``member`` role on the group instance. ``permit.check()`` then allows a member what
+    that role allows on that instance. It is not a tenant-wide (RBAC) role: a check must
+    name the resource instance, and a check that names only the resource type does not use
+    it.
+
+    Every method needs an environment-level API key, or a project- or organization-level
+    key with the SDK's API context set to the environment.
+
+    The ``group_instance_key`` argument of every method but ``list()`` and ``create()``
+    accepts any of:
+
+    - the group instance's id, the ``id`` that ``get()`` and ``list()`` return;
+    - ``"<type>:<key>"``, the group's resource type key and instance key, such as
+      ``"group:engineering"`` or ``"team:engineering"``;
+    - the instance key alone, such as ``"engineering"``. The API reads it as
+      ``"group:engineering"``, so it finds only groups of the ``group`` resource type. Name
+      a group of any other resource type by its id or by the ``"<type>:<key>"`` form.
+
+    Pass keys and ids as they are, not percent-encoded: the SDK encodes each one into a
+    single URL path segment. A key or id that is empty, ``"."`` or ``".."``, or has a ``/``,
+    ``?``, ``#``, ``%``, backslash or control character, raises ``ValueError`` before any
+    request is sent.
+    """
+    def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultGroupReadSchema:
+        """Lists the environment's groups, of every group resource type.
+
+        The API returns the instances of every resource type that has a ``member`` role,
+        including types that were not made for groups.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many groups to fetch per page, at most 100 (default: 100).
+
+        Returns:
+            One page of groups, with the total count. Each group's ``group_instance_key`` is
+                its instance key alone, and ``id`` is its instance id.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def get(self, group_instance_key: str) -> GroupReadSchema:
+        """Retrieves a group.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group, by instance id, by ``"<type>:<key>"`` such as
+                ``"group:engineering"``, or by instance key alone if it is of the ``group``
+                resource type.
+
+        Returns:
+            The group. Its ``group_instance_key`` is its instance key alone, and ``id`` is
+                its instance id.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when no
+                such group exists.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def create(self, group_data: ModelInput[GroupCreate]) -> GroupRead:
+        """Creates a group.
+
+        The group is a new instance of the resource type ``group_data.group_resource_type_key``
+        (``group`` if not set) in the tenant ``group_data.group_tenant``. The API creates that
+        resource type if it does not exist, and adds to it the ``member`` role that group
+        membership uses if it has none.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_data: The group to create. Its ``group_instance_key`` is the new instance's
+                key alone, such as ``"engineering"``, not ``"group:engineering"``; its
+                ``group_tenant`` is the key or id of the tenant the group belongs to.
+
+        Returns:
+            The created group.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 409 when the
+                group already exists.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def delete(self, group_instance_key: str) -> None:
+        """Deletes a group: the group's resource instance.
+
+        When no instance of the group's resource type remains, the API also deletes that
+        resource type's ``member`` role.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group, by instance id, by ``"<type>:<key>"`` such as
+                ``"group:engineering"``, or by instance key alone if it is of the ``group``
+                resource type.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when no
+                such group exists.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def assign_user(self, group_instance_key: str, user_key: str, tenant: str) -> GroupRead:
+        """Adds a user to a group.
+
+        The user gets the ``member`` role on the group instance, in the group's tenant.
+        Through it, the user gets the roles granted to the group with ``assign_role()``, and
+        those of each group ``other`` after
+        ``assign_group(<this group>, {"group_instance_key": other})``.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group, by instance id, by ``"<type>:<key>"`` such as
+                ``"group:engineering"``, or by instance key alone if it is of the ``group``
+                resource type.
+            user_key: The key or id of the user to add.
+            tenant: The key of the group's tenant. The API requires it, and the membership
+                always applies in the tenant the group belongs to.
+
+        Returns:
+            The group, with the ids of the users added to it and its assigned roles.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                group or the user does not exist.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
+        """
+    def remove_user(self, group_instance_key: str, user_key: str, tenant: str) -> None:
+        """Removes a user from a group.
+
+        The user loses the ``member`` role on the group instance, and with it the roles the
+        group passed on, unless the user holds them some other way.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group, by instance id, by ``"<type>:<key>"`` such as
+                ``"group:engineering"``, or by instance key alone if it is of the ``group``
+                resource type.
+            user_key: The key or id of the user to remove.
+            tenant: The key of the group's tenant. The API requires it, and the membership
+                always applies in the tenant the group belongs to.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                group or the user does not exist.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
+        """
+    def assign_role(
+        self, group_instance_key: str, role_data: ModelInput[GroupAddRole]
+    ) -> GroupRead:
+        """Grants a group a resource role on one resource instance.
+
+        Every member of the group gets the role on that instance through ReBAC: the API links
+        the group instance to the resource instance and derives the role from the group's
+        ``member`` role. Users who join the group later get it too, and members who leave
+        lose it. The role applies to that instance only, not tenant-wide.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group, by instance id, by ``"<type>:<key>"`` such as
+                ``"group:engineering"``, or by instance key alone if it is of the ``group``
+                resource type.
+            role_data: What to grant. ``role`` is the key or id of a role of ``resource``.
+                ``resource`` is the resource's key and ``resource_instance`` the instance's
+                key, never its id: the API looks up ``"<resource>:<resource_instance>"`` in
+                the group's tenant and creates the instance there if it does not exist, so
+                an instance id creates a new instance whose key is that id. The instance
+                must be in the group's tenant: an instance key is unique within its
+                resource type, so if the instance is in another tenant the API answers 409.
+                ``tenant`` is required by the API: pass the group's tenant.
+
+        Returns:
+            The group, with the ids of the users added to it and its assigned roles.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                group, the resource or the role does not exist, or 409 when the resource
+                instance is in another tenant than the group.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def remove_role(self, group_instance_key: str, role_data: ModelInput[GroupAddRole]) -> None:
+        """Revokes a resource role on one resource instance from a group.
+
+        The group's members lose the role on that instance, unless they hold it some other
+        way.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group, by instance id, by ``"<type>:<key>"`` such as
+                ``"group:engineering"``, or by instance key alone if it is of the ``group``
+                resource type.
+            role_data: What to revoke, as it was granted with ``assign_role()``. ``role`` and
+                ``resource`` are keys or ids, ``resource_instance`` is the instance's key or
+                id. ``tenant`` is required by the API: pass the group's tenant.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                group, the role or the resource instance does not exist.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def assign_group(
+        self, group_instance_key: str, assignment: ModelInput[GroupAssignment]
+    ) -> GroupRead:
+        """Makes the members of one group members of another.
+
+        Every member of the group ``group_instance_key`` gets the ``member`` role on the group
+        named in ``assignment``, and through it the roles granted to that group. It works in
+        that direction only: the members of the group in ``assignment`` gain nothing from
+        ``group_instance_key``. For example, after
+        ``assign_group("group:leads", {"group_instance_key": "engineering"})`` the members of
+        ``leads`` have the roles granted to ``engineering``. Both groups must be of the same
+        group resource type.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group whose members join the other group, by instance
+                id, by ``"<type>:<key>"`` such as ``"group:leads"``, or by instance key alone
+                if it is of the ``group`` resource type.
+            assignment: The group they join. Its ``group_instance_key`` is that group's
+                instance id or its instance key alone, such as ``"engineering"``: the
+                ``"<type>:<key>"`` form is not accepted here.
+
+        Returns:
+            The group ``group_instance_key``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when
+                either group does not exist, or 409 when the members of the first group are
+                already members of the second this way.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def remove_group(
+        self, group_instance_key: str, assignment: ModelInput[GroupAssignment]
+    ) -> None:
+        """Undoes ``assign_group()``: the members of one group stop being members of another.
+
+        The members of the group ``group_instance_key`` lose the ``member`` role on the group
+        named in ``assignment``, and the roles that came with it, unless they hold them some
+        other way.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            group_instance_key: The group whose members leave the other group, by instance
+                id, by ``"<type>:<key>"`` such as ``"group:leads"``, or by instance key alone
+                if it is of the ``group`` resource type.
+            assignment: The group they leave. Its ``group_instance_key`` is that group's
+                instance id or its instance key alone, such as ``"engineering"``: the
+                ``"<type>:<key>"`` form is not accepted here.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when
+                either group does not exist.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+
+class SyncPdpsApi(BasePermitApi):
+    """Act on the Policy Decision Points (PDPs) connected to an environment."""
+    def refresh(self, reason: str | None = None) -> PDPDataRefreshResponse:
+        """Triggers a data refresh on every PDP in the environment.
+
+        Each PDP connected to the environment fetches all of its authorization data from
+        Permit again now, instead of at its next periodic update. Use it when the data a PDP
+        decides on changed outside Permit, such as in an external data source, and the PDPs
+        should not wait for their next update to see it.
+
+        The call returns once Permit has triggered the refresh, not once the PDPs have
+        finished it: they fetch the data in the background, so a check sent right after
+        this returns may still be answered from the old data.
+
+        Needs an environment-level API key, or a project- or organization-level key with the
+        SDK's API context set to the environment. The key needs write or admin access: the
+        API rejects a read-only key with 403.
+
+        Args:
+            reason: Why the refresh was triggered, at most 512 characters. The PDPs show it
+                in their logs.
+
+        Returns:
+            The id of the data update that carries the refresh, and the ids of the PDP
+                configurations it was sent to.
+
+        Raises:
+            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters. Nothing
+                is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 403 for a
+                read-only API key, 404 when the environment has no PDP configuration, or 422
+                when it has more PDP configurations than one refresh can reach.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def refresh_pdp(
+        self, pdp_id: str | UUID, reason: str | None = None, *, shard_id: int | None = None
+    ) -> PDPDataRefreshResponse:
+        """Triggers a data refresh on the PDPs of one of the environment's PDP configurations.
+
+        The PDPs of the PDP configuration ``pdp_id`` fetch all of their authorization data
+        from Permit again now, instead of at their next periodic update. ``refresh()``
+        does the same for every PDP configuration of the environment.
+
+        The call returns once Permit has triggered the refresh, not once the PDPs have
+        finished it: they fetch the data in the background, so a check sent right after
+        this returns may still be answered from the old data.
+
+        Needs an environment-level API key, or a project- or organization-level key with the
+        SDK's API context set to the environment. The key needs write or admin access: the
+        API rejects a read-only key with 403.
+
+        Args:
+            pdp_id: The id of the PDP configuration, one of the ``pdp_ids`` that
+                ``refresh()`` returns, or the ``id`` of one of the ``pdp_configs`` that
+                ``permit.api.environments.get_stats()`` returns.
+            reason: Why the refresh was triggered, at most 512 characters. The PDPs show it
+                in their logs. Not sent when None.
+            shard_id: For a sharded PDP, the one shard to refresh, from 0. Not sent when
+                None: every shard is refreshed then.
+
+        Returns:
+            The id of the data update that carries the refresh, and the id of the PDP
+                configuration it was sent to.
+
+        Raises:
+            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters or
+                ``shard_id`` is negative. Nothing is sent.
+            PermitApiError: If the API returns an error HTTP status code, such as 403 for a
+                read-only API key, or 404 when the environment has no PDP configuration
+                with this id.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``pdp_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncProjectsApi(BasePermitApi):
     """Manage the projects of an organization."""
     def __init__(self, config: PermitConfig) -> None: ...
-    def list(self, page: int = 1, per_page: int = 100) -> list[ProjectRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ProjectRead]:
         """Retrieves a list of projects.
 
         Args:
@@ -524,6 +1369,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, project_key: str) -> ProjectRead:
         """Retrieves a project by its key.
@@ -540,6 +1387,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, project_id: str) -> ProjectRead:
         """Retrieves a project by its ID.
@@ -556,6 +1405,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, project_data: ModelInput[ProjectCreate]) -> ProjectRead:
         """Creates a new project.
@@ -585,6 +1436,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, project_key: str) -> None:
         """Deletes a project.
@@ -599,6 +1452,8 @@ class SyncProjectsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncRelationshipTuplesApi(BasePermitApi):
@@ -611,8 +1466,12 @@ class SyncRelationshipTuplesApi(BasePermitApi):
         relation_key: str | None = None,
         object_key: str | None = None,
         tenant_key: str | None = None,
-    ) -> list[RelationshipTupleRead]:
+    ) -> builtins.list[RelationshipTupleRead]:
         """Retrieves a list of relationship tuples based on the specified filters.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             page: The page number to fetch (default: 1).
@@ -630,11 +1489,60 @@ class SyncRelationshipTuplesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+    def list_detailed(
+        self,
+        *,
+        page: int = 1,
+        per_page: int = 100,
+        subject_key: str | None = None,
+        relation_key: str | None = None,
+        object_key: str | None = None,
+        tenant_key: str | None = None,
+    ) -> PaginatedResultRelationshipTupleDetailedRead:
+        """Lists relationship tuples with their subject, relation, object and tenant.
+
+        Takes the same filters as ``list()``, as keyword arguments. Each tuple carries what
+        ``list()`` returns, and also fills in the fields ``list()`` leaves empty:
+        ``subject_details`` and ``object_details`` (each resource instance's key, resource
+        type, tenant and attributes), ``relation_details`` (the relation's key, name and
+        description) and ``tenant_details`` (the tenant's key, name, description and
+        attributes).
+
+        Needs an environment-level API key, or a project- or organization-level key with the
+        SDK's API context set to the environment.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
+        Args:
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many items to fetch per page, at most 100 (default: 100).
+            subject_key: if specified, only relationship tuples with this subject will be
+                fetched: `resource_type:instance_key` or the resource instance id.
+            relation_key: if specified, only relationship tuples with this relation will be
+                fetched.
+            object_key: if specified, only relationship tuples with this object will be
+                fetched: `resource_type:instance_key` or the resource instance id.
+            tenant_key: if specified, only relationship tuples in this tenant will be fetched.
+
+        Returns:
+            One page of detailed relationship tuples, with the total count across all pages.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
     def create(self, tuple_data: ModelInput[RelationshipTupleCreate]) -> RelationshipTupleRead:
         """Creates a new relationship tuple.
 
         The tuple states that a relationship (of type: relation) exists between two
         resource instances: the subject and the object.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tuple_data: The relationship tuple to create.
@@ -650,6 +1558,10 @@ class SyncRelationshipTuplesApi(BasePermitApi):
     def delete(self, tuple_data: ModelInput[RelationshipTupleDelete]) -> None:
         """Removes a relationship tuple.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             tuple_data: The relationship tuple to delete.
 
@@ -662,6 +1574,10 @@ class SyncRelationshipTuplesApi(BasePermitApi):
         self, tuples: ModelListInput[RelationshipTupleCreate]
     ) -> RelationshipTupleCreateBulkOperationResult:
         """Creates multiple relationship tuples at once using the provided tuple data.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tuples: The relationship tuples to create.
@@ -689,6 +1605,10 @@ class SyncRelationshipTuplesApi(BasePermitApi):
     ) -> RelationshipTupleDeleteBulkOperationResult:
         """Deletes multiple relationship tuples at once using the provided tuple data.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             tuples: The relationship tuples to delete.
                 Each tuple object is of type RelationshipTupleDelete and is essentially
@@ -711,7 +1631,7 @@ class SyncResourceActionGroupsApi(BasePermitApi):
     """Manage the action groups of a resource."""
     def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
-    ) -> list[ResourceActionGroupRead]:
+    ) -> builtins.list[ResourceActionGroupRead]:
         """Retrieves a list of action groups.
 
         Args:
@@ -726,6 +1646,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its key.
@@ -741,6 +1663,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its key.
@@ -758,6 +1682,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, group_id: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its ID.
@@ -775,6 +1701,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``group_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(
         self, resource_key: str, group_data: ModelInput[ResourceActionGroupCreate]
@@ -792,6 +1720,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def update(
         self, resource_key: str, group_key: str, group_data: ModelInput[ResourceActionGroupUpdate]
@@ -810,6 +1740,8 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, resource_key: str, group_key: str) -> None:
         """Deletes a action group.
@@ -822,13 +1754,15 @@ class SyncResourceActionGroupsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``group_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncResourceActionsApi(BasePermitApi):
     """Manage the actions of a resource."""
     def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
-    ) -> list[ResourceActionRead]:
+    ) -> builtins.list[ResourceActionRead]:
         """Retrieves a list of actions.
 
         Args:
@@ -843,6 +1777,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get(self, resource_key: str, action_key: str) -> ResourceActionRead:
         """Retrieves a action by its key.
@@ -858,6 +1794,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, action_key: str) -> ResourceActionRead:
         """Retrieves a action by its key.
@@ -875,6 +1813,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, action_id: str) -> ResourceActionRead:
         """Retrieves a action by its ID.
@@ -892,6 +1832,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``action_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(
         self, resource_key: str, action_data: ModelInput[ResourceActionCreate]
@@ -909,6 +1851,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def update(
         self, resource_key: str, action_key: str, action_data: ModelInput[ResourceActionUpdate]
@@ -927,6 +1871,8 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, resource_key: str, action_key: str) -> None:
         """Deletes a action.
@@ -939,13 +1885,15 @@ class SyncResourceActionsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncResourceAttributesApi(BasePermitApi):
     """Manage the attributes of a resource."""
     def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
-    ) -> list[ResourceAttributeRead]:
+    ) -> builtins.list[ResourceAttributeRead]:
         """Retrieves a list of attributes.
 
         Args:
@@ -960,6 +1908,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get(self, resource_key: str, attribute_key: str) -> ResourceAttributeRead:
         """Retrieves a attribute by its key.
@@ -975,6 +1925,9 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_by_key(self, resource_key: str, attribute_key: str) -> ResourceAttributeRead:
         """Retrieves a attribute by its key.
@@ -992,6 +1945,9 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_by_id(self, resource_id: str, attribute_id: str) -> ResourceAttributeRead:
         """Retrieves a attribute by its ID.
@@ -1009,6 +1965,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``attribute_id`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(
         self, resource_key: str, attribute_data: ModelInput[ResourceAttributeCreate]
@@ -1026,6 +1984,8 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def update(
         self,
@@ -1047,6 +2007,9 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def delete(self, resource_key: str, attribute_key: str) -> None:
         """Deletes a attribute.
@@ -1059,6 +2022,9 @@ class SyncResourceAttributesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
 
 class SyncResourceInstancesApi(BasePermitApi):
@@ -1071,15 +2037,21 @@ class SyncResourceInstancesApi(BasePermitApi):
         resource_key: str | None = None,
         detailed_key: bool | None = None,
         search_key: str | None = None,
-    ) -> list[ResourceInstanceRead]:
+    ) -> builtins.list[ResourceInstanceRead]:
         """Retrieves a list of resource instances.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             page: The page number to fetch (default: 1).
             per_page: How many items to fetch per page (default: 100).
             tenant_key: Only return instances that belong to this tenant.
             resource_key: Only return instances of this resource type.
-            detailed_key: Whether to return detailed instances.
+            detailed_key: Deprecated, to be removed in permit 4.0: use ``list_detailed()``.
+                Whether to return detailed instances. Passing True or False sends the API's
+                deprecated ``detailed`` query parameter and issues a ``DeprecationWarning``.
             search_key: Only return instances matching this search string.
 
         Returns:
@@ -1090,8 +2062,51 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+    def list_detailed(
+        self,
+        *,
+        page: int = 1,
+        per_page: int = 100,
+        tenant_key: str | None = None,
+        resource_key: str | None = None,
+        search_key: str | None = None,
+    ) -> PaginatedResultResourceInstanceDetailedRead:
+        """Lists resource instances, each with the relationship tuples it is part of.
+
+        Takes the filters of ``list()``, as keyword arguments, and replaces
+        ``list(detailed_key=True)``. Each instance carries what ``list()`` returns, and
+        ``relationships`` lists the relationship tuples whose subject or object it is, each
+        as its subject, relation and object. ``search_key`` matches an instance key or id
+        exactly, where ``list()`` also matches part of a key.
+
+        Needs an environment-level API key, or a project- or organization-level key with the
+        SDK's API context set to the environment.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
+        Args:
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many items to fetch per page, at most 100 (default: 100).
+            tenant_key: Only return instances that belong to this tenant (its key or id).
+            resource_key: Only return instances of this resource type (its key or id).
+            search_key: Only return the instance whose key or id is exactly this.
+
+        Returns:
+            One page of detailed resource instances, with the total count across all pages.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
     def get(self, instance_key: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its identity.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             instance_key: The resource instance identity. Either `resource_type:instance_key`
@@ -1105,12 +2120,18 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, instance_key: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its identity.
 
         Alias for the get method.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             instance_key: The resource instance identity. Either `resource_type:instance_key`
                 (like Repository:react) or the resource instance uuid. A bare instance key
@@ -1123,11 +2144,17 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, instance_id: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its ID.
 
         Alias for the get method.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             instance_id: The ID of the resource instance.
@@ -1139,9 +2166,15 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, instance_data: ModelInput[ResourceInstanceCreate]) -> ResourceInstanceRead:
         """Creates a new resource instance.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             instance_data: The data for the new resource instance.
@@ -1159,6 +2192,10 @@ class SyncResourceInstancesApi(BasePermitApi):
     ) -> ResourceInstanceRead:
         """Updates a resource instance.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             instance_key: The resource instance identity. Either `resource_type:instance_key`
                 (like Repository:react) or the resource instance uuid. A bare instance key
@@ -1172,9 +2209,15 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, instance_key: str) -> None:
         """Deletes a resource instance.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             instance_key: The identity of the resource instance to delete. Either
@@ -1189,6 +2232,8 @@ class SyncResourceInstancesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def bulk_replace(
         self, resource_instances: ModelListInput[ResourceInstanceCreate]
@@ -1197,6 +2242,10 @@ class SyncResourceInstancesApi(BasePermitApi):
 
         If the resource instance exists - replaces it.
         Otherwise creates previously non-existing resource instances.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             resource_instances: The resource instances to create/replace.
@@ -1214,10 +2263,14 @@ class SyncResourceInstancesApi(BasePermitApi):
     ) -> ResourceInstanceDeleteBulkOperationResult:
         """Deletes resource instances in bulk.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
-            resource_instances: The resource instance identities to delete.
-            Each identity can be either `resource_type:instance_key` (like Repository:react) or the
-            resource instance uuid.
+            resource_instances: The resource instance identities to delete. Each identity can
+                be either `resource_type:instance_key` (like Repository:react) or the resource
+                instance uuid.
 
         Returns:
             the bulk delete report.
@@ -1242,12 +2295,14 @@ class SyncResourceRelationsApi(BasePermitApi):
 
         Returns:
             a PaginatedResultRelationRead holding the relations in ``.data`` and the
-            total number of relations on the resource in ``.total_count``.
+                total number of relations on the resource in ``.total_count``.
 
         Raises:
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get(self, resource_key: str, relation_key: str) -> RelationRead:
         """Retrieves a relation by its key.
@@ -1263,6 +2318,9 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_by_key(self, resource_key: str, relation_key: str) -> RelationRead:
         """Retrieves a relation by its key.
@@ -1280,6 +2338,9 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
     def get_by_id(self, resource_id: str, relation_id: str) -> RelationRead:
         """Retrieves a relation by its ID.
@@ -1297,6 +2358,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``relation_id`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, resource_key: str, relation_data: ModelInput[RelationCreate]) -> RelationRead:
         """Creates a new relation.
@@ -1312,6 +2375,8 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, resource_key: str, relation_key: str) -> None:
         """Deletes a relation.
@@ -1324,11 +2389,16 @@ class SyncResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
 
 class SyncResourceRolesApi(BasePermitApi):
     """Represents the interface for managing resource roles."""
-    def list(self, resource_key: str, page: int = 1, per_page: int = 100) -> list[ResourceRoleRead]:
+    def list(
+        self, resource_key: str, page: int = 1, per_page: int = 100
+    ) -> builtins.list[ResourceRoleRead]:
         """Retrieves a list of resource roles.
 
         Args:
@@ -1343,6 +2413,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get(self, resource_key: str, role_key: str) -> ResourceRoleRead:
         """Retrieves a resource role by its key.
@@ -1358,6 +2430,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str, role_key: str) -> ResourceRoleRead:
         """Retrieves a resource role by its key.
@@ -1375,6 +2449,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str, role_id: str) -> ResourceRoleRead:
         """Retrieves a resource role by its ID.
@@ -1392,6 +2468,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``role_id`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(
         self, resource_key: str, role_data: ModelInput[ResourceRoleCreate]
@@ -1409,6 +2487,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def update(
         self, resource_key: str, role_key: str, role_data: ModelInput[ResourceRoleUpdate]
@@ -1427,6 +2507,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, resource_key: str, role_key: str) -> None:
         """Deletes a resource role.
@@ -1439,6 +2521,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def assign_permissions(
         self, resource_key: str, role_key: str, permissions: builtins.list[str]
@@ -1461,6 +2545,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def remove_permissions(
         self, resource_key: str, role_key: str, permissions: builtins.list[str]
@@ -1481,6 +2567,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create_role_derivation(
         self, resource_key: str, role_key: str, derivation_rule: ModelInput[DerivedRoleRuleCreate]
@@ -1502,6 +2590,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete_role_derivation(
         self, resource_key: str, role_key: str, derivation_rule: ModelInput[DerivedRoleRuleDelete]
@@ -1517,6 +2607,8 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def update_role_derivation_conditions(
         self,
@@ -1535,11 +2627,13 @@ class SyncResourceRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncResourcesApi(BasePermitApi):
     """Manage resources (the object types permissions are granted on)."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[ResourceRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ResourceRead]:
         """Retrieves a list of resources.
 
         Args:
@@ -1567,6 +2661,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, resource_key: str) -> ResourceRead:
         """Retrieves a resource by its key.
@@ -1583,6 +2679,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, resource_id: str) -> ResourceRead:
         """Retrieves a resource by its ID.
@@ -1599,6 +2697,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, resource_data: ModelInput[ResourceCreate]) -> ResourceRead:
         """Creates a new resource.
@@ -1628,6 +2728,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def replace(
         self, resource_key: str, resource_data: ModelInput[ResourceReplace]
@@ -1645,6 +2747,8 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, resource_key: str) -> None:
         """Deletes a resource.
@@ -1656,21 +2760,31 @@ class SyncResourcesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncRoleAssignmentsApi(BasePermitApi):
     """Assign roles to users and list or remove role assignments."""
     def list(
         self,
-        user_key: str | list[str] | None = None,
-        role_key: str | list[str] | None = None,
-        tenant_key: str | list[str] | None = None,
+        user_key: str | builtins.list[str] | None = None,
+        role_key: str | builtins.list[str] | None = None,
+        tenant_key: str | builtins.list[str] | None = None,
         resource_key: str | None = None,
         resource_instance_key: str | None = None,
         page: int = 1,
         per_page: int = 100,
-    ) -> list[RoleAssignmentRead]:
+    ) -> builtins.list[RoleAssignmentRead]:
         """Retrieves a list of role assignments based on the specified filters.
+
+        With ``proxy_facts_via_pdp``, the request goes through the PDP, which forwards only
+        the last value of a filter given as a list: ``user_key=["alice", "bob"]`` lists only
+        bob's assignments. Pass lists only with ``proxy_facts_via_pdp`` off.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_key: if specified, only role granted to this user will be fetched.
@@ -1694,8 +2808,66 @@ class SyncRoleAssignmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+    def list_detailed(
+        self,
+        *,
+        user_key: str | builtins.list[str] | None = None,
+        role_key: str | builtins.list[str] | None = None,
+        tenant_key: str | builtins.list[str] | None = None,
+        resource_key: str | None = None,
+        resource_instance_key: str | None = None,
+        page: int = 1,
+        per_page: int = 100,
+    ) -> PaginatedResultRoleAssignmentDetailedRead:
+        """Lists role assignments with the role, user, tenant and resource instance they name.
+
+        Takes the same filters as ``list()``, as keyword arguments. Where ``list()`` returns
+        the keys of the role, user and tenant of each assignment, this returns them as
+        objects: the role's key, name and permissions, the user's key, email, names and
+        attributes, the tenant's key, name and attributes, and, for a resource role, the
+        resource instance's key, resource type and attributes.
+
+        Needs an environment-level API key, or a project- or organization-level key with the
+        SDK's API context set to the environment.
+
+        With ``proxy_facts_via_pdp``, the request goes through the PDP, which forwards only
+        the last value of a filter given as a list: ``user_key=["alice", "bob"]`` lists only
+        bob's assignments. Pass lists only with ``proxy_facts_via_pdp`` off.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
+        Args:
+            user_key: if specified, only roles granted to this user, or to any of these
+                users, will be fetched.
+            role_key: if specified, only assignments of this role, or of any of these roles,
+                will be fetched.
+            tenant_key: if specified, only roles granted within this tenant, or within any of
+                these tenants, will be fetched. With ``resource_instance_key``, pass a single
+                tenant: the API resolves the instance in the last tenant given.
+            resource_key: (for resource roles) if specified, only roles granted on instances
+                of this resource type will be fetched.
+            resource_instance_key: (for resource roles) if specified, only roles granted with
+                this instance as the object will be fetched. The instance identity, either
+                `resource_type:instance_key` (like Repository:react) or the instance uuid.
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many items to fetch per page, at most 1000 (default: 100).
+
+        Returns:
+            One page of detailed role assignments, with the total count across all pages.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
     def assign(self, assignment: ModelInput[RoleAssignmentCreate]) -> RoleAssignmentRead:
         """Assigns a role to a user in the scope of a given tenant.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             assignment: The role assignment details.
@@ -1711,6 +2883,10 @@ class SyncRoleAssignmentsApi(BasePermitApi):
     def unassign(self, unassignment: ModelInput[RoleAssignmentRemove]) -> None:
         """Unassigns a role from a user in the scope of a given tenant.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             unassignment: The role unassignment details.
 
@@ -1725,6 +2901,10 @@ class SyncRoleAssignmentsApi(BasePermitApi):
         """Assigns multiple roles in bulk using the provided role assignments data.
 
         Each role assignment is a tuple of (user, role, tenant).
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             assignments: The role assignments to be performed in bulk.
@@ -1744,6 +2924,10 @@ class SyncRoleAssignmentsApi(BasePermitApi):
 
         Each role to unassign is a tuple of (user, role, tenant).
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             unassignments: The role unassignments to be performed in bulk.
 
@@ -1758,7 +2942,7 @@ class SyncRoleAssignmentsApi(BasePermitApi):
 
 class SyncRolesApi(BasePermitApi):
     """Represents the interface for managing roles."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[RoleRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[RoleRead]:
         """Retrieves a list of roles.
 
         Args:
@@ -1786,6 +2970,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, role_key: str) -> RoleRead:
         """Retrieves a role by its key.
@@ -1802,6 +2988,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, role_id: str) -> RoleRead:
         """Retrieves a role by its ID.
@@ -1818,6 +3006,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, role_data: ModelInput[RoleCreate]) -> RoleRead:
         """Creates a new role.
@@ -1847,6 +3037,8 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, role_key: str) -> None:
         """Deletes a role.
@@ -1858,14 +3050,16 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def assign_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
         """Assigns permissions to a role.
 
         Args:
             role_key: The key of the role.
-            permissions: An array of permission keys (<resourceKey:actionKey>) to be assigned to the
-                role.
+            permissions: An array of permission keys (`<resourceKey:actionKey>`) to be assigned
+                to the role.
 
         Returns:
             A RoleRead object representing the updated role.
@@ -1874,14 +3068,16 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def remove_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
         """Removes permissions from a role.
 
         Args:
             role_key: The key of the role.
-            permissions: An array of permission keys (<resourceKey:actionKey>) to be removed from
-                the role.
+            permissions: An array of permission keys (`<resourceKey:actionKey>`) to be removed
+                from the role.
 
         Returns:
             A RoleRead object representing the updated role.
@@ -1890,12 +3086,48 @@ class SyncRolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
+        """
+    def bulk_replace(self, roles: ModelListInput[RoleCreateBulk]) -> RoleCreateBulkOperationResult:
+        """Creates or replaces roles in bulk, in one request.
+
+        Each role that does not exist is created. Each role that exists, by its ``key`` and
+        ``resource``, is replaced by the definition given here, so one that leaves out
+        ``permissions`` loses the actions it grants, though not its action groups.
+        ``extends`` is the exception: a role whose definition leaves it out, or sets it to
+        None, keeps the roles it extends now, and ``"extends": []`` removes them.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            roles: The roles, as ``RoleCreateBulk`` models or equivalent dicts. Each has a
+                ``key`` and a ``name``. A tenant role has no ``resource``, and its
+                ``permissions`` are ``"<resource>:<action>"`` keys; a resource role names its
+                ``resource``, and its ``permissions`` are that resource's action keys. Action
+                group keys are not accepted in ``permissions``, and the action groups a role
+                already grants are kept.
+
+        Returns:
+            The report: the roles created and the roles replaced. The API names a tenant role
+                by its key and a resource role by ``"<resource>#<role>"``.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 422 for a
+                role the API rejects.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
         """
 
 class SyncTenantsApi(BasePermitApi):
     """Manage tenants and the users in them."""
-    def list(self, page: int = 1, per_page: int = 100) -> list[TenantRead]:
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[TenantRead]:
         """Retrieves a list of tenants.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             page: The page number to fetch (default: 1).
@@ -1914,6 +3146,10 @@ class SyncTenantsApi(BasePermitApi):
     ) -> PaginatedResultUserRead:
         """Retrieves a list of users for a given tenant.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             tenant_key: The key of the tenant.
             page: The page number to fetch (default: 1).
@@ -1926,9 +3162,63 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def create_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
+        """Creates a user as a member of a tenant.
+
+        The API creates the user and adds it to the tenant without any role. It answers 409
+        when a user with that key already exists, whichever tenants it is in, so this cannot
+        add an existing user to another tenant: grant that user a role in the tenant with
+        ``api.users.assign_role()`` instead. Role assignments listed in ``user_data`` are
+        granted as ``api.users.create()`` grants them, each in the tenant it names.
+
+        The request always goes to the Permit REST API, even with ``proxy_facts_via_pdp``
+        set, so ``wait_for_sync()`` does not make it wait for the PDP. A membership without a
+        role does not show in ``permit.get_user_tenants()``, which lists the tenants in which
+        the user has a role. ``delete_tenant_user()`` removes it.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context set
+        to the environment.
+
+        Args:
+            tenant_key: The key or id of the tenant.
+            user_data: The user to create, as a ``UserCreate`` or an equivalent dict.
+
+        Returns:
+            the created user, whose ``associated_tenants`` include the tenant.
+
+        Raises:
+            PermitAlreadyExistsError: If a user with this key already exists, or a role
+                assignment in ``user_data`` names a tenant other than the one its resource
+                instance is in.
+            PermitNotFoundError: If the tenant does not exist, or a role assignment in
+                ``user_data`` names a role, tenant or resource that does not exist.
+            PermitApiError: If the API returns any other error HTTP status code.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def add_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
+        """Deprecated: use ``create_user()`` instead, which this calls.
+
+        The route creates the user, so it cannot add an existing user to a tenant.
+
+        Args:
+            tenant_key: The key or id of the tenant.
+            user_data: The user to create, as a ``UserCreate`` or an equivalent dict.
+
+        Returns:
+            the created user, as ``create_user()`` returns it.
         """
     def get(self, tenant_key: str) -> TenantRead:
         """Retrieves a tenant by its key.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tenant_key: The key of the tenant.
@@ -1940,12 +3230,18 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, tenant_key: str) -> TenantRead:
         """Retrieves a tenant by its key.
 
         Alias for the get method.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             tenant_key: The key of the tenant.
 
@@ -1956,11 +3252,17 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, tenant_id: str) -> TenantRead:
         """Retrieves a tenant by its ID.
 
         Alias for the get method.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tenant_id: The ID of the tenant.
@@ -1972,9 +3274,15 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, tenant_data: ModelInput[TenantCreate]) -> TenantRead:
         """Creates a new tenant.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tenant_data: The data for the new tenant.
@@ -1990,6 +3298,10 @@ class SyncTenantsApi(BasePermitApi):
     def update(self, tenant_key: str, tenant_data: ModelInput[TenantUpdate]) -> TenantRead:
         """Updates a tenant.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             tenant_key: The key of the tenant.
             tenant_data: The updated data for the tenant.
@@ -2001,9 +3313,15 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete(self, tenant_key: str) -> None:
         """Deletes a tenant.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tenant_key: The key of the tenant to delete.
@@ -2015,21 +3333,44 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def delete_tenant_user(self, tenant_key: str, user_key: str) -> None:
-        """Deletes a user from a tenant, removing all roles granted to the user in that tenant.
+        """Removes a user from a tenant.
+
+        The API removes the user's tenant-level roles in the tenant, their roles on the
+        tenant's resource instances, and their membership in it, so ``list_tenant_users()``
+        no longer lists the user. A member that ``create_user()`` created without a role is
+        removed too. The API answers 404 when the user has no role and no membership in the
+        tenant.
+
+        When the user is then left with no role and no membership in any tenant, the API
+        deletes the user, so ``create_user()`` can create a user with that key again.
+        Otherwise the user stays, with their roles and memberships in the other tenants.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
-            tenant_key: The key of the tenant from which the user will be deleted.
-            user_key: The key of the user to be deleted.
+            tenant_key: The key of the tenant.
+            user_key: The key of the user to remove from the tenant.
 
         Raises:
-            PermitApiError: If the API returns an error HTTP status code.
+            PermitApiError: If the user has no role and no membership in the tenant (404), or
+                the API returns any other error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``tenant_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or has a
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def bulk_create(self, tenants: ModelListInput[TenantCreate]) -> TenantCreateBulkOperationResult:
         """Creates tenants in bulk.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             tenants: The tenants to create
@@ -2045,6 +3386,10 @@ class SyncTenantsApi(BasePermitApi):
     def bulk_delete(self, tenants: builtins.list[str]) -> TenantDeleteBulkOperationResult:
         """Deletes tenants in bulk.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             tenants: The tenants identities to delete. Each identity can be either the tenant key or
                 the tenant id.
@@ -2056,6 +3401,129 @@ class SyncTenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+        """
+
+class SyncUserAttributesApi(BasePermitApi):
+    """Manage the attributes defined on users, such as a department, for ABAC policies.
+
+    An attribute here is part of the schema: its key, its type and a description. The values
+    a user has for these attributes are part of the user, in the ``attributes`` that
+    ``permit.api.users`` sets and reads, not here.
+
+    The API keeps the attributes of users on the built-in ``__user`` resource, so these
+    methods take and return the resource attribute models. They always act on the users'
+    attributes: they never send the API's ``resource_id`` query parameter, which would
+    select another resource, and an ``attribute_key`` that is empty, ``"."`` or ``".."``, or
+    has a ``/``, ``?``, ``#``, ``%``, backslash or control character, raises ``ValueError``
+    before anything is sent.
+    ``permit.api.resource_attributes`` manages the attributes of the other resources.
+
+    Every method needs an environment-level API key, or a project- or organization-level
+    key with the SDK's API context set to the environment. Each request goes to the Permit
+    REST API, also with ``proxy_facts_via_pdp`` on.
+    """
+    def list(self, page: int = 1, per_page: int = 100) -> builtins.list[ResourceAttributeRead]:
+        """Lists the attributes defined on users.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            page: The page number to fetch, starting at 1 (default: 1).
+            per_page: How many attributes to fetch per page, at most 100 (default: 100).
+
+        Returns:
+            One page of the users' attributes. The API sends no total count.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 422 for a
+                ``per_page`` above 100.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def get(self, attribute_key: str) -> ResourceAttributeRead:
+        """Retrieves an attribute defined on users.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_key: The key or the id of the attribute.
+
+        Returns:
+            The attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                users have no such attribute.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def create(self, attribute_data: ModelInput[ResourceAttributeCreate]) -> ResourceAttributeRead:
+        """Defines a new attribute on users.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_data: The attribute: its ``key``, its ``type`` and, optionally, a
+                ``description``.
+
+        Returns:
+            The created attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 409 when the
+                users already have an attribute with that key.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+        """
+    def update(
+        self, attribute_key: str, attribute_data: ModelInput[ResourceAttributeUpdate]
+    ) -> ResourceAttributeRead:
+        """Updates an attribute defined on users.
+
+        Only the fields set in ``attribute_data`` are sent, and the API overwrites each of
+        them. ``{"description": None}`` clears the description; ``type`` cannot be cleared.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_key: The key or the id of the attribute.
+            attribute_data: The fields to change: ``type`` and ``description``.
+
+        Returns:
+            The updated attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                users have no such attribute.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
+    def delete(self, attribute_key: str) -> None:
+        """Deletes an attribute defined on users, and the data related to it.
+
+        A policy that uses the attribute then reads it as undefined.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment.
+
+        Args:
+            attribute_key: The key or the id of the attribute.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when the
+                users have no such attribute.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncUserInvitesApi(BasePermitApi):
@@ -2088,6 +3556,8 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def create(
         self, user_invite_data: ModelInput[ElementsUserInviteCreate]
@@ -2105,6 +3575,34 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
+    def update(
+        self, user_invite_id: str, user_invite_data: ModelInput[ElementsUserInviteUpdate]
+    ) -> ElementsUserInviteRead:
+        """Updates a user invite.
+
+        The API requires every field of the invite, so the update sets them all: pass the
+        fields you keep as well as those you change. ``key``, ``first_name``, ``last_name``
+        and ``resource_instance_id`` may be None, which clears them.
+
+        Needs an environment-level API key, or a broader key with the SDK's API context
+        set to the environment. The request goes to the Permit REST API, also with
+        ``proxy_facts_via_pdp`` on.
+
+        Args:
+            user_invite_id: The ID of the user invite to update.
+            user_invite_data: The invite's fields, every one of them.
+
+        Returns:
+            The updated user invite.
+
+        Raises:
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when no
+                such invite exists.
+            PermitContextError: If the configured ApiContext does not match the required endpoint
+                context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
+        """
     def delete(self, user_invite_id: str) -> None:
         """Deletes a user invite.
 
@@ -2118,6 +3616,8 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def approve(
         self, user_invite_id: str, approve_data: ModelInput[ElementsUserInviteApprove]
@@ -2135,12 +3635,18 @@ class SyncUserInvitesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_invite_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
 
 class SyncUsersApi(BasePermitApi):
     """Manage users and their role assignments."""
     def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultUserRead:
         """Retrieves a list of users.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             page: The page number to fetch (default: 1).
@@ -2157,6 +3663,10 @@ class SyncUsersApi(BasePermitApi):
     def get(self, user_key: str) -> UserRead:
         """Retrieves a user by its key.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             user_key: The key of the user.
 
@@ -2167,12 +3677,18 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_key(self, user_key: str) -> UserRead:
         """Retrieves a user by its key.
 
         Alias for the get method.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             user_key: The key of the user.
 
@@ -2183,11 +3699,17 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def get_by_id(self, user_id: str) -> UserRead:
         """Retrieves a user by its ID.
 
         Alias for the get method.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_id: The ID of the user.
@@ -2199,9 +3721,15 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def create(self, user_data: ModelInput[UserCreate]) -> UserRead:
         """Creates a new user.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_data: The data for the new user.
@@ -2217,6 +3745,10 @@ class SyncUsersApi(BasePermitApi):
     def update(self, user_key: str, user_data: ModelInput[UserUpdate]) -> UserRead:
         """Updates a user.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             user_key: The key of the user.
             user_data: The updated data for the user.
@@ -2228,9 +3760,15 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def sync(self, user: _UserSyncInput) -> UserRead:
         """Synchronizes user data by creating or updating a user.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user: The data of the user to be synchronized.
@@ -2242,9 +3780,16 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If the user's ``key`` is empty, ``"."`` or ``".."``, has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character, or, in a dict, is not a string.
+                Nothing is sent then.
         """
     def delete(self, user_key: str) -> None:
         """Deletes a user.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_key: The key of the user to delete.
@@ -2253,9 +3798,15 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
     def bulk_create(self, users: ModelListInput[UserCreate]) -> UserCreateBulkOperationResult:
         """Creates users in bulk.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             users: The users to create
@@ -2274,6 +3825,10 @@ class SyncUsersApi(BasePermitApi):
         If the user exists - replaces it.
         Otherwise, creates previously non-existing users.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             users: The users to replace.
 
@@ -2287,6 +3842,10 @@ class SyncUsersApi(BasePermitApi):
         """
     def bulk_delete(self, users: builtins.list[str]) -> UserDeleteBulkOperationResult:
         """Deletes users in bulk.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             users: The users identities to delete. Each identity can be either the user key or the
@@ -2303,6 +3862,10 @@ class SyncUsersApi(BasePermitApi):
     def assign_role(self, assignment: ModelInput[RoleAssignmentCreate]) -> RoleAssignmentRead:
         """Assigns a role to a user in the scope of a given tenant.
 
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
+
         Args:
             assignment: The role assignment details.
 
@@ -2313,9 +3876,15 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def unassign_role(self, unassignment: ModelInput[RoleAssignmentRemove]) -> None:
         """Unassigns a role from a user in the scope of a given tenant.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             unassignment: The role unassignment details.
@@ -2324,6 +3893,8 @@ class SyncUsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``unassignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
     def get_assigned_roles(
         self, user: str, tenant: str | None = None, page: int = 1, per_page: int = 100
@@ -2332,6 +3903,10 @@ class SyncUsersApi(BasePermitApi):
 
         The roles come from the given tenant if the tenant filter is provided, or from
         all tenants if it is not.
+
+        Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the
+        PDP's ``/facts`` routes, which the cloud PDP does not serve. It answers 404, which
+        this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user: The key of the user.
@@ -2370,23 +3945,27 @@ class SyncEnforcer:
                 Defaults to None.
 
         Returns:
-            AuthorizedUsersResult: Contains all the authorized users and the role assignments that
+            Contains all the authorized users and the role assignments that
                 granted the permission.
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP answers with a body that is not an authorized-users result.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
 
         Examples:
+            ```python
             # all the users that can close any issue?
-            await permit.authorized_users('close', 'issue')
+            permit.authorized_users("close", "issue")
 
             # all the users that can close an issue who's id is 1234?
-            await permit.authorized_users('close', 'issue:1234')
+            permit.authorized_users("close", "issue:1234")
 
             # all the users that can close (any) issues belonging to the 't1' tenant?
             # (in a multi tenant application)
-            await permit.authorized_users('close', {'type': 'issue', 'tenant': 't1'})
+            permit.authorized_users("close", {"type": "issue", "tenant": "t1"})
+            ```
         """
     def bulk_check(self, checks: list[CheckQuery], context: Context | None = None) -> list[bool]:
         """Checks if a user is authorized to perform an action on a resource in a context.
@@ -2400,32 +3979,39 @@ class SyncEnforcer:
                 Defaults to None.
 
         Returns:
-            list[bool]: A list of booleans indicating whether the user is authorized for each
-                resource.
+            One boolean per query, in query order: True where the PDP answered
+                ``"allow": true``, and False where it answered ``"allow": false``.
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer does not hold one boolean ``allow`` per query. No
+                decision of the call is returned then.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
 
         Examples:
+            ```python
             # Bulk query of multiple check conventions
-            await permit.bulk_check([
-                {
-                    "user": user,
-                    "action": "close",
-                    "resource": {type: "issue", key: "1234"},
-                },
-                {
-                    "user": {key: "user"},
-                    "action": "close",
-                    "resource": "issue:1235",
-                },
-                {
-                    "user": "user_a",
-                    "action": "close",
-                    "resource": "issue",
-                },
-            ])
+            permit.bulk_check(
+                [
+                    {
+                        "user": user,
+                        "action": "close",
+                        "resource": {"type": "issue", "key": "1234"},
+                    },
+                    {
+                        "user": {"key": "user"},
+                        "action": "close",
+                        "resource": "issue:1235",
+                    },
+                    {
+                        "user": "user_a",
+                        "action": "close",
+                        "resource": "issue",
+                    },
+                ]
+            )
+            ```
         """
     def check(
         self, user: User, action: Action, resource: Resource, context: Context | None = None
@@ -2440,22 +4026,64 @@ class SyncEnforcer:
                 Defaults to None.
 
         Returns:
-            bool: True if the user is authorized, False otherwise.
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``).
 
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
-                PDP.
+                PDP, or the PDP's answer has no boolean ``allow``. Any other ``allow``, such as
+                ``"false"``, ``1`` or null, is not read as allowed or denied.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
 
         Examples:
+            ```python
             # can the user close any issue?
-            await permit.check(user, 'close', 'issue')
+            permit.check(user, "close", "issue")
 
             # can the user close any issue who's id is 1234?
-            await permit.check(user, 'close', 'issue:1234')
+            permit.check(user, "close", "issue:1234")
 
             # can the user close (any) issues belonging to the 't1' tenant?
             # (in a multi tenant application)
-            await permit.check(user, 'close', {'type': 'issue', 'tenant': 't1'})
+            permit.check(user, "close", {"type": "issue", "tenant": "t1"})
+            ```
+        """
+    def check_url(
+        self, user: User, http_method: str, url: str, tenant: str, context: Context | None = None
+    ) -> bool:
+        """Checks if a user is authorized to send an HTTP request to a URL, in a tenant.
+
+        The PDP finds the URL mapping rule that matches ``http_method`` and ``url``, and
+        decides whether the user may perform the rule's action on the rule's resource in
+        ``tenant``, as ``check()`` decides. URL mapping rules are set up in Permit, in the
+        mapping rules of a proxy config. When no rule matches, the PDP answers that the user
+        is not authorized.
+
+        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
+        this method raises as a ``PermitConnectionError`` that says so.
+
+        Args:
+            user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
+                ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
+            http_method: The request's HTTP method, such as ``"GET"``, in any case.
+            url: The request's full URL, with its scheme and host, such as
+                ``"https://app.example.com/documents/1"``. The PDP rejects a URL without
+                them with 422.
+            tenant: The key of the tenant the request is sent in.
+            context: The query's context, merged over the context store's base context.
+                Defaults to None.
+
+        Returns:
+            True if the PDP answered that the user is authorized (``"allow": true``), False if
+                it answered that they are not (``"allow": false``), which it also answers when
+                no URL mapping rule matches.
+
+        Raises:
+            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
+                other error status, answers without a boolean ``allow``, or cannot be reached.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
     def get_user_permissions(
         self,
@@ -2463,6 +4091,7 @@ class SyncEnforcer:
         tenants: list[str] | None = None,
         resources: list[str] | None = None,
         resource_types: list[str] | None = None,
+        context: Context | None = None,
     ) -> dict[str, Any]:
         """Get all permissions of a user.
 
@@ -2471,12 +4100,44 @@ class SyncEnforcer:
             tenants: Only return permissions in these tenants.
             resources: Only return permissions on these resources.
             resource_types: Only return permissions on these resource types.
+            context: The query's context, which ABAC policies can read, merged over the
+                context store's base context as ``check()`` merges it. When it is None (the
+                default), the request carries no context, and the base context is not sent
+                either; pass ``{}`` to send the base context alone.
 
         Returns:
             The user's permissions per tenant and resource.
 
         Raises:
-            PermitConnectionError: If the PDP rejects the request or cannot be reached.
+            PermitConnectionError: If the PDP rejects the request, cannot be reached, or answers
+                with a body that is not a JSON object of permissions.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
+        """
+    def get_user_tenants(self, user: User, context: Context | None = None) -> list[TenantDetails]:
+        """Get the tenants in which a user has a role, as the PDP knows them.
+
+        The PDP lists a tenant when the user has a tenant-level role in it, the kind
+        ``api.users.assign_role()`` grants. A role on a resource instance does not count, and
+        neither does membership without a role, such as ``api.tenants.create_user()`` creates.
+        The PDP answers from the data it has synced, so a change made through the API shows
+        up once the PDP has it.
+
+        Args:
+            user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
+                ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
+            context: The query's context, merged over the context store's base context.
+                Defaults to None.
+
+        Returns:
+            The user's tenants, each with its key and attributes. Empty when the user has no
+                tenant-level role or the PDP does not know the user.
+
+        Raises:
+            PermitConnectionError: If the PDP answers an error status, answers with a body
+                that is not a JSON list of tenants, or cannot be reached.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
     def filter_objects(
         self, user: User, action: Action, context: Context, resources: list[dict[str, Any]]
@@ -2491,7 +4152,14 @@ class SyncEnforcer:
                 key, which is sent as the resource context of that check.
 
         Returns:
-            list[dict]: The subset of ``resources`` the user is authorized for, in input order.
+            The subset of ``resources`` the PDP answered ``"allow": true`` for, in input order.
+
+        Raises:
+            PermitConnectionError: If an error occurs while sending the request to the PDP, or
+                the PDP's answer does not hold one boolean ``allow`` per resource. No resource
+                is returned then.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
 
 class SyncPdpRoleAssignmentsApi(BasePdpPermitApi):
@@ -2505,8 +4173,11 @@ class SyncPdpRoleAssignmentsApi(BasePdpPermitApi):
         resource_instance_key: str | None = None,
         page: int = 1,
         per_page: int = 100,
-    ) -> list[RoleAssignment]:
+    ) -> builtins.list[RoleAssignment]:
         """Retrieves a list of role assignments based on the specified filters.
+
+        Container PDP only: the cloud PDP does not serve ``/local/role_assignments``. It
+        answers 404, which this method raises as a ``PermitApiError`` that says so.
 
         Args:
             user_key: optional user filter, will only return role assignments granted to this user.
@@ -2527,4 +4198,6 @@ class SyncPdpRoleAssignmentsApi(BasePdpPermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The request is not sent.
         """

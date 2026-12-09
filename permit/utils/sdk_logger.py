@@ -1,14 +1,35 @@
+import re
 import threading
 from collections.abc import Callable
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 from urllib.parse import urlsplit, urlunsplit
 
 from loguru import logger
+from yarl import URL
 
 REDACTED = "[REDACTED]"
+# The settings whose URL the SDK's requests go to.
+UrlSetting: TypeAlias = Literal["api_url", "pdp"]
+# The default of each setting, which the error for a URL that does not parse gives as an example.
+_EXAMPLE_URLS: dict[UrlSetting, str] = {
+    "api_url": "https://api.permit.io",
+    "pdp": "http://localhost:7766",
+}
+# What the client's start-up line, and the warning a client may issue as it is created, show
+# in place of an `api_url` or `pdp` that every request refuses (see `url_refusal`).
+CREDENTIALS_HIDDEN = "<url with credentials hidden>"
 # A secret shorter than this is not redacted: replacing a short value such as "token" in
 # every message would mangle the SDK's own text. Permit API keys are far longer.
 MIN_SECRET_LENGTH = 12
+# The user name and password of a URL in a text: from the "//" that starts the URL's
+# authority, after a ":" ("https://") or at the start of a word ("//host" after whitespace,
+# a quote, "(", "<", "[", "=" or ","), to the last "@" before its host. The search stops
+# only where a host can end ("/", "?", "#"), at whitespace and at a double quote, so a
+# password that holds any other character, unescaped, is replaced whole: brackets, a
+# backslash, or "[REDACTED]" where the API key was the user name or the password and was
+# replaced first. A "/" ends every search, so no two overlap, and the time grows linearly
+# with the length of the text. A password holding "/", "?" or "#" unescaped is not found.
+_URL_USERINFO = re.compile(r"""(?:(?<=:)|(?<![^\s"'(<=\[,]))//[^\s/?#"]*@""")
 # The package whose records loguru's logger.enable() and logger.disable() switch on and off.
 PACKAGE = "permit"
 
@@ -24,7 +45,8 @@ class SdkLogger:
     `logger.disable("permit")`, `logger.enable("permit")` and the application's sinks treat
     it as a record of that module. On the way, this drops records below the minimum
     severity. For a record loguru passes on, the message is then built, prefixed with the
-    label and has every registered API key replaced with `[REDACTED]`; for one it drops,
+    label and has every registered API key, and the user name and password of each URL in
+    it that `redact_url_userinfo` recognises, replaced with `[REDACTED]`; for one it drops,
     while the package is disabled or below every sink's level, none of that is done.
 
     Its settings are process-wide, like loguru's logger. Until `enable` is called, it
@@ -140,18 +162,84 @@ class SdkLogger:
         logger.opt(depth=2, lazy=True).log(level, "{}", lambda: self._render(message, label))
 
     def _render(self, message: Message, label: str) -> str:
-        text = message() if callable(message) else message
+        text = message if isinstance(message, str) else message()
         if label:
             text = f"[{label}] {text}"
         # After the label goes on, so a key in the label is replaced too.
-        return self.scrub(text)
+        return redact_url_userinfo(self.scrub(text))
+
+
+def _may_hold_credentials(url: str) -> bool:
+    """Whether `url` holds an `@`, which marks a user name or password, or does not parse.
+
+    The `@` is looked for in the whole text, because a parser does not always find the
+    credentials it marks: `http://user:12345/x@host` parses as host `user`, port 12345, and
+    `user:password@host:7766`, without `//`, as a relative URL. A URL that does not parse
+    counts too, rather than going to aiohttp, whose error for it shows the URL. The parse
+    error, whose text may hold part of the URL, is not kept.
+    """
+    if "@" in url:
+        return True
+    try:
+        URL(url)
+    except ValueError:
+        return True
+    return False
+
+
+def url_refusal(setting: UrlSetting, url: str) -> str | None:
+    """The message of the `ValueError` every request to `url`, the SDK's `setting`, raises.
+
+    The SDK authenticates with the API key, which it sends in its `Authorization` header,
+    and cannot send a user name or password in a URL as well. A URL that holds an `@`
+    anywhere, or that does not parse as a URL, is refused, so no form of credentials
+    reaches aiohttp, whose errors would show them.
+
+    A client works the message out once, when it is created, and raises it first thing in
+    each request. No frame of a refused request then holds the URL in a local variable, for
+    a traceback that shows each frame's values to print.
+
+    Args:
+        setting: The setting `url` comes from. The message names it.
+        url: The setting's value. The message never shows it, nor any part of it.
+
+    Returns:
+        The message, or None for a URL the requests may go to.
+    """
+    if not _may_hold_credentials(url):
+        return None
+    if "@" in url:
+        return (
+            f"{setting} holds an '@', which in a URL marks a user name or password, so the SDK "
+            f"sent no request. The SDK authenticates with the API key and cannot send "
+            f"credentials in a URL. Set {setting} to the server's URL with no user name or "
+            f"password in it."
+        )
+    return (
+        f"{setting} does not parse as a URL, so the SDK sent no request. Set {setting} to a "
+        f"URL such as {_EXAMPLE_URLS[setting]}: check its host and port, and the brackets "
+        f"around an IPv6 host."
+    )
+
+
+def shown_url(url: str) -> str:
+    """`url`, the SDK's `api_url` or `pdp`, as the SDK shows it before any request.
+
+    A URL that the requests refuse (see `url_refusal`) is shown as
+    `<url with credentials hidden>`, and any other as it is.
+    """
+    return CREDENTIALS_HIDDEN if _may_hold_credentials(url) else url
 
 
 def without_userinfo(url: str) -> str:
-    """`url` without a user name or password, which a proxy URL may carry.
+    """`url` without a user name or password.
 
-    For a log line or an exception message: it never raises, and a URL it can't parse
-    comes back as `<invalid URL>`.
+    For a URL of a `SimpleHttpClient` built without a `url_setting`, which may carry
+    credentials for aiohttp to send, in a log line or an exception message. It never
+    raises, and a URL it can't parse comes back as `<invalid URL>`. A URL whose password
+    holds `/`, `?` or `#` unescaped, where the parser ends the host, as in
+    `http://user:pass/word@host`, comes back unchanged, and so does one without `//`, as in
+    `user:password@host:7766`.
     """
     try:
         parts = urlsplit(url)
@@ -160,6 +248,32 @@ def without_userinfo(url: str) -> str:
     if "@" not in parts.netloc:
         return url
     return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def redact_url_userinfo(text: str) -> str:
+    """`text` with the user name and password of its URLs replaced with `[REDACTED]`.
+
+    `https://user:password@host/path` becomes `https://[REDACTED]@host/path`, and so does a
+    URL without a scheme, `//user:password@host`, at the start of a word. The user name and
+    password are taken to be the text between `//` and the last `@` before the next `/`,
+    `?`, `#` (where a URL's host ends), whitespace or double quote. The SDK applies it to
+    every message it logs: aiohttp's error text and a response's body may each hold a URL
+    with credentials, such as a redirect's `Location`, and so may the request URL of a
+    `SimpleHttpClient` built without a `url_setting`. The SDK's own requests never carry
+    any: they refuse an `api_url` or `pdp` that may hold them (see `url_refusal`).
+
+    Two forms are not recognised and stay as written: a password that holds `/`, `?` or
+    `#` unescaped, as in `http://user:pass/word@host`, which cannot be told from a host
+    followed by a path that holds an email address; and a URL without `//`, as in
+    `user:password@host:7766`.
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The text without the user name and password of any URL in it that it recognises.
+    """
+    return _URL_USERINFO.sub(f"//{REDACTED}@", text)
 
 
 sdk_logger = SdkLogger()

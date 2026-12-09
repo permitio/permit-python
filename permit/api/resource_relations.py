@@ -14,6 +14,7 @@ from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import PaginatedResultRelationRead, RelationCreate, RelationRead
 from permit.utils.model_input import ModelInput
+from permit.utils.path_segments import path_segment
 
 
 class ResourceRelationsApi(BasePermitApi):
@@ -38,25 +39,26 @@ class ResourceRelationsApi(BasePermitApi):
 
         Returns:
             a PaginatedResultRelationRead holding the relations in ``.data`` and the
-            total number of relations on the resource in ``.total_count``.
+                total number of relations on the resource in ``.total_count``.
 
         Raises:
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__relations.get(
-            f"/{resource_key}/relations",
+            f"/{resource}/relations",
             model=PaginatedResultRelationRead,
             params=pagination_params(page, per_page),
         )
 
-    async def _get(self, resource_key: str, relation_key: str) -> RelationRead:
-        return await self.__relations.get(
-            f"/{resource_key}/relations/{relation_key}", model=RelationRead
-        )
+    async def _get(self, resource: str, relation: str) -> RelationRead:
+        return await self.__relations.get(f"/{resource}/relations/{relation}", model=RelationRead)
 
     @validate_arguments
     async def get(self, resource_key: str, relation_key: str) -> RelationRead:
@@ -73,10 +75,15 @@ class ResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        relation = path_segment(relation_key, name="relation_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_key, relation_key)
+        return await self._get(resource, relation)
 
     @validate_arguments
     async def get_by_key(self, resource_key: str, relation_key: str) -> RelationRead:
@@ -95,10 +102,15 @@ class ResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        relation = path_segment(relation_key, name="relation_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_key, relation_key)
+        return await self._get(resource, relation)
 
     @validate_arguments
     async def get_by_id(self, resource_id: str, relation_id: str) -> RelationRead:
@@ -117,10 +129,14 @@ class ResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_id`` or ``relation_id`` is empty, ``"."`` or ``".."``, or has
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        resource = path_segment(resource_id, name="resource_id")
+        relation = path_segment(relation_id, name="relation_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self._get(resource_id, relation_id)
+        return await self._get(resource, relation)
 
     @validate_arguments
     async def create(
@@ -139,11 +155,14 @@ class ResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
+        resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__relations.post(
-            f"/{resource_key}/relations",
+            f"/{resource}/relations",
             model=RelationRead,
             json=relation_data,
         )
@@ -160,7 +179,12 @@ class ResourceRelationsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
+            ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
+        resource = path_segment(resource_key, name="resource_key")
+        relation = path_segment(relation_key, name="relation_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        return await self.__relations.delete(f"/{resource_key}/relations/{relation_key}")
+        return await self.__relations.delete(f"/{resource}/relations/{relation}")

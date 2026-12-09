@@ -1,7 +1,7 @@
+import asyncio
 import functools
 import json as json_module
 import sys
-import warnings
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, TypeVar, cast
@@ -10,6 +10,7 @@ import aiohttp
 from multidict import CIMultiDict, CIMultiDictProxy
 from typing_extensions import ParamSpec, deprecated
 
+from permit.utils.deprecation import _warn_deprecated_name
 from permit.utils.pydantic_version import PYDANTIC_VERSION
 from permit.utils.sdk_logger import sdk_logger
 
@@ -23,6 +24,27 @@ else:
 
 from permit.api.models import ErrorDetails, HTTPValidationError
 
+# What `from permit.exceptions import *` binds. PermitException is served by __getattr__ at
+# the end of this module, so a star import binds it with its warning.
+__all__ = [
+    "DEFAULT_SUPPORT_LINK",
+    "ErrorDetails",
+    "HTTPValidationError",
+    "PermitAlreadyExistsError",
+    "PermitApiDetailedError",
+    "PermitApiError",
+    "PermitConnectionError",
+    "PermitContextChangeError",
+    "PermitContextError",
+    "PermitError",
+    "PermitException",
+    "PermitNotFoundError",
+    "PermitValidationError",
+    "handle_api_error",
+    "handle_client_error",
+    "scrub_request_info",
+]
+
 DEFAULT_SUPPORT_LINK = "https://permit-io.slack.com/ssb/redirect"
 
 P = ParamSpec("P")
@@ -33,50 +55,83 @@ class PermitError(Exception):
     """Permit base exception."""
 
 
-@deprecated("Use PermitError instead")
+@deprecated(
+    "PermitException is deprecated and will be removed in permit 4.0; "
+    "catch PermitConnectionError instead (in 4.0 it becomes a PermitError).",
+    # Type checkers flag every use. At runtime the marker only records the message:
+    # __getattr__ below warns instead, whenever code reads the name.
+    category=None,
+)
 class PermitException(PermitError):  # noqa: N818 - public name, kept for existing callers
-    """Permit base exception (deprecated, use PermitError instead)."""
+    """Permit base exception (deprecated: catch PermitConnectionError instead)."""
 
 
-# Subclassing a `@deprecated` class warns (typing_extensions hooks `__init_subclass__`).
-# This subclass is the SDK's own, so the warning is silenced here: importing the SDK
-# stays warning-free, while code that subclasses or raises `PermitException` still warns.
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", DeprecationWarning)
+# The SDK refers to PermitException by this name only, so importing it does not warn. The class
+# keeps its public name, so its repr, tracebacks and pickles are what they were. ty flags every
+# use of the class, whatever its name, so each of the SDK's own uses carries a ty ignore.
+_PermitException = PermitException  # type: ignore[deprecated]  # ty: ignore[deprecated] - the SDK's own reference
+# The message the marker above recorded, which type checkers show too.
+_PERMIT_EXCEPTION_DEPRECATION: str = vars(_PermitException)["__deprecated__"]  # ty: ignore[deprecated] - the SDK's own reference
+if not TYPE_CHECKING:
+    # Code that reads `PermitException` gets it from __getattr__, with the warning.
+    del PermitException
 
-    class PermitConnectionError(PermitException):  # type: ignore[deprecated] # kept, see docstring
-        """Permit connection exception.
 
-        Note: this deliberately still inherits from the deprecated `PermitException`
-        rather than from `PermitError`. Re-parenting it looks like tidying, but it
-        silently breaks every consumer whose handler is `except PermitException` --
-        a connection blip would stop being caught and become an unhandled crash.
-        That is a breaking change worth making, but it belongs in a major version
-        with a changelog entry, not in a dependency-security patch.
-        """
+class PermitConnectionError(_PermitException):  # ty: ignore[deprecated] - the SDK's own reference
+    """Permit connection exception.
 
-        def __init__(
-            self,
-            message: object,
-            *,
-            error: aiohttp.ClientError | None = None,
-            handled: BaseException | None = None,
-        ) -> None:
-            # Every raise site builds its message from response bodies and aiohttp error
-            # text, so the key is replaced here, once, rather than at each of them. The
-            # class is public, and a message that isn't a string is kept as it is.
-            # `handled` is the exception the application was handling when it called the
-            # SDK (see `scrub_request_info`).
-            super().__init__(sdk_logger.scrub(message) if isinstance(message, str) else message)
-            if error is not None and not scrub_request_info(error, handled=handled):
-                # Fail closed: an error the key could not be removed from is not attached.
-                # The SDK raises this exception `from original_error`, so it is not the
-                # cause either.
-                error = aiohttp.ClientError(
-                    f"{type(error).__name__}, not attached: the API key could not be "
-                    "removed from it"
-                )
-            self.original_error = error
+    Note: this deliberately still inherits from the deprecated `PermitException`
+    rather than from `PermitError`. Re-parenting it looks like tidying, but it
+    silently breaks every consumer whose handler is `except PermitException` --
+    a connection blip would stop being caught and become an unhandled crash.
+    That breaking change waits for permit 4.0, which removes `PermitException`.
+
+    A request that runs out of `api_timeout` or `pdp_timeout` raises one that is an
+    `asyncio.TimeoutError` too, as the bare timeout that such a request raised before 3.1.0
+    was, so a handler written for that still catches it.
+
+    Attributes:
+        original_error: The aiohttp error behind this one, which is also its cause. None
+            when there is none: a PDP answer the SDK could not use, or a request that ran
+            out of its timeout, whose `asyncio.TimeoutError` is the cause only. To tell a
+            timeout apart, test `isinstance(error.__cause__, asyncio.TimeoutError)`.
+    """
+
+    def __init__(
+        self,
+        message: object,
+        *,
+        error: aiohttp.ClientError | None = None,
+        handled: BaseException | None = None,
+    ) -> None:
+        # Every raise site builds its message from response bodies and aiohttp error
+        # text, so the key is replaced here, once, rather than at each of them. The
+        # class is public, and a message that isn't a string is kept as it is.
+        # `handled` is the exception the application was handling when it called the
+        # SDK (see `scrub_request_info`).
+        super().__init__(sdk_logger.scrub(message) if isinstance(message, str) else message)
+        if error is not None and not scrub_request_info(error, handled=handled):
+            # Fail closed: an error the key could not be removed from is not attached.
+            # The SDK raises this exception `from original_error`, so it is not the
+            # cause either. A timeout's stand-in is a timeout too, so the cause still
+            # tells a timeout apart.
+            stand_in = (
+                aiohttp.ServerTimeoutError
+                if isinstance(error, asyncio.TimeoutError)
+                else aiohttp.ClientError
+            )
+            error = stand_in(
+                f"{type(error).__name__}, not attached: the API key could not be removed from it"
+            )
+        self.original_error = error
+
+
+class _PermitTimeoutError(PermitConnectionError, asyncio.TimeoutError):
+    """A request ran out of its total timeout: ``api_timeout``, ``pdp_timeout`` or aiohttp's.
+
+    It is an ``asyncio.TimeoutError`` too, as the bare timeout that such a request raised
+    before 3.1.0 was, so a handler written for that still catches it.
+    """
 
 
 class PermitContextError(PermitError):
@@ -99,12 +154,30 @@ class PermitContextChangeError(PermitError):
 
 
 class PermitApiError(PermitError):
-    """Wraps an error HTTP Response that occurred during a Permit REST API request."""
+    """Wraps an error HTTP Response that occurred during a Permit REST API request.
+
+    A 2xx response whose body is labelled JSON but is not JSON the SDK can decode, such as a
+    proxy's page or a truncated body, raises it too, with the response's status. A 2xx response
+    with another content type, such as a proxy's `text/html` page, raises a
+    `PermitConnectionError` instead.
+
+    Args:
+        response: The error response.
+        body: The response's JSON body, or for a body that is not JSON,
+            ``{"details": <the body's text>}``. For a 2xx response, that text is cut to
+            1,000 characters. For the cloud PDP's 404 on a route only the container PDP
+            serves, ``{"details": <the body's text>, "message": <message>}``, whatever the
+            body.
+        message: The error's message, in place of the one it builds from the status code
+            and the body.
+    """
 
     def __init__(
         self,
         response: aiohttp.ClientResponse,
         body: dict[str, Any] | None = None,
+        *,
+        message: str | None = None,
     ) -> None:
         super().__init__()
         # The result isn't needed: on a `ClientResponse` the scrub writes only
@@ -112,8 +185,11 @@ class PermitApiError(PermitError):
         scrub_request_info(response)
         self._response = response
         self._body = body
+        self._message = message
 
     def _get_message(self) -> str:
+        if self._message is not None:
+            return self._message
         return f"{self.status_code} API Error: {self.details}"
 
     def __str__(self) -> str:
@@ -203,7 +279,8 @@ class PermitApiDetailedError(PermitApiError):
         super().__init__(response, body)
 
     def _get_message(self) -> str:
-        message = f"{self.content.title} ({self.content.error_code})\n"
+        # The code's string: formatting the member shows "ErrorCode.<code>" from Python 3.11 on.
+        message = f"{self.content.title} ({self.code})\n"
         if self.content.message:
             split_message = self.content.message.replace(". ", ".\n")
             message += f"{split_message}\n"
@@ -222,7 +299,12 @@ class PermitApiDetailedError(PermitApiError):
 
     @property
     def code(self) -> str:
-        """The machine-readable error code."""
+        """The machine-readable error code, as the API sent it.
+
+        It may be a code newer than this SDK, which `ErrorCode` does not declare. To tell
+        whether it is declared, test `error.code in {code.value for code in ErrorCode}`:
+        `in ErrorCode` gives different answers on different Python versions.
+        """
         return self.content.error_code.value
 
     @property
@@ -322,8 +404,7 @@ def _chained(error: BaseException) -> list[BaseException | None]:
     """The exceptions right under `error`: its cause and context, and a group's members.
 
     A traceback shows every member of an exception group, and what is chained under each.
-    The members are read from `exceptions`, which the exception groups of the backport for
-    Python 3.10 have too.
+    The members are read from `exceptions`, the attribute every exception group has.
     """
     chained: list[BaseException | None] = [error.__cause__, error.__context__]
     members = getattr(error, "exceptions", None)
@@ -463,12 +544,13 @@ def scrub_request_info(holder: object, *, handled: BaseException | None = None) 
     parsed HTTP message.
 
     Args:
-        holder: An aiohttp response or client error.
+        holder: An aiohttp response or client error, or the ``asyncio.TimeoutError`` of a
+            request that ran out of time.
         handled: The exception the application was handling when it called the SDK.
 
     Returns:
         False if the key may still be in what `holder` keeps: a value that holds it could
-        not be replaced, or an exception left as it is holds it. It never raises.
+            not be replaced, or an exception left as it is holds it. It never raises.
     """
     try:
         if isinstance(holder, BaseException):
@@ -522,9 +604,47 @@ def _scrubbed_loads(text: str) -> Any:  # noqa: ANN401 - any JSON value
     return json_module.loads(sdk_logger.scrub(text))
 
 
+# What `aiohttp.ClientResponse.json()` raises for a body labelled JSON that it cannot decode:
+# a JSONDecodeError, or a UnicodeDecodeError for bytes not valid in the body's charset (both
+# ValueErrors); a LookupError for a charset that is not a text encoding, such as base64; and
+# a RecursionError for arrays or objects nested deeper than Python's JSON parser goes. Each
+# keeps the raw body, in its arguments or in its frames' locals, so the SDK raises its own
+# error after the `except` block, chained to none of them.
+_UNDECODABLE_JSON = (ValueError, LookupError, RecursionError)
+
+# How much of a body the SDK cannot read its log records and its errors show.
+_SHOWN_ANSWER_LIMIT = 1000
+
+
+def _shown_answer(text: str) -> str:
+    """``text`` with every API key replaced, then cut to ``_SHOWN_ANSWER_LIMIT`` characters.
+
+    Replaced before it is cut, so a key the cut would split is not shown in part.
+    """
+    text = sdk_logger.scrub(text)
+    if len(text) <= _SHOWN_ANSWER_LIMIT:
+        return text
+    return f"{text[:_SHOWN_ANSWER_LIMIT]}... ({len(text) - _SHOWN_ANSWER_LIMIT} more characters)"
+
+
 async def _scrubbed_text(response: aiohttp.ClientResponse) -> str:
-    """The body of `response` as text, every registered API key replaced."""
-    return sdk_logger.scrub(await response.text(errors="replace"))
+    """The body of `response` as text, every registered API key replaced.
+
+    Bytes not valid in the body's charset are replaced. A body whose charset is not a text
+    encoding, such as base64, cannot replace those bytes, such as idna, or decodes the body
+    to nothing, as punycode can from Python 3.13, is read as UTF-8.
+    """
+    # Read first, so that an error reading the body is raised as it was.
+    body = await response.read()
+    try:
+        text = await response.text(errors="replace")
+    except (LookupError, ValueError):
+        text = ""
+    # After the `except` block, so nothing raised here has the decode error, which keeps the
+    # raw body, as its context.
+    if body and not text:
+        text = body.decode("utf-8", errors="replace")
+    return sdk_logger.scrub(text)
 
 
 async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 - any JSON value
@@ -543,7 +663,7 @@ async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 
         # Not chained to an error the key could not be removed from.
         if scrub_request_info(e, handled=handled):
             cause = e
-    except ValueError:
+    except _UNDECODABLE_JSON:
         # Labelled JSON but not JSON, such as a proxy's error page or a truncated body.
         # A UnicodeDecodeError keeps the raw bytes, so the decode error isn't chained.
         pass
@@ -619,3 +739,77 @@ def handle_client_error(
         raise error from error.original_error
 
     return wrapped
+
+
+def _timed_out_after(
+    timeout: aiohttp.ClientTimeout | float | None, session_timeout: aiohttp.ClientTimeout
+) -> str:
+    """How an error message says that a request ran out of its total timeout.
+
+    Args:
+        timeout: The request's own timeout, if it was sent with one: an
+            ``aiohttp.ClientTimeout``, or a number of seconds, which aiohttp takes too.
+        session_timeout: The timeout of the session that sent it, which applies otherwise:
+            aiohttp's default, since the SDK's sessions set none.
+
+    Returns:
+        "timed out after 5 s", or "timed out after 300 s, aiohttp's default timeout".
+    """
+    if timeout is None:
+        total, suffix = session_timeout.total, ", aiohttp's default timeout"
+    elif isinstance(timeout, aiohttp.ClientTimeout):
+        total, suffix = timeout.total, ""
+    else:
+        total, suffix = timeout, ""
+    if total is None:
+        return "timed out"
+    return f"timed out after {total:g} s{suffix}"
+
+
+def _request_timed_out(
+    message: str, timeout: asyncio.TimeoutError, *, handled: BaseException | None
+) -> tuple[PermitConnectionError, asyncio.TimeoutError]:
+    """Log ``message`` at ERROR, and build the error for a request that ran out of time.
+
+    When a request's total timeout runs out, aiohttp raises a bare ``asyncio.TimeoutError``,
+    which is not an ``aiohttp.ClientError``.
+
+    Args:
+        message: Which request timed out, after how long, and what to do about it.
+        timeout: The timeout aiohttp raised.
+        handled: The exception the application was handling when it called the SDK.
+
+    Returns:
+        The ``PermitConnectionError`` to raise, which is an ``asyncio.TimeoutError`` too, and
+            the exception to raise it from: ``timeout``, with the API key removed from it and
+            from what is chained under it as from an aiohttp error (see
+            ``scrub_request_info``), or, if the key could not be removed, a plain
+            ``asyncio.TimeoutError`` that says so in its place.
+    """
+    sdk_logger.error(message)
+    if not scrub_request_info(timeout, handled=handled):
+        timeout = TimeoutError(
+            f"{type(timeout).__name__}, not attached: the API key could not be removed from it"
+        )
+    return _PermitTimeoutError(message), timeout
+
+
+def _getattr(name: str) -> object:
+    """Serve the deprecated `PermitException`, with its warning, to code that reads it.
+
+    Pickle reads it too: a pickle names the class, which permit 4.0 removes, so pickling or
+    unpickling an instance of the class itself warns. A `PermitConnectionError` does not.
+    """
+    if name == "PermitException":
+        _warn_deprecated_name(_PERMIT_EXCEPTION_DEPRECATION)
+        return _PermitException  # ty: ignore[deprecated] - serves it with the warning
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
+
+
+if not TYPE_CHECKING:
+    # The module __getattr__ (PEP 562). Type checkers do not see it: to them, a module
+    # __getattr__ means that every name exists. They see PermitException's declaration.
+    # dir() does not list the name, because help(), inspect.getmembers() and mock's autospec
+    # read every name dir() lists, and would warn in code that never names PermitException.
+    __getattr__ = _getattr

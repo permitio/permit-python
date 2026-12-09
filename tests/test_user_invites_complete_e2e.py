@@ -10,6 +10,7 @@ from permit.api.models import (
     ActionBlockEditable,
     ElementsUserInviteApprove,
     ElementsUserInviteCreate,
+    ElementsUserInviteUpdate,
     ResourceCreate,
     ResourceInstanceCreate,
     ResourceInstanceRead,
@@ -127,19 +128,19 @@ async def setup_user_invites(permit: Permit) -> AsyncIterator[SetupUserInvites]:
         assert created_role.name == test_role.name
         logger.info(f"Created test role: {created_role.key}")
 
-        # Create invite objects with actual IDs - CONVERT UUIDs TO STRINGS
+        # Create invite objects with the actual IDs
         test_invite_1 = ElementsUserInviteCreate(
             **test_invite_data_1,
-            role_id=str(created_role.id),  # Convert UUID to string
-            tenant_id=str(created_tenant.id),  # Convert UUID to string
-            resource_instance_id=str(created_resource_instance.id),  # Convert UUID to string
+            role_id=created_role.id,
+            tenant_id=created_tenant.id,
+            resource_instance_id=created_resource_instance.id,
         )
 
         test_invite_2 = ElementsUserInviteCreate(
             **test_invite_data_2,
-            role_id=str(created_role.id),  # Convert UUID to string
-            tenant_id=str(created_tenant.id),  # Convert UUID to string
-            resource_instance_id=str(created_resource_instance.id),  # Convert UUID to string
+            role_id=created_role.id,
+            tenant_id=created_tenant.id,
+            resource_instance_id=created_resource_instance.id,
         )
         to_create_invites = [test_invite_1, test_invite_2]
 
@@ -216,9 +217,10 @@ async def test_user_invites_complete_e2e(
     2. Create user invites
     3. List user invites
     4. Get single user invite
-    5. Approve user invite
-    6. Delete user invite
-    7. Cleanup
+    5. Update a user invite
+    6. Approve user invite
+    7. Delete user invite
+    8. Cleanup
     """
     logger.info("Starting User Invites Complete E2E test")
 
@@ -299,6 +301,36 @@ async def test_user_invites_complete_e2e(
         logger.info(
             f"✅ Retrieved invite: {retrieved_invite.email} (Status: {retrieved_invite.status})"
         )
+
+        print_break()
+
+        # ==========================================
+        # TEST 3b: Update User Invite (PER-16737)
+        # ==========================================
+        logger.info("Testing user invite update")
+
+        # The API requires every field of the invite, so the unchanged ones are sent too.
+        invite_update = ElementsUserInviteUpdate(
+            key=invite_2.key,
+            status=invite_2.status,
+            email=invite_2.email,
+            first_name="Updated",
+            last_name=None,
+            role_id=invite_2.role_id,
+            tenant_id=invite_2.tenant_id,
+            resource_instance_id=invite_2.resource_instance_id,
+        )
+        updated_invite = await permit.api.user_invites.update(str(invite_2.id), invite_update)
+        assert updated_invite.id == invite_2.id
+        assert updated_invite.email == invite_2.email
+        assert updated_invite.first_name == "Updated"
+        assert updated_invite.last_name is None
+        assert updated_invite.status == UserInviteStatus.pending
+        assert updated_invite.role_id == invite_2.role_id
+        refetched_invite = await permit.api.user_invites.get(str(invite_2.id))
+        assert refetched_invite.first_name == "Updated"
+        assert refetched_invite.last_name is None
+        logger.info(f"Updated invite: {updated_invite.email}")
 
         print_break()
 

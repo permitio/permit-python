@@ -6,15 +6,16 @@ methods that could never have worked. Most projects need only the dependency cha
 lists every breaking change, who it affects, and what to do.
 
 Each change has an ID (C1, A2, ...). The same IDs are used by the
-[migration skill](skills/permit-python-3-migration/), which can do the upgrade for you with an AI
-agent: see [Migrate with an AI agent](#migrate-with-an-ai-agent).
+[migration skill](https://github.com/permitio/permit-python/tree/main/skills/permit-python-3-migration),
+which can do the upgrade for you with an AI agent: see
+[Migrate with an AI agent](#migrate-with-an-ai-agent).
 
 ## Contents
 
 - [Who must act](#who-must-act)
 - [Before you upgrade](#before-you-upgrade)
 - [Compatibility](#compatibility): C1-C3
-- [API](#api): A1-A6
+- [API](#api): A1-A7
 - [Wire behaviour](#wire-behaviour): W1-W6
 - [Typing](#typing): T1-T3
 - [Deprecations (to be removed in 4.0)](#deprecations-to-be-removed-in-40): D1-D2
@@ -27,17 +28,18 @@ agent: see [Migrate with an AI agent](#migrate-with-an-ai-agent).
 Everyone who upgrades needs:
 
 - **Python 3.10 or later** (C1). On Python 3.8 or 3.9, `pip install -U permit` keeps 2.x without
-  an error. See [Staying on 2.x for now](#staying-on-2x-for-now).
+  an error. See [Staying on 2.x for now](#staying-on-2x-for-now). permit 3.1.0 and later need
+  Python 3.11; on 3.10, pip installs 3.0.1.
 - **The new dependency floors** (C3):
 
-  | Package | permit 2.8.3 | permit 3.0.0 |
-  | --- | --- | --- |
-  | `aiohttp` | `>=3.12.14,<4` | `>=3.14.3,<4` |
-  | `pydantic` | `>=1.10.7` | `>=1.10.18,<2` or `>=2.4.2` on Python 3.10-3.12; `>=1.10.18,<2` or `>=2.8.0` on 3.13; `>=1.10.25,<2` or `>=2.13` on 3.14 |
-  | `typing-extensions` | `>=4.5.0,<5` | `>=4.14.0,<5` |
-  | `loguru` | `>=0.7.0,<1` | `>=0.7.3,<1` |
-  | `httpx` | `>=0.24.1,<1` | not required (C2) |
-  | `zipp` | `>=3.19.1` | not required |
+    | Package | permit 2.8.3 | permit 3.0.0 |
+    | --- | --- | --- |
+    | `aiohttp` | `>=3.12.14,<4` | `>=3.14.3,<4` |
+    | `pydantic` | `>=1.10.7` | `>=1.10.18,<2` or `>=2.4.2` on Python 3.10-3.12; `>=1.10.18,<2` or `>=2.8.0` on 3.13; `>=1.10.25,<2` or `>=2.13` on 3.14 |
+    | `typing-extensions` | `>=4.5.0,<5` | `>=4.14.0,<5` |
+    | `loguru` | `>=0.7.0,<1` | `>=0.7.3,<1` |
+    | `httpx` | `>=0.24.1,<1` | not required (C2) |
+    | `zipp` | `>=3.19.1` | not required |
 
 Code changes are needed only if you:
 
@@ -46,9 +48,13 @@ Code changes are needed only if you:
 - call `resource_relations.list()` (A1), or `authorized_users()`, `get_user_permissions()` or
   `filter_objects()` on the blocking `permit.sync.Permit` (A2);
 - import a removed name (A3, A6);
+- percent-encode a key or id yourself before passing it, as with `urllib.parse.quote()`, and
+  move to permit 3.1.0 (A7);
 - read audit logs, relationship tuples or API keys (A4, A5);
 - pass `None` for a field in a create, sync or update call, as a model field or a dict value (W1);
-- assert on the exact requests permit sends, in HTTP mocks or recorded fixtures (W2-W6).
+- assert on the exact requests permit sends, in HTTP mocks or recorded fixtures (W2-W6);
+- parse loguru's default log line, or need it unchanged: permit 3.1.0 moves loguru to 0.8.0,
+  which adds the UTC offset to it (C3).
 
 The deprecations (D1, D2) keep working in 3.x and warn.
 
@@ -87,6 +93,10 @@ it, so declare the ones your code imports first (C2).
 - **What changed:** permit 3.0.0 requires Python 3.10 (`python_requires>=3.10`). This can't be
   avoided: aiohttp 3.14.3, the first release that fixes CVE-2026-69244, requires 3.10.
   Python 3.8 was already unsupported in practice, since the old aiohttp floor needed 3.9.
+  permit 3.1.0 requires Python 3.11: Python 3.10 reached its end of life in October 2026, and
+  the fixes for two dnspython advisories (CVE-2026-114605 and CVE-2026-128089) need 3.11.
+  email-validator, which pydantic uses for email fields, installs dnspython. On 3.10, pip
+  quietly keeps 3.0.1.
 - **Who is affected:** projects on Python 3.8 or 3.9. pip on those versions quietly keeps the
   old, vulnerable permit.
 - **What to do:** move to Python 3.10 or later, or see
@@ -120,21 +130,62 @@ it, so declare the ones your code imports first (C2).
 - **What changed:** the floors in the table under [Who must act](#who-must-act). The old floors
   either no longer install or import cleanly on the Pythons the SDK supports, or carry known
   advisories:
-  - pydantic 2.0 to 2.4.1 are excluded on every Python. Under pydantic 2 the SDK validates emails
-    with the `pydantic.v1` copy bundled in pydantic, and only 2.4.2 and later bundle one fixed
-    for CVE-2024-3772. pydantic 1.10.18 is the first 1.10 release without about 2,400
-    import-time warnings on Python 3.13.
-  - On Python 3.13, pydantic 2.4.2 to 2.7.x have no `pydantic-core` wheels; on 3.14, earlier
-    releases crash on `import permit`.
-  - typing-extensions releases before 4.6 break `import permit` on Python 3.12 and later, releases
-    before 4.12 break it on 3.13 and later, and 4.12-4.13 lose `TypedDict` keys on 3.14.
-  - loguru releases before 0.7.3 warn on 3.14 about an asyncio API that Python 3.16 removes.
-- **Who is affected:** projects that pin one of these packages below its floor.
-- **What to do:** raise the pin.
+    - pydantic 2.0 to 2.4.1 are excluded on every Python. Under pydantic 2 the SDK validates emails
+      with the `pydantic.v1` copy bundled in pydantic, and only 2.4.2 and later bundle one fixed
+      for CVE-2024-3772. pydantic 1.10.18 is the first 1.10 release without about 2,400
+      import-time warnings on Python 3.13.
+    - On Python 3.13, pydantic 2.4.2 to 2.7.x have no `pydantic-core` wheels; on 3.14, earlier
+      releases crash on `import permit`.
+    - typing-extensions releases before 4.6 break `import permit` on Python 3.12 and later, releases
+      before 4.12 break it on 3.13 and later, and 4.12-4.13 lose `TypedDict` keys on 3.14.
+    - loguru releases before 0.7.3 warn on 3.14 about an asyncio API that Python 3.16 removes.
+    - permit 3.1.0 raises the aiohttp floor again, to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 has
+      advisories that 3.14.4 fixes. A project whose aiohttp pin allows nothing from 3.14.5 up
+      does not get permit 3.1.0.
+    - permit 3.1.0 also raises the loguru floor, to `loguru>=0.8.0,<1`, the release it is tested
+      on, which fixes CVE-2026-120217, a ReDoS in loguru 0.7.3's colour-markup parser. A
+      project whose loguru pin allows nothing from 0.8.0 up does not get permit 3.1.0, and
+      every other project runs loguru 0.8.0 or later with it. loguru 0.8.0 adds the UTC offset
+      to the time in its default format:
+      `2026-12-09 10:15:00.123 +02:00 | INFO     | app:main:12 - message`. Every sink added
+      without `format=` uses that format, file sinks included, and so does the `text` of a
+      serialized record. The SDK adds no sink of its own, so its lines change with yours.
+      On stdout and stderr sinks added without `colorize=`, the default sink among them,
+      loguru 0.8.0 leaves out colour when `NO_COLOR` is non-empty, and colours a stream that is
+      not a terminal when `FORCE_COLOR` is non-empty. It also leaves out colour when `TERM` is
+      `dumb`, unless `FORCE_COLOR` is non-empty or loguru detects PyCharm or a CI system it
+      knows. `colorize=` and `LOGURU_COLORIZE` override all three. A `logging.Handler` used as
+      a sink now drops records below the handler's level, and serialized records gain a
+      `record.template` field. loguru's changelog lists the rest.
+    - permit 3.1.0 also raises the typing-extensions floor, to `typing-extensions>=4.16.0,<5`, the
+      release it is tested on. A project whose typing-extensions pin allows nothing from 4.16.0 up
+      does not get permit 3.1.0.
+- **Who is affected:** projects that pin one of these packages below its floor. loguru 0.8.0's
+  new default format also reaches every project that had an older loguru, pinned or not.
+- **What to do:** raise the pin. To keep loguru 0.7's log line, pass loguru 0.7's default
+  format, shown below, as `format=` to each sink you add, starting with one in place of the
+  default sink: `logger.remove()`, then `logger.add(sys.stderr, format=...)`. Or set the
+  `LOGURU_FORMAT` environment variable to that format before the process starts, which
+  changes the default for every sink. It is 0.8.0's default format with
+  `{time:YYYY-MM-DD HH:mm:ss.SSS}` in place of `{time:YYYY-MM-DD HH:mm:ss.SSS Z}`.
 
 ```diff
 - aiohttp==3.12.14
-+ aiohttp>=3.14.3,<4
++ aiohttp>=3.14.5,<4
+```
+
+```python
+import sys
+
+from loguru import logger
+
+LOGURU_0_7_FORMAT = (
+    "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+    "<level>{level: <8}</level> | "
+    "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+)
+logger.remove()
+logger.add(sys.stderr, format=LOGURU_0_7_FORMAT)
 ```
 
 Breaking change 4 in the release notes, the typed package, is covered under [Typing](#typing).
@@ -172,12 +223,12 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 - **Who is affected:** code that calls these three methods on `permit.sync.Permit`, and tests
   that replace them with `AsyncMock`.
 - **What to do:**
-  - In synchronous code, call the method directly, without `await` or `asyncio.run()`.
-  - In `async` code, prefer the async `permit.Permit` and keep the `await`. Dropping the `await`
-    works too, but the blocking call then blocks the event loop while it waits.
-  - In tests, replace `AsyncMock` doubles of these methods on the blocking client with `Mock`
-    (or `MagicMock`), keeping their `return_value`. An `AsyncMock` now hands your code a
-    coroutine.
+    - In synchronous code, call the method directly, without `await` or `asyncio.run()`.
+    - In `async` code, prefer the async `permit.Permit` and keep the `await`. Dropping the `await`
+      works too, but the blocking call then blocks the event loop while it waits.
+    - In tests, replace `AsyncMock` doubles of these methods on the blocking client with `Mock`
+      (or `MagicMock`), keeping their `return_value`. An `AsyncMock` now hands your code a
+      coroutine.
 
 ```diff
   from permit.sync import Permit
@@ -190,22 +241,22 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 ### A3. Removed symbols
 
 - **What changed:** these names are removed:
-  - `ContextStore.register_transform()`, `ContextStore.transform()` and `ContextTransform`.
-    The SDK never called `transform()`, so a registered transform never affected a check.
-    `transform()` applied the registered functions only when your own code called it.
-  - `ApiKeyLevel`, a deprecated alias of `ApiKeyAccessLevel`.
-  - `LoginAsErrorMessages`, `OpaResult` and the `JWT` alias. None of them had a caller.
+    - `ContextStore.register_transform()`, `ContextStore.transform()` and `ContextTransform`.
+      The SDK never called `transform()`, so a registered transform never affected a check.
+      `transform()` applied the registered functions only when your own code called it.
+    - `ApiKeyLevel`, a deprecated alias of `ApiKeyAccessLevel`.
+    - `LoginAsErrorMessages`, `OpaResult` and the `JWT` alias. None of them had a caller.
 - **Who is affected:** code that imports them.
 - **What to do:**
-  - `ApiKeyLevel`: use `ApiKeyAccessLevel` from `permit.api.context`. It has the same members.
-  - `JWT`: use `str`.
-  - `register_transform()`: delete the call; no check ever ran the transform, so deleting it
-    changes no decision. If you want its effect, apply it to the context you pass to `check()`,
-    and expect decisions to change.
-  - `transform()`: call the functions you registered on the context yourself.
-  - `LoginAsErrorMessages` and `OpaResult`: define what you need in your own code. The messages
-    were `"User not found"`, `"Tenant not found"`, `"Invalid user permission level"` and
-    `"Forbidden access"`; `OpaResult` was a model with one field, `allow: bool`.
+    - `ApiKeyLevel`: use `ApiKeyAccessLevel` from `permit.api.context`. It has the same members.
+    - `JWT`: use `str`.
+    - `register_transform()`: delete the call; no check ever ran the transform, so deleting it
+      changes no decision. If you want its effect, apply it to the context you pass to `check()`,
+      and expect decisions to change.
+    - `transform()`: call the functions you registered on the context yourself.
+    - `LoginAsErrorMessages` and `OpaResult`: define what you need in your own code. The messages
+      were `"User not found"`, `"Tenant not found"`, `"Invalid user permission level"` and
+      `"Forbidden access"`; `OpaResult` was a model with one field, `allow: bool`.
 
 ```diff
 - from permit.api.context import ApiKeyLevel
@@ -261,19 +312,37 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 - **Who is affected:** code that imports one of them.
 - **What to do:**
 
-  | Name | Use instead |
-  | --- | --- |
-  | `PYDANTIC_VERSION` from `permit`, `permit.api.models` or `permit.pdp_api.base` | `permit.utils.pydantic_version.PYDANTIC_VERSION` |
-  | `permit.enforcement.enforcer.set_if_not_none` | a copy of the helper in your code |
-  | `T`, `TModel`, `TData`, `BaseModel`, `Extra`, `Field`, `Callable`, `TypeVar` from `permit.pdp_api.base` | your own `TypeVar`; `pydantic.v1`; `typing` |
-  | `Callable`, `List` from `permit.utils.context`; `List` from `permit.api.resource_relations` | `typing` |
-  | `Enum` from `permit.api.elements` | `enum` |
-  | `RoleAssignmentsApi` from `permit.api.deprecated` | `permit.api.role_assignments` |
-  | `iscoroutinefunction` from `permit.utils.sync` | `inspect` |
+    | Name | Use instead |
+    | --- | --- |
+    | `PYDANTIC_VERSION` from `permit`, `permit.api.models` or `permit.pdp_api.base` | `permit.utils.pydantic_version.PYDANTIC_VERSION` |
+    | `permit.enforcement.enforcer.set_if_not_none` | a copy of the helper in your code |
+    | `T`, `TModel`, `TData`, `BaseModel`, `Extra`, `Field`, `Callable`, `TypeVar` from `permit.pdp_api.base` | your own `TypeVar`; `pydantic.v1`; `typing` |
+    | `Callable`, `List` from `permit.utils.context`; `List` from `permit.api.resource_relations` | `typing` |
+    | `Enum` from `permit.api.elements` | `enum` |
+    | `RoleAssignmentsApi` from `permit.api.deprecated` | `permit.api.role_assignments` |
+    | `iscoroutinefunction` from `permit.utils.sync` | `inspect` |
 
 ```diff
 - from permit import PYDANTIC_VERSION
 + from permit.utils.pydantic_version import PYDANTIC_VERSION
+```
+
+### A7. permit 3.1.0 encodes the keys and ids in a URL path
+
+- **What changed:** from permit 3.1.0, every method that puts a key or id in the URL path
+  percent-encodes it, and raises `ValueError`, before anything is sent, for one that is empty,
+  `.` or `..`, or has a `/`, `?`, `#`, `%`, `\` or control character. So do
+  `ApiContext.set_project_level_context()` and `set_environment_level_context()` for the
+  project and environment. No Permit key or id has any of these characters.
+- **Who is affected:** code that percent-encodes a key before passing it, as in
+  `users.get(quote("auth0|123", safe=""))`. 3.0.x sent the encoded key as it was and the API
+  decoded it; 3.1.0 refuses it for its `%`. A key the encoding leaves as it is, such as
+  `quote("alice")`, still works.
+- **What to do:** pass the key itself. The SDK encodes it.
+
+```diff
+- user = await permit.api.users.get(quote(user_key, safe=""))
++ user = await permit.api.users.get(user_key)
 ```
 
 ## Wire behaviour
@@ -466,25 +535,38 @@ summary.
 - **To fail on them**, which finds every deprecated call your tests reach, and raises before the
   request is sent:
 
-  ```bash
-  python -m pytest -W error::DeprecationWarning -W "ignore:Use PermitError instead:DeprecationWarning"
-  ```
+    ```bash
+    python -m pytest -W error::DeprecationWarning
+    ```
 
-  The second filter is needed in 2.x and 3.x alike: `import permit` warns because
-  `PermitConnectionError` subclasses the deprecated `PermitException`, and that warning comes from
-  inside the SDK. To fail on permit's flat methods only, use
-  `-W "error:permit.api.:DeprecationWarning"`.
+    It also fails on each line that imports `PermitException`, or reads `permit.PermitException`
+    or `permit.exceptions.PermitException`, as that line runs (an `except` clause reads it only
+    when an exception reaches it). So does pickling or unpickling an instance of
+    `PermitException` itself, not of `PermitConnectionError`; before Python 3.14, `pickle.dumps`
+    reports it as a `PicklingError` ("attribute lookup PermitException on permit.exceptions
+    failed"). A star import of `permit` or `permit.exceptions` binds
+    `PermitException`, so it fails too, even where the code never uses the name: import the names
+    the code uses instead. permit 4.0 removes `PermitException`: catch `PermitConnectionError`
+    instead. permit 2.7.0 to 3.0.0 warn on `import permit` itself ("Use PermitError instead"),
+    from inside the SDK; on those, add `-W "ignore:Use PermitError instead:DeprecationWarning"`.
+    It fails on each line that creates a client whose `log` settings set `json`, too: the SDK
+    does not apply that setting, and permit 4.0 removes it, so remove it (for JSON logs, see
+    [Deprecations](https://github.com/permitio/permit-python#deprecations) in the README). To
+    fail on permit's flat methods only, use `-W "error:permit.api.:DeprecationWarning"`.
+
 - **To silence them** while you migrate, add filters for the messages:
 
-  ```ini
-  # pytest.ini
-  [pytest]
-  filterwarnings =
-      ignore:permit\.api\.\w+\(\) is deprecated:DeprecationWarning
-      ignore:Support for pydantic 1:DeprecationWarning
-  ```
+    ```ini
+    # pytest.ini
+    [pytest]
+    filterwarnings =
+        ignore:permit\.api\.\w+\(\) is deprecated:DeprecationWarning
+        ignore:Support for pydantic 1:DeprecationWarning
+        ignore:PermitException is deprecated:DeprecationWarning
+        ignore:log\.log_as_json:DeprecationWarning
+    ```
 
-  In code: `warnings.filterwarnings("ignore", message=r"permit\.api\.\w+\(\) is deprecated", category=DeprecationWarning)`.
+    In code: `warnings.filterwarnings("ignore", message=r"permit\.api\.\w+\(\) is deprecated", category=DeprecationWarning)`.
 
 ## Other fixes you may notice
 
@@ -509,6 +591,16 @@ messages can differ from 2.x:
   `/facts/bulk/tenants`; 2.x sent them to its users endpoint.
 - `resource_instances.list(detailed_key=...)` works; 2.x raised `TypeError` on the boolean.
 - The `tests` package is no longer installed into your site-packages next to `permit`.
+- From 3.1.0, a `pdp` or `api_url` that holds an `@`, as a URL with a user name or password
+  does, or that does not parse as a URL, makes every request to it raise `ValueError` before
+  anything is sent. The message names the setting and never shows the URL. Before, aiohttp
+  raised a `ValueError` of its own for a well-formed `http` or `https` URL with a user name or
+  password. Some of the other forms raised `PermitConnectionError`: the decision queries
+  (`check()`, `bulk_check()` and the others) for a URL that does not parse, and every request
+  for a URL with credentials whose scheme is not `http` or `https`. Where your code catches
+  `PermitConnectionError` for a misconfigured `pdp` or `api_url`, catch `ValueError` too, or
+  fix the setting (see
+  [Server URLs](https://github.com/permitio/permit-python#server-urls) in the README).
 
 ## Staying on 2.x for now
 
@@ -541,11 +633,12 @@ needs Python 3.9, because its aiohttp floor does; on 3.8, pip installs an older 
 
 ## Migrate with an AI agent
 
-The [`permit-python-3-migration`](skills/permit-python-3-migration/) skill walks an AI agent, such
-as Claude Code, through this guide: it checks your Python version and stops before editing
-anything if the project still allows or runs on 3.8 or 3.9, scans the project, updates the
-dependencies, applies the mechanical edits, brings every judgement call to you, and runs your
-tests, type checker and linter.
+The
+[`permit-python-3-migration`](https://github.com/permitio/permit-python/tree/main/skills/permit-python-3-migration)
+skill walks an AI agent, such as Claude Code, through this guide: it checks your Python version
+and stops before editing anything if the project still allows or runs on 3.8 or 3.9, scans the
+project, updates the dependencies, applies the mechanical edits, brings every judgement call to
+you, and runs your tests, type checker and linter.
 
 To install it:
 

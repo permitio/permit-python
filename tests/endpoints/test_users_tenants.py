@@ -194,9 +194,12 @@ async def test_users_tenants(permit: Permit) -> None:
     tenant2_users = await permit.api.tenants.list_tenant_users(TENANT_2.key)
     assert len(tenant2_users.data) == 2
     await permit.api.tenants.delete_tenant_user(TENANT_2.key, USER_A.key)
+    # The API removed user A's role and membership in tenant 2. User A still holds a role in
+    # tenant 1, so the API keeps the user there.
     tenant2_users = await permit.api.tenants.list_tenant_users(TENANT_2.key)
-    # Still 2, not 1: the API keeps listing a user removed with delete_tenant_user.
-    assert len(tenant2_users.data) == 2
+    assert [user.key for user in tenant2_users.data] == [USER_C.key]
+    tenant1_users = await permit.api.tenants.list_tenant_users(TENANT_1.key)
+    assert {user.key for user in tenant1_users.data} == {USER_A.key, USER_B.key}
 
     # list role assignments
     role_assignments = await permit.api.role_assignments.list()

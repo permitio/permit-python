@@ -1,6 +1,6 @@
 # copied from fastapi.encoders
 import dataclasses
-import datetime
+import datetime as dt
 from collections import defaultdict, deque
 from collections.abc import Callable
 from decimal import Decimal
@@ -62,7 +62,7 @@ def _model_dump(model: BaseModel, mode: Literal["json", "python"] = "json", **kw
     return model.dict(**kwargs)
 
 
-def isoformat(o: datetime.date | datetime.time) -> str:
+def isoformat(o: dt.date | dt.time) -> str:
     """Encode a date or time in ISO 8601 format."""
     return o.isoformat()
 
@@ -75,15 +75,19 @@ def decimal_encoder(dec_value: Decimal) -> int | float:
     results in failed round-tripping between encode and parse.
     Our Id type is a prime example of this.
 
-    >>> decimal_encoder(Decimal("1.0"))
-    1.0
-
-    >>> decimal_encoder(Decimal("1"))
-    1
-
     Raises:
         TypeError: If ``dec_value`` is NaN or infinite. JSON has no such values, so
             encoding one would send the API an invalid request body.
+
+    Examples:
+        ```pycon
+        >>> decimal_encoder(Decimal("1.0"))
+        1.0
+
+        >>> decimal_encoder(Decimal("1"))
+        1
+
+        ```
     """
     exponent = dec_value.as_tuple().exponent
     if not isinstance(exponent, int):
@@ -99,10 +103,10 @@ IncEx = Union[Set[int], Set[str], Dict[int, Any], Dict[str, Any]]  # noqa: UP006
 ENCODERS_BY_TYPE: dict[type[Any], Callable[[Any], Any]] = {
     bytes: lambda o: o.decode(),
     Color: str,
-    datetime.date: isoformat,
-    datetime.datetime: isoformat,
-    datetime.time: isoformat,
-    datetime.timedelta: lambda td: td.total_seconds(),
+    dt.date: isoformat,
+    dt.datetime: isoformat,
+    dt.time: isoformat,
+    dt.timedelta: lambda td: td.total_seconds(),
     Decimal: decimal_encoder,
     Enum: lambda o: o.value,
     frozenset: list,

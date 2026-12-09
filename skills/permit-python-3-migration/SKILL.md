@@ -39,6 +39,9 @@ on 3.8/3.9 quietly keeps 2.x. Edit nothing. List the C1 sites, explain
 only when the user confirms that every place the project runs is on Python 3.10 or later and
 that the C1 pins may be raised.
 
+On Python 3.10, pip installs permit 3.0.1: 3.1.0 and later require Python 3.11. Tell the user,
+and continue.
+
 If permit is already 3.x, skip to step 4 to clear what the scan still reports (usually D1 and D2).
 
 ## 2. Read the scan
@@ -58,6 +61,8 @@ it finds; 2 means a usage error. Group the findings by ID and read those entries
   it (`uv tree --invert --package NAME`, `pipdeptree -r -p NAME`); declare it only if nothing
   does.
 - Raise the pins C3 reports to the new floors.
+- Note the project's loguru version (its lock file or `pip show loguru`) before regenerating
+  and again after: if it moved from below 0.8.0, step 7 reports it.
 - Regenerate lock files with the project's tool (`uv lock`, `poetry lock`, `pipenv lock`,
   `pip-compile`), install, and check that `python -c "import permit"` works. A requirements file
   compiled by `pip-compile` or `uv pip compile` is a lock too: regenerate it with the command in
@@ -99,12 +104,20 @@ The cases that need a decision most:
    not trace, such as a client passed in from another module:
 
    ```bash
-   python -m pytest -W error::DeprecationWarning -W "ignore:Use PermitError instead:DeprecationWarning"
+   python -m pytest -W error::DeprecationWarning
    ```
 
-   For unittest, pass the same `-W` options to `python -m unittest`. The second filter is
-   required: `import permit` warns because `PermitConnectionError` subclasses the deprecated
-   `PermitException`, and without the filter every module that imports permit fails to load.
+   For unittest, pass the same `-W` option to `python -m unittest`. A line that imports
+   `PermitException`, or reads it from `permit` or `permit.exceptions`, fails too when it runs:
+   catch `PermitConnectionError` instead. So does pickling or unpickling an instance of
+   `PermitException` itself, which before Python 3.14 `pickle.dumps` reports as a
+   `PicklingError` ("attribute lookup PermitException on permit.exceptions failed"): create
+   `PermitConnectionError` instead. So does a star import of either module, which binds
+   `PermitException` and warns once even where the code never uses it: import the names the
+   code uses instead. So does a line that creates a client whose `log` settings set `json`,
+   which has no effect: remove the setting. If the project resolved
+   permit 3.0.0, `import permit` itself warns ("Use PermitError instead") and every module that
+   imports permit fails to load: add `-W "ignore:Use PermitError instead:DeprecationWarning"`.
    If other libraries' warnings fail the run, use
    `-W "error:permit.api.:DeprecationWarning"`, which fails only on the flat `permit.api`
    methods. On pydantic 1 also add `-W "ignore:Support for pydantic 1:DeprecationWarning"`
@@ -119,6 +132,8 @@ requests changed, not the behaviour) in `references/changes.md`.
 
 - **Changed:** files and edits, grouped by change ID.
 - **Needs a human decision:** remaining NEEDS-REVIEW items, each with a recommendation.
+- **loguru 0.8.0:** if loguru moved from below 0.8.0, what changes in the project's logs and
+  how to keep the old format (C3 in `references/changes.md`, Report).
 - **Verified:** each command run (tests, type checker, linter, deprecation run, final scan) and
   its result. Say what could not be run and why.
 

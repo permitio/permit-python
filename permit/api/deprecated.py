@@ -25,6 +25,7 @@ from permit.api.tenants import TenantsApi
 from permit.api.users import UsersApi
 from permit.config import PermitConfig
 from permit.utils.deprecation import deprecated
+from permit.utils.path_segments import path_segment
 
 
 def _removal_notice(method: str, replacement: str) -> str:
@@ -137,6 +138,8 @@ class DeprecatedApi(BasePermitApi):
         self, user_key: str, role_key: str, tenant_key: str
     ) -> RoleAssignmentRead:
         """Deprecated: use `permit.api.users.assign_role()` instead."""
+        # users.assign_role() encodes the key, but its ValueError would name assignment.user.
+        path_segment(user_key, name="user_key")
         return await self.__users.assign_role(
             RoleAssignmentCreate(user=user_key, role=role_key, tenant=tenant_key)
         )
@@ -144,6 +147,8 @@ class DeprecatedApi(BasePermitApi):
     @deprecated(_removal_notice("unassign_role", "permit.api.users.unassign_role"))
     async def unassign_role(self, user_key: str, role_key: str, tenant_key: str) -> None:
         """Deprecated: use `permit.api.users.unassign_role()` instead."""
+        # users.unassign_role() encodes the key, but its ValueError would name unassignment.user.
+        path_segment(user_key, name="user_key")
         return await self.__users.unassign_role(
             RoleAssignmentRemove(user=user_key, role=role_key, tenant=tenant_key)
         )

@@ -1,14 +1,26 @@
+import asyncio
+import inspect
 import json
+import time
 import uuid
-from typing import Any, NamedTuple
+from collections.abc import Awaitable, Callable
+from operator import attrgetter
+from typing import Any, NamedTuple, TypeVar
 
 import pytest
 from loguru import logger
 from werkzeug import Request
 
+from permit import Permit
 from permit.api.context import ApiContext
 from permit.config import PermitConfig
-from permit.exceptions import PermitApiError
+from permit.exceptions import (
+    PermitAlreadyExistsError,
+    PermitApiDetailedError,
+    PermitApiError,
+    PermitNotFoundError,
+)
+from permit.sync import Permit as SyncPermit
 
 # --- offline tests ------------------------------------------------------------
 #
@@ -58,7 +70,90 @@ def sent(request: Request) -> dict[str, Any]:
     }
 
 
+def chained_exceptions(error: BaseException) -> list[BaseException]:
+    """Every exception reachable from `error` through `__cause__` and `__context__`."""
+    found: list[BaseException] = []
+    pending: list[BaseException | None] = [error]
+    while pending:
+        current = pending.pop()
+        if current is not None and not any(current is seen for seen in found):
+            found.append(current)
+            pending += [current.__cause__, current.__context__]
+    return found
+
+
+# --- offline wire tests of a permit.api method --------------------------------
+#
+# A wire test calls a method through the async and the blocking client, each closed once
+# the call returns, and checks the request, its headers, what the response parses into
+# and the error an API error response raises.
+
+# The headers the SDK sets. The wait-for-sync ones are listed so that sending one shows.
+HEADERS = ("Authorization", "Content-Type", "X-Wait-Timeout", "X-Timeout-Policy")
+# HEADERS on a request with a JSON body from a client of offline_config() that has no
+# facts sync timeout.
+JSON_HEADERS: dict[str, str | None] = {
+    "Authorization": "Bearer test-token",
+    "Content-Type": "application/json",
+    "X-Wait-Timeout": None,
+    "X-Timeout-Policy": None,
+}
+
+
+def sent_headers(request: Request) -> dict[str, str | None]:
+    """The value of each of ``HEADERS`` on ``request``, None for one it does not carry."""
+    return {name: request.headers.get(name) for name in HEADERS}
+
+
+async def _invoke_async(config: PermitConfig, target: Call) -> object:
+    async with Permit(config) as permit:
+        return await attrgetter(f"api.{target.path}")(permit)(*target.args, **target.kwargs)
+
+
+def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
+    """Call ``permit.api.<target.path>`` on a new async or blocking client, then close it.
+
+    ``flavour`` is "async" for ``permit.Permit`` or "sync" for ``permit.sync.Permit``.
+    """
+    if flavour == "async":
+        return asyncio.run(_invoke_async(config, target))
+    with SyncPermit(config) as permit:
+        result = attrgetter(f"api.{target.path}")(permit)(*target.args, **target.kwargs)
+    assert not inspect.isawaitable(result)
+    return result
+
+
+class ApiError(NamedTuple):
+    """An error status, the API's JSON body with it, and the error the SDK raises for it."""
+
+    status: int
+    body: dict[str, Any]
+    raises: type[PermitApiError]
+
+
+def error_details(error_code: str, title: str) -> dict[str, Any]:
+    """The body the API sends with an error status other than 422: its ``ErrorDetails``."""
+    return {
+        "id": "6a1b2c3d0000400080000000000000ee",
+        "title": title,
+        "error_code": error_code,
+        "message": f"{title}.",
+        "support_link": "https://docs.permit.io/errors",
+    }
+
+
+NOT_FOUND = ApiError(404, error_details("NOT_FOUND", "Not found"), PermitNotFoundError)
+DUPLICATE = ApiError(
+    409, error_details("DUPLICATE_ENTITY", "Already exists"), PermitAlreadyExistsError
+)
+FORBIDDEN = ApiError(403, error_details("FORBIDDEN_ACCESS", "Forbidden"), PermitApiDetailedError)
+
+
 # --- end-to-end tests ---------------------------------------------------------
+
+# The hosted cloud PDP. conftest.py's fixtures can default to it, and the e2e tests that
+# run only on it, or never on it, compare the PDP address they are given with it.
+CLOUD_PDP_URL = "https://cloudpdp.api.permit.io"
 
 
 def handle_api_error(error: PermitApiError, message: str) -> None:
@@ -97,6 +192,55 @@ def handle_cleanup_error(error: PermitApiError, message: str) -> None:
         )
         return
     handle_api_error(error, message)
+
+
+async def delete_quietly(delete: Callable[[], Awaitable[None]], description: str) -> None:
+    """Delete one object at teardown. A 404 means it is already gone, which is the goal."""
+    try:
+        await delete()
+    except PermitApiError as error:
+        handle_cleanup_error(error, f"could not delete {description}")
+
+
+def delete_quietly_blocking(delete: Callable[[], None], description: str) -> None:
+    """Delete one object at teardown through the blocking client, as ``delete_quietly``."""
+    try:
+        delete()
+    except PermitApiError as error:
+        handle_cleanup_error(error, f"could not delete {description}")
+
+
+async def delete_and_check_gone(
+    delete: Callable[[], Awaitable[None]], get: Callable[[], Awaitable[object]], description: str
+) -> None:
+    """Delete one object at teardown, as ``delete_quietly``, then check ``get`` answers 404."""
+    await delete_quietly(delete, description)
+    with pytest.raises(PermitApiError) as exc_info:
+        await get()
+    assert exc_info.value.status_code == 404, f"{description} still exists after cleanup"
+
+
+T = TypeVar("T")
+
+
+async def poll_for(
+    fetch: Callable[[], Awaitable[T]],
+    expected: T,
+    *,
+    timeout: float,  # noqa: ASYNC109 - a polling deadline: past it, return the last answer
+    interval: float,
+) -> T:
+    """Poll ``fetch`` every ``interval`` seconds until it returns ``expected``.
+
+    It stops after ``timeout`` seconds. The last answer is returned either way, so the
+    caller's assertion reports the value it got.
+    """
+    deadline = time.monotonic() + timeout
+    answer = await fetch()
+    while answer != expected and time.monotonic() < deadline:
+        await asyncio.sleep(interval)
+        answer = await fetch()
+    return answer
 
 
 def unique_key(prefix: str) -> str:

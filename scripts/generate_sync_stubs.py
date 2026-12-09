@@ -5,10 +5,17 @@ subclasses of the async classes whose ``SyncClass`` metaclass swaps every public
 coroutine method for a blocking wrapper when the class is created. Type checkers cannot
 follow that and would type every blocking call as returning a coroutine. The stub
 declares each converted method as a plain ``def`` with the async method's signature and
-docstring, and the runtime modules import it under ``TYPE_CHECKING``.
+docstring, and the runtime modules import it under ``TYPE_CHECKING``. The docstrings'
+```python examples lose the ``await`` before each call of a blocking method, since the
+blocking client returns the result itself.
 
 A stub class subclasses the async class's bases rather than the async class itself,
 because a ``def`` overriding an ``async def`` is an incompatible override.
+
+A stub's annotations are not evaluated where they stand, as a module's are: a type checker
+reads every one of them in the scope of the whole class. So a builtin that names one of the
+class's methods, such as ``list`` in a class with a ``list`` method, is written
+``builtins.list`` in each annotation of that class.
 
 Run ``uv run python scripts/generate_sync_stubs.py`` after changing an async class. uv sync
 installs this checkout's permit in editable mode, so the script reads the classes in the
@@ -18,6 +25,7 @@ committed stub differs from what this script generates.
 
 import ast
 import builtins
+import copy
 import importlib
 import importlib.util
 import inspect
@@ -25,6 +33,9 @@ import pkgutil
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import TypeGuard
+
+from typing_extensions import override
 
 import permit
 from permit.utils.sync import SYNC_WRAPPER_MARKER, SyncClass, iscoroutine_func
@@ -210,10 +221,105 @@ def signature_lines(head: str, params: list[str], tail: str, indent: str) -> lis
     return [f"{indent}{head}(", *(f"{inner}{param}," for param in params), f"{indent}){tail}"]
 
 
+def called_name(node: ast.expr) -> str | None:
+    """The last name of what a call expression calls (``check`` in ``permit.check(...)``)."""
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    return None
+
+
+def unawaited(lines: list[str], blocking: set[str], owner: str) -> list[str]:
+    """An example's lines with ``await`` dropped before each call of a ``blocking`` method.
+
+    Raises:
+        StubError: If the example is not valid Python, uses async syntax, or awaits
+            anything but a call of a ``blocking`` method: dropping ``await`` would not make
+            those blocking code.
+    """
+    margin = min((len(line) - len(line.lstrip()) for line in lines if line.strip()), default=0)
+    # ast reports columns in UTF-8 bytes, so the lines are edited as bytes.
+    code = [line[margin:].encode() for line in lines]
+    try:
+        tree = ast.parse(b"\n".join(code))
+    except SyntaxError as error:
+        msg = (
+            f"docstring of {owner}: an example is not valid Python "
+            f"({error.msg}, line {error.lineno} of the example)"
+        )
+        raise StubError(msg) from error
+    awaits: list[ast.Await] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.AsyncFunctionDef, ast.AsyncFor, ast.AsyncWith)) or (
+            isinstance(node, ast.comprehension) and node.is_async
+        ):
+            msg = (
+                f"docstring of {owner}: an example uses async syntax, which the blocking "
+                "class has no form of; write the example without it"
+            )
+            raise StubError(msg)
+        if isinstance(node, ast.Await):
+            if called_name(node.value) not in blocking:
+                msg = (
+                    f"docstring of {owner}: an example awaits `{ast.unparse(node.value)}`, "
+                    "which is not a call of a method the class makes blocking; dropping "
+                    "`await` would not make it blocking code"
+                )
+                raise StubError(msg)
+            awaits.append(node)
+    edited = list(lines)
+    # Right to left, so dropping one await leaves the columns of the others on its line valid.
+    for node in sorted(awaits, key=lambda n: (n.lineno, n.col_offset), reverse=True):
+        row = node.lineno - 1
+        before, after = code[row][: node.col_offset], code[row][node.col_offset + len("await") :]
+        code[row] = before + after.lstrip(b" \t")
+        edited[row] = lines[row][:margin] + code[row].decode()
+    return edited
+
+
+def blocking_examples(docstring: str, blocking: set[str], owner: str) -> str:
+    """``docstring`` with ``await`` dropped from the blocking calls in its ```python examples.
+
+    A blocking class's methods return their results, so an example copied from the async
+    method would otherwise await a plain value. ``owner`` names the docstring in errors.
+
+    Raises:
+        StubError: If a ```python example has no closing fence, or ``unawaited`` cannot
+            make it blocking code.
+    """
+    converted: list[str] = []
+    example: list[str] | None = None
+    for line in docstring.split("\n"):
+        if example is None:
+            converted.append(line)
+            if line.strip() == "```python":
+                example = []
+        elif line.strip() == "```":
+            converted.extend(unawaited(example, blocking, owner))
+            converted.append(line)
+            example = None
+        else:
+            example.append(line)
+    if example is not None:
+        msg = f"docstring of {owner}: a ```python example has no closing fence"
+        raise StubError(msg)
+    return "\n".join(converted)
+
+
 def docstring_lines(
-    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, source: str, indent: str
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+    source: str,
+    indent: str,
+    blocking: set[str],
 ) -> list[str]:
-    """``node``'s docstring as its source spells it, re-indented for the stub, if it has one."""
+    """``node``'s docstring as its source spells it, re-indented for the stub, if it has one.
+
+    Its ```python examples are made blocking code for a class whose ``blocking`` methods
+    return their results (see ``blocking_examples``).
+    """
     if ast.get_docstring(node, clean=False) is None:
         return []
     expr = node.body[0]
@@ -228,7 +334,7 @@ def docstring_lines(
     last_line = source.splitlines()[expr.end_lineno - 1].encode()
     trailing = last_line[expr.end_col_offset :].decode().strip()
     comment = f"  {trailing}" if trailing.startswith("#") else ""
-    return [indent + segment + comment]
+    return [indent + blocking_examples(segment, blocking, node.name) + comment]
 
 
 def decorator_name(node: ast.expr) -> str:
@@ -237,7 +343,9 @@ def decorator_name(node: ast.expr) -> str:
     return ast.unparse(target)
 
 
-def function_lines(node: ast.FunctionDef | ast.AsyncFunctionDef, source: str) -> list[str]:
+def function_lines(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, source: str, blocking: set[str]
+) -> list[str]:
     """A method as a blocking stub ``def``: its typing decorators, signature and docstring."""
     lines = []
     for decorator in node.decorator_list:
@@ -249,7 +357,7 @@ def function_lines(node: ast.FunctionDef | ast.AsyncFunctionDef, source: str) ->
             raise StubError(msg)
     tail = f" -> {ast.unparse(node.returns)}:" if node.returns is not None else ":"
     body_indent = INDENT * 2
-    docstring = docstring_lines(node, source, body_indent)
+    docstring = docstring_lines(node, source, body_indent, blocking)
     if not docstring:
         tail += " ..."
     lines.extend(signature_lines(f"def {node.name}", parameters(node.args), tail, INDENT))
@@ -257,8 +365,8 @@ def function_lines(node: ast.FunctionDef | ast.AsyncFunctionDef, source: str) ->
     return lines
 
 
-def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
-    """The annotations and typing decorators of a method, whose names the stub must import."""
+def signature_annotations(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """The annotations of a method's parameters and of its return value."""
     args = node.args
     every_arg = (
         args.posonlyargs + args.args + args.kwonlyargs + [a for a in (args.vararg, args.kwarg) if a]
@@ -266,6 +374,12 @@ def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.e
     nodes = [arg.annotation for arg in every_arg if arg.annotation is not None]
     if node.returns is not None:
         nodes.append(node.returns)
+    return nodes
+
+
+def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """The annotations and typing decorators of a method, whose names the stub must import."""
+    nodes = signature_annotations(node)
     nodes.extend(
         decorator
         for decorator in node.decorator_list
@@ -273,6 +387,64 @@ def annotation_nodes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.e
         or decorator_name(decorator).endswith(".setter")
     )
     return nodes
+
+
+def declared_in_stub(member: ast.stmt) -> TypeGuard[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Whether a statement of an async class's body is a method its stub class declares."""
+    return isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+        not member.name.startswith("_") or member.name == "__init__"
+    )
+
+
+def shadowed_builtins(
+    async_cls: type, tree: ast.Module, members: list[ast.FunctionDef | ast.AsyncFunctionDef]
+) -> set[str]:
+    """The builtins the stub class's annotations name that are also names of its methods.
+
+    Raises:
+        StubError: If an annotation names a method of the class that is not a builtin:
+            the stub could not refer to what the annotation means.
+    """
+    member_names = {member.name for member in members}
+    annotations = [node for member in members for node in signature_annotations(member)]
+    shadowed = referenced_names(annotations) & member_names
+    for name in sorted(shadowed):
+        if resolve(async_cls.__module__, tree, name) is not None:
+            msg = (
+                f"{async_cls.__name__}: the annotation name {name!r} is also one of its "
+                "methods, which hides it in the stub; teach the generator to qualify it"
+            )
+            raise StubError(msg)
+    return shadowed
+
+
+class BuiltinsQualifier(ast.NodeTransformer):
+    """Rewrites each bare name in ``names`` as ``builtins.<name>``."""
+
+    def __init__(self, names: set[str]) -> None:
+        self.names = names
+
+    @override
+    def visit_Name(self, node: ast.Name) -> ast.expr:
+        if node.id not in self.names:
+            return node
+        attribute = ast.Attribute(ast.Name("builtins", ast.Load()), node.id, ast.Load())
+        return ast.copy_location(attribute, node)
+
+
+def builtins_qualified(
+    member: ast.FunctionDef | ast.AsyncFunctionDef, names: set[str]
+) -> ast.FunctionDef | ast.AsyncFunctionDef:
+    """A copy of ``member`` whose annotations spell each of ``names`` ``builtins.<name>``."""
+    qualified = copy.deepcopy(member)
+    qualifier = BuiltinsQualifier(names)
+    args = qualified.args
+    for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
+        if arg is not None and arg.annotation is not None:
+            arg.annotation = qualifier.visit(arg.annotation)
+    if qualified.returns is not None:
+        qualified.returns = qualifier.visit(qualified.returns)
+    return qualified
 
 
 def referenced_names(nodes: list[ast.expr]) -> set[str]:
@@ -331,13 +503,18 @@ def resolve(module_name: str, tree: ast.Module, name: str) -> tuple[str, str | N
     raise StubError(msg)
 
 
-def member_sort_key(name: str) -> tuple[int, str]:
-    """The order isort's order-by-type uses: constants, then classes, then everything else."""
+def member_sort_key(name: str) -> tuple[int, str, str]:
+    """The order isort's order-by-type uses: constants, then classes, then everything else.
+
+    Within each group ruff compares names case-insensitively, so ``PaginatedResultUserRead``
+    comes before ``PDPDataRefreshResponse``; the name as written breaks a tie.
+    """
+    folded = name.lower()
     if name.isupper() and len(name) > 1:
-        return 0, name
+        return 0, folded, name
     if name[0].isupper():
-        return 1, name
-    return 2, name
+        return 1, folded, name
+    return 2, folded, name
 
 
 def import_block(imports: dict[str, set[str | None]]) -> str:
@@ -393,14 +570,13 @@ def class_lines(sync_cls: type, imports: dict[str, set[str | None]]) -> list[str
     source, tree = module_tree(async_cls.__module__)
     node = class_node(tree, async_cls.__name__)
     converted = converted_names(sync_cls)
+    shadowed = shadowed_builtins(async_cls, tree, [m for m in node.body if declared_in_stub(m)])
     emitted: set[str] = set()
-    body: list[str] = docstring_lines(node, source, INDENT)
+    body: list[str] = docstring_lines(node, source, INDENT, converted)
     annotations: list[ast.expr] = []
     for member in node.body:
-        if isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if member.name.startswith("_") and member.name != "__init__":
-                continue
-            body.extend(function_lines(member, source))
+        if declared_in_stub(member):
+            body.extend(function_lines(builtins_qualified(member, shadowed), source, converted))
             annotations.extend(annotation_nodes(member))
             emitted.add(member.name)
         elif isinstance(member, (ast.Assign, ast.AnnAssign)):
@@ -421,6 +597,8 @@ def class_lines(sync_cls: type, imports: dict[str, set[str | None]]) -> list[str
         raise StubError(msg)
 
     bases = record_imports(async_cls, tree, annotations, imports)
+    if shadowed:
+        imports["builtins"].add(None)
     head = (
         f"class {stub_name(sync_cls)}({', '.join(bases)}):"
         if bases

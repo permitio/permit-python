@@ -2,7 +2,8 @@ import asyncio
 import functools
 import os
 import random
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from contextlib import AsyncExitStack
 from typing import Any, ParamSpec, TypeVar
 
 import pytest
@@ -11,9 +12,14 @@ from pytest_httpserver import HTTPServer
 
 from permit import Permit, PermitConfig
 from permit.api.base import SimpleHttpClient
+from permit.config import LoggerConfig
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
-from tests.utils import offline_config
+from tests.utils import CLOUD_PDP_URL, offline_config
+
+# Records the requests the tests send, for the API coverage report. Inert unless a
+# record file is given (see that module).
+pytest_plugins = ("tests.api_coverage_recorder",)
 
 # pytest_httpserver's `httpserver` fixture binds a free port chosen by the OS,
 # so parallel runs on one machine cannot collide. Tests reach it through
@@ -42,9 +48,7 @@ MISSING_KEY = (
 @pytest.fixture
 def permit_config() -> PermitConfig:
     default_pdp_address = (
-        "https://cloudpdp.api.permit.io"
-        if os.getenv("CLOUD_PDP") == "true"
-        else "http://localhost:7766"
+        CLOUD_PDP_URL if os.getenv("CLOUD_PDP") == "true" else "http://localhost:7766"
     )
     default_api_address = (
         "https://api.permit.io" if os.getenv("API_TIER") == "prod" else "http://localhost:8000"
@@ -61,16 +65,46 @@ def permit_config() -> PermitConfig:
         token=token,
         pdp=pdp_address,
         api_url=api_url,
-        log={
-            "level": "debug",
-            "enable": True,
-        },
+        log=LoggerConfig(level="debug", enable=True),
     )
 
 
 @pytest.fixture
 def permit(permit_config: PermitConfig) -> Permit:
     return Permit(permit_config)
+
+
+@pytest.fixture
+async def teardown() -> AsyncIterator[AsyncExitStack]:
+    """The deletes a test and its fixtures register, run once the test ends.
+
+    Register each delete just before the create it undoes. Teardown then removes what the
+    test made, even when it fails part way, and sends no delete for an object it never got
+    as far as creating. Deletes run in reverse order of registration.
+    """
+    async with AsyncExitStack() as stack:
+        yield stack
+
+
+@pytest.fixture
+def container_pdp(permit_config: PermitConfig) -> None:
+    """Skip the test when the PDP the ``permit`` fixtures call is the hosted cloud PDP.
+
+    That PDP is the one PDP_URL names, or with PDP_URL unset and CLOUD_PDP=true, the cloud
+    PDP. The CI jobs that run these tests start a container PDP and point PDP_URL at it.
+
+    For the tests of what only a container PDP serves: ``check_url``, the routes of
+    ``permit.pdp_api``, and the ``/facts`` routes that ``proxy_facts_via_pdp`` sends facts
+    to, for which the cloud PDP answers 404, and ABAC decisions, which the cloud PDP does not
+    evaluate. The tenant membership tests use it too: they pin the container PDP's answer to
+    ``get_user_tenants``, and ``tests/test_cloud_pdp_e2e.py`` checks the cloud PDP's.
+    """
+    if permit_config.pdp.startswith(CLOUD_PDP_URL):
+        pytest.skip(
+            f"container-PDP-only test: the PDP in use is the cloud PDP ({permit_config.pdp}), "
+            "and this test checks what a container PDP answers. "
+            "Point PDP_URL at a container PDP."
+        )
 
 
 @pytest.fixture
@@ -81,7 +115,7 @@ def sync_permit(permit_config: PermitConfig) -> SyncPermit:
 @pytest.fixture
 def permit_config_cloud() -> PermitConfig:
     token = os.getenv("PDP_API_KEY", "")
-    pdp_address = os.getenv("PDP_URL", "https://cloudpdp.api.permit.io")
+    pdp_address = os.getenv("PDP_URL", CLOUD_PDP_URL)
     api_url = os.getenv("PDP_CONTROL_PLANE", "https://api.permit.io")
 
     if not token:
@@ -91,10 +125,7 @@ def permit_config_cloud() -> PermitConfig:
         token=token,
         pdp=pdp_address,
         api_url=api_url,
-        log={
-            "level": "debug",
-            "enable": True,
-        },
+        log=LoggerConfig(level="debug", enable=True),
     )
 
 

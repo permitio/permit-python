@@ -11,7 +11,7 @@ from permit.api.models import (
     ProjectCreate,
     ProjectRead,
 )
-from permit.config import PermitConfig
+from permit.config import LoggerConfig, PermitConfig
 from permit.exceptions import PermitApiError, PermitConnectionError, PermitContextError
 from tests.utils import handle_api_error
 
@@ -46,10 +46,7 @@ def permit_with_org_level_api_key() -> Permit:
             token=token,
             pdp=pdp_address,
             api_url=api_url,
-            log={
-                "level": "debug",
-                "enable": True,
-            },
+            log=LoggerConfig(level="debug", enable=True),
         )
     )
 
@@ -65,10 +62,7 @@ def permit_with_project_level_api_key() -> Permit:
             token=token,
             pdp=pdp_address,
             api_url=api_url,
-            log={
-                "level": "debug",
-                "enable": True,
-            },
+            log=LoggerConfig(level="debug", enable=True),
         )
     )
 

@@ -13,7 +13,7 @@ import pytest
 from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 
-from permit.config import PermitConfig
+from permit.config import LoggerConfig, PermitConfig
 from permit.enforcement.enforcer import Enforcer
 from permit.enforcement.interfaces import AuthorizedUsersResult, UserInput
 
@@ -30,7 +30,7 @@ def enforcer(pdp_url: str) -> Enforcer:
             token="offline-test-token",
             pdp=pdp_url,
             api_url="http://localhost:1",
-            log={"level": "debug", "enable": False},
+            log=LoggerConfig(level="debug", enable=False),
         )
     )
 

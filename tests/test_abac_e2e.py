@@ -2,6 +2,7 @@ import asyncio
 import functools
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from typing import Any, Final, Protocol, TypeVar
 
 import pytest
@@ -20,7 +21,7 @@ from permit.api.models import (
     UserCreate,
 )
 from permit.exceptions import PermitApiError, PermitConnectionError
-from tests.utils import handle_api_error, handle_cleanup_error, unique_key
+from tests.utils import delete_and_check_gone, delete_quietly, handle_api_error, unique_key
 
 pytestmark = pytest.mark.e2e
 
@@ -30,9 +31,15 @@ def print_break() -> None:
 
 
 PER_PAGE: Final[int] = 100
-# RBAC decisions land in the PDP within seconds; an ABAC condition set has to be
-# compiled into policy first, which takes appreciably longer.
-RBAC_PROPAGATION_TIMEOUT: Final[float] = 30.0
+# RBAC grants usually reach the PDP within seconds. This is the suite's first
+# decision test, though: in CI it runs right after the endpoint tests' burst of
+# writes, against a PDP that started moments before, and there a new role's
+# permissions have taken more than 30s to arrive. An ABAC condition set has to be
+# compiled into policy first, and that policy sent to the PDP, which takes longer
+# still. Each poll returns as soon as the PDP answers as expected, so the generous
+# bounds cost nothing on a healthy run.
+RBAC_PROPAGATION_TIMEOUT: Final[float] = 120.0
+ABAC_PROPAGATION_TIMEOUT: Final[float] = 300.0
 PROPAGATION_INTERVAL: Final[float] = 1.0
 
 
@@ -46,10 +53,15 @@ def unique_ident(prefix: str) -> str:
     return unique_key(prefix).replace("-", "_")
 
 
+def abac_user(user: UserCreate) -> dict[str, Any]:
+    """The user as the ABAC checks send it: its key, with its attributes inline."""
+    return {"key": user.key, "attributes": user.attributes}
+
+
 async def wait_until(
     condition: Callable[[], Awaitable[bool]],
     description: str,
-    timeout: float,
+    timeout: float,  # noqa: ASYNC109 - a polling deadline: past it, fail with `description`
     interval: float = PROPAGATION_INTERVAL,
 ) -> None:
     """Poll ``condition`` until it is true, or fail the test.
@@ -94,27 +106,10 @@ async def find_by_key(
         page += 1
 
 
-async def cleanup_step(action: Callable[[], Awaitable[Any]], description: str) -> None:
-    """Run one teardown step, tolerating an object that is already gone."""
-    try:
-        await action()
-    except PermitApiError as error:
-        handle_cleanup_error(error, f"Got API Error during cleanup of {description}")
-    except PermitConnectionError:
-        raise
-    except Exception as error:
-        logger.error(f"Got error during cleanup of {description}: {error}")
-        pytest.fail(f"Got error during cleanup of {description}: {error}")
-
-
-async def assert_gone(get: Callable[[str], Awaitable[Any]], key: str, description: str) -> None:
-    """Assert the object this test created is really gone after teardown."""
-    with pytest.raises(PermitApiError) as exc_info:
-        await get(key)
-    assert exc_info.value.status_code == 404, f"{description} '{key}' still exists after cleanup"
-
-
-async def test_abac_e2e(permit: Permit) -> None:
+# The cloud PDP does not evaluate ABAC policies: it denies what a condition set
+# rule grants, so the decision checks below need a PDP container.
+@pytest.mark.usefixtures("container_pdp")
+async def test_abac_e2e(permit: Permit, teardown: AsyncExitStack) -> None:
     logger.info("initial setup of objects")
     # Every key is unique to this run: the e2e suite shares a single environment,
     # so fixed keys ("document", "admin", "viewer", "tesla") are objects other
@@ -170,6 +165,12 @@ async def test_abac_e2e(permit: Permit) -> None:
     created_roles = [admin, viewer]
     sign_permission = f"{resource_key}:sign"
     try:
+        teardown.push_async_callback(
+            delete_and_check_gone,
+            functools.partial(permit.api.resources.delete, resource_key),
+            functools.partial(permit.api.resources.get, resource_key),
+            f"resource '{resource_key}'",
+        )
         document = await permit.api.resources.create(
             {
                 "key": resource_key,
@@ -224,12 +225,23 @@ async def test_abac_e2e(permit: Permit) -> None:
         assert listed_document.urn == document.urn
 
         # create the user attribute this test's condition set reads
+        teardown.push_async_callback(
+            delete_quietly,
+            functools.partial(permit.api.resource_attributes.delete, "__user", age_attribute),
+            f"user attribute '{age_attribute}'",
+        )
         await permit.api.resource_attributes.create(
             "__user", ResourceAttributeCreate(key=age_attribute, type=AttributeType.number)
         )
 
         # create tenants
         for tenant_data in created_tenants:
+            teardown.push_async_callback(
+                delete_and_check_gone,
+                functools.partial(permit.api.tenants.delete, tenant_data.key),
+                functools.partial(permit.api.tenants.get, tenant_data.key),
+                f"tenant '{tenant_data.key}'",
+            )
             tenant = await permit.api.tenants.create(tenant_data)
             assert tenant is not None
             assert tenant.key == tenant_data.key
@@ -238,6 +250,12 @@ async def test_abac_e2e(permit: Permit) -> None:
 
         # create users
         for user_data in created_users:
+            teardown.push_async_callback(
+                delete_and_check_gone,
+                functools.partial(permit.api.users.delete, user_data.key),
+                functools.partial(permit.api.users.get, user_data.key),
+                f"user '{user_data.key}'",
+            )
             user = await permit.api.users.sync(user_data)
             assert user is not None
             assert user.key == user_data.key
@@ -250,6 +268,12 @@ async def test_abac_e2e(permit: Permit) -> None:
 
         # create role
         for role_data in created_roles:
+            teardown.push_async_callback(
+                delete_and_check_gone,
+                functools.partial(permit.api.roles.delete, role_data.key),
+                functools.partial(permit.api.roles.get, role_data.key),
+                f"role '{role_data.key}'",
+            )
             await permit.api.roles.create(role_data)
 
         # assign role to user in tenant
@@ -327,6 +351,12 @@ async def test_abac_e2e(permit: Permit) -> None:
 
         logger.info("creating condition sets")
         for condition_set_data in condition_sets:
+            teardown.push_async_callback(
+                delete_and_check_gone,
+                functools.partial(permit.api.condition_sets.delete, condition_set_data.key),
+                functools.partial(permit.api.condition_sets.get, condition_set_data.key),
+                f"condition set '{condition_set_data.key}'",
+            )
             condition_set = await permit.api.condition_sets.create(condition_set_data)
             assert condition_set.key == condition_set_data.key
             assert condition_set.type == condition_set_data.type
@@ -342,6 +372,18 @@ async def test_abac_e2e(permit: Permit) -> None:
             )
             assert listed_set.type == condition_set_data.type
 
+        teardown.push_async_callback(
+            delete_quietly,
+            functools.partial(
+                permit.api.condition_set_rules.delete,
+                ConditionSetRuleRemove(
+                    user_set=users_over_thirty.key,
+                    permission=sign_permission,
+                    resource_set=private_docs.key,
+                ),
+            ),
+            "condition set rule",
+        )
         await permit.api.condition_set_rules.create(
             ConditionSetRuleCreate(
                 user_set=users_over_thirty.key,
@@ -366,14 +408,35 @@ async def test_abac_e2e(permit: Permit) -> None:
 
         print_break()
 
-        # Everything above is asserted for real against the control plane, and
-        # the teardown below still runs. The decision assertions are pending
-        # PER-16209. Skipped rather than xfailed so it reports honestly instead
-        # of looking covered. pytest.Skipped derives from BaseException, so it
-        # escapes the `except Exception` below and the `finally` teardown runs.
-        pytest.skip(
-            "ABAC decision assertions are pending PER-16209; "
-            "the control-plane assertions above still run."
+        public_document = {
+            "type": resource_key,
+            "tenant": tesla.key,
+            "attributes": {"private": False},
+        }
+        private_document = {
+            "type": resource_key,
+            "tenant": tesla.key,
+            "attributes": {"private": True},
+        }
+
+        logger.info("waiting for the condition set rule to reach the PDP")
+        logger.info("testing that users over 30 can sign public documents")
+        await wait_until(
+            lambda: permit.check(abac_user(user_a), "sign", public_document),
+            f"the rule granting '{sign_permission}' to users over 30 to reach the PDP",
+            timeout=ABAC_PROPAGATION_TIMEOUT,
+        )
+
+        # The rule is in the PDP's policy from here on, so each deny below is the
+        # rule's answer, not a PDP that has yet to receive it.
+        logger.info("testing that users under 30 cannot sign public documents")
+        assert not await permit.check(abac_user(user_b), "sign", public_document), (
+            f"user '{user_b.key}' (under 30) may sign a public '{resource_key}'"
+        )
+
+        logger.info("testing that users over 30 cannot sign private documents")
+        assert not await permit.check(abac_user(user_a), "sign", private_document), (
+            f"user '{user_a.key}' (over 30) may sign a private '{resource_key}'"
         )
 
     except PermitApiError as error:
@@ -383,53 +446,3 @@ async def test_abac_e2e(permit: Permit) -> None:
     except Exception as error:
         logger.error(f"Got error: {error}")
         pytest.fail(f"Got error: {error}")
-    finally:
-        # cleanup: each object is torn down on its own, so one already-gone
-        # object does not leak the rest into the shared environment.
-        await cleanup_step(
-            lambda: permit.api.condition_set_rules.delete(
-                ConditionSetRuleRemove(
-                    user_set=users_over_thirty.key,
-                    permission=sign_permission,
-                    resource_set=private_docs.key,
-                )
-            ),
-            "condition set rule",
-        )
-        for role in created_roles:
-            await cleanup_step(
-                functools.partial(permit.api.roles.delete, role.key), f"role '{role.key}'"
-            )
-        for created_user in created_users:
-            await cleanup_step(
-                functools.partial(permit.api.users.delete, created_user.key),
-                f"user '{created_user.key}'",
-            )
-        for tenant_data in created_tenants:
-            await cleanup_step(
-                functools.partial(permit.api.tenants.delete, tenant_data.key),
-                f"tenant '{tenant_data.key}'",
-            )
-        for condition_set_data in condition_sets:
-            await cleanup_step(
-                functools.partial(permit.api.condition_sets.delete, condition_set_data.key),
-                f"condition set '{condition_set_data.key}'",
-            )
-        await cleanup_step(
-            lambda: permit.api.resources.delete(resource_key), f"resource '{resource_key}'"
-        )
-        await cleanup_step(
-            lambda: permit.api.resource_attributes.delete("__user", age_attribute),
-            f"user attribute '{age_attribute}'",
-        )
-        for role in created_roles:
-            await assert_gone(permit.api.roles.get, role.key, "role")
-        for created_user in created_users:
-            await assert_gone(permit.api.users.get, created_user.key, "user")
-        for tenant_data in created_tenants:
-            await assert_gone(permit.api.tenants.get, tenant_data.key, "tenant")
-        for condition_set_data in condition_sets:
-            await assert_gone(
-                permit.api.condition_sets.get, condition_set_data.key, "condition set"
-            )
-        await assert_gone(permit.api.resources.get, resource_key, "resource")

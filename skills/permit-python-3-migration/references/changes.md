@@ -17,7 +17,8 @@ the site to the user with the recommendation, and apply what they choose).
 - API: [A1](#a1-resource_relationslist-returns-a-page) · [A2](#a2-three-permitsyncpermit-methods-are-synchronous) ·
   [A3](#a3-removed-symbols) · [A4](#a4-audit-log-models-accept-what-the-api-returns) ·
   [A5](#a5-relationship-tuple-and-api-key-models-accept-what-the-api-returns) ·
-  [A6](#a6-other-names-no-longer-importable)
+  [A6](#a6-other-names-no-longer-importable) ·
+  [A7](#a7-permit-310-encodes-the-keys-and-ids-in-a-url-path)
 - Wire behaviour: [W1](#w1-an-explicit-none-is-sent-as-null) · [W2](#w2-usersassign_role-and-unassign_role-omit-unset-fields) ·
   [W3](#w3-elementslogin_as-sends-hyphenated-uuids) · [W4](#w4-a-3xx-response-raises) ·
   [W5](#w5-authorization-bearer) · [W6](#w6-the-deprecated-assign_role-and-unassign_role-use-the-users-route)
@@ -42,7 +43,8 @@ the site to the user with the recommendation, and apply what they choose).
 
 permit 3.0.0 declares `python_requires>=3.10`. It can't support less: aiohttp 3.14.3, the first
 release that fixes CVE-2026-69244, requires Python 3.10. On 3.8 or 3.9, `pip install -U permit`
-quietly keeps 2.x.
+quietly keeps 2.x. permit 3.1.0 requires Python 3.11, so on 3.10 pip quietly keeps 3.0.1, which
+the scanner does not report: a project on 3.10 can run permit 3.
 
 - Detect: `requires-python`, Poetry `python`, `python_requires`, classifiers, `.python-version`,
   `runtime.txt`, `.tool-versions`, `Dockerfile` `FROM python:3.x`, CI matrices (GitHub Actions,
@@ -80,9 +82,47 @@ is installed with it. `idna` and `typing-extensions` still are.
 
 pydantic 2.0 to 2.4.1 are excluded on every Python.
 
+permit 3.1.0 raises the aiohttp floor to `aiohttp>=3.14.5,<4`: aiohttp 3.14.3 has advisories that
+3.14.4 fixes. It also raises the loguru floor to `loguru>=0.8.0,<1` and the typing-extensions floor
+to `typing-extensions>=4.16.0,<5`, the releases permit is tested on. loguru 0.8.0 fixes
+CVE-2026-120217, a ReDoS in loguru 0.7.3's colour-markup parser, and adds the UTC offset to the
+time in its default format. On stdout and stderr sinks added without `colorize=`, it also leaves
+out colour when `NO_COLOR` is non-empty or `TERM` is `dumb`, and colours a stream that is not a
+terminal when `FORCE_COLOR` is non-empty (`TERM=dumb` loses to `FORCE_COLOR`, PyCharm and the CI
+systems loguru knows). A `logging.Handler` used as a sink drops records below the handler's
+level, and serialized records gain a `record.template` field. The scanner checks pins against
+the floors of the newest 3.x release, so it reports an aiohttp pin that allows nothing from
+3.14.5 up, a loguru pin that allows nothing from 0.8.0 up, and a typing-extensions pin that
+allows nothing from 4.16.0 up.
+
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic
   from 1 to 2 is D1, not C3.
+- Report: when the upgrade moves loguru from below 0.8.0, pinned or not (SKILL.md, step 3),
+  tell the user that the time in loguru's default format now ends with the UTC offset:
+  `2026-12-09 10:15:00.123 +02:00 | INFO     | app:main:12 - message`. Every sink added without
+  `format=` uses that format, file sinks and permit's own lines included, and so does the
+  `text` of a serialized record, so whatever parses those lines may need a change. To keep
+  loguru 0.7's line, pass loguru 0.7's default format as `format=` to each sink the project
+  adds, starting with one in place of the default sink, or set the `LOGURU_FORMAT`
+  environment variable to that format before the process starts:
+
+  ```python
+  import sys
+
+  from loguru import logger
+
+  LOGURU_0_7_FORMAT = (
+      "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
+      "<level>{level: <8}</level> | "
+      "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>"
+  )
+  logger.remove()
+  logger.add(sys.stderr, format=LOGURU_0_7_FORMAT)
+  ```
+
+  If the project sets `NO_COLOR`, `FORCE_COLOR` or `TERM=dumb`, adds a `logging.Handler` as a
+  loguru sink, or reads serialized records, report the other 0.8.0 changes above too.
 
 ## Typing
 
@@ -240,6 +280,22 @@ These names are gone in 3.0.0 but are not in the release notes' list of removed 
 | `Enum` from `permit.api.elements` | `enum` | SAFE |
 | `RoleAssignmentsApi` from `permit.api.deprecated` | `permit.api.role_assignments` | SAFE |
 | `iscoroutinefunction` from `permit.utils.sync` | `inspect` | SAFE |
+
+### A7. permit 3.1.0 encodes the keys and ids in a URL path
+
+From permit 3.1.0, every method that puts a key or id in the URL path percent-encodes it, and
+raises `ValueError`, before anything is sent, for one that is empty, `.` or `..`, or has a `/`,
+`?`, `#`, `%`, `\` or control character. So do `ApiContext.set_project_level_context()` and
+`set_environment_level_context()` for the project and environment. No Permit key or id has any
+of these characters. 3.0.x sent a key the caller had encoded, such as
+`quote("auth0|123", safe="")`, as it was, and the API decoded it; 3.1.0 refuses it for its `%`.
+
+- Detect: a call to `urllib.parse.quote()` or `quote_plus()` passed to a `permit.api` method, as
+  an argument, as a value of a dict argument, or inside an f-string argument.
+- Edit: pass the key itself, as in `permit.api.users.get(user_key)`. **SAFE** on a traced
+  client: the SDK encodes the key, as aiohttp did under 3.0.x for each character of a valid key
+  that needs it, so the request is the same. On a receiver that is not traced to a permit
+  client, **NEEDS-REVIEW**.
 
 ## Wire behaviour
 
