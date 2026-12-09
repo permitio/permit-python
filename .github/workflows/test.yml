@@ -86,11 +86,14 @@ jobs:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_NAME: ${{ env.ENV_NAME }}
           RUN_ID: ${{ github.run_id }}
+          # A rerun gets its own key: the previous attempt's environment may
+          # still be in deletion, and reusing its key races with that delete.
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           PYDANTIC_SUFFIX: ${{ matrix.pydantic-version == 'pydantic<2.0.0' && 'v1' || 'v2' }}
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          ENV_KEY="${ENV_NAME}-${RUN_ID}-${PYDANTIC_SUFFIX}"
+          ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${PYDANTIC_SUFFIX}"
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
           response=$(curl -sS --max-time 30 --retry 2 -X POST \
