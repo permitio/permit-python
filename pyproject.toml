@@ -32,7 +32,7 @@ classifiers = [
 # Every floor but pydantic's is the release uv.lock pins, which CI tests, raised
 # by hand with each update (CONTRIBUTING.md, "Dependencies");
 # tests/test_offline_regressions.py fails while one is lower. The comments say
-# why releases below a floor would not do.
+# which older releases fail, and why.
 dependencies = [
     # 3.14.3 has eleven HIGH advisories fixed in 3.14.4 (CVE-2026-111064, CVE-2026-111066,
     # CVE-2026-123817, CVE-2026-128124 and CVE-2026-128126 to CVE-2026-128132). The floor

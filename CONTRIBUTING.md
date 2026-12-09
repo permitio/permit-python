@@ -56,7 +56,7 @@ uv run --group pydantic-v1 ty check
 ## Dependencies
 
 - Runtime requirements are `[project].dependencies` in `pyproject.toml`. They are open
-  ranges, and the comments there say why each floor and exclusion is what it is.
+  ranges, and the comments there say which older releases fail, and why.
   `tests/test_offline_regressions.py` and `skills/tests` check those floors.
 - Every runtime floor follows the version CI locks. When a pull request moves a runtime
   dependency to a newer release in `uv.lock`, it also raises that dependency's floor in
