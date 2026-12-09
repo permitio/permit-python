@@ -41,6 +41,12 @@ Everyone who upgrades needs:
     | `httpx` | `>=0.24.1,<1` | not required (C2) |
     | `zipp` | `>=3.19.1` | not required |
 
+    permit 3.1.0 raises three of these floors again, to `aiohttp>=3.14.5,<4`,
+    `typing-extensions>=4.16.0,<5` and `loguru>=0.8.0,<1`, and raises multidict, which permit
+    3.0.x allowed from 4.5, to `multidict>=6.9.1,<7`. It also adds `yarl>=1.25.1,<2`, which that
+    aiohttp floor already requires. Releases after 3.1.0 raise multidict again, to
+    `multidict>=7.2.1,<8` (C3).
+
 Code changes are needed only if you:
 
 - import `httpx`, `certifi`, `anyio` or another package C2 lists without declaring it (C2);
@@ -64,7 +70,8 @@ The deprecations (D1, D2) keep working in 3.x and warn.
       CI matrices, `.python-version` (C1).
 - [ ] If your code imports `httpx`, `certifi`, `anyio` or another package C2 lists, it declares
       it itself (C2).
-- [ ] No pin holds `aiohttp`, `pydantic`, `typing-extensions` or `loguru` below the new floors (C3).
+- [ ] No pin holds `aiohttp`, `pydantic`, `typing-extensions`, `loguru`, `multidict` or `yarl`
+      below the new floors (C3).
 - [ ] You know whether you're on pydantic 1 or 2 (D1).
 - [ ] Optional: list what the upgrade touches with the scanner. It is read-only, needs only the
       standard library and runs on Python 3.8+, so it works before you move. It ships with the
@@ -160,6 +167,18 @@ it, so declare the ones your code imports first (C2).
     - permit 3.1.0 also raises the typing-extensions floor, to `typing-extensions>=4.16.0,<5`, the
       release it is tested on. A project whose typing-extensions pin allows nothing from 4.16.0 up
       does not get permit 3.1.0.
+    - permit 3.1.0 also raises the multidict floor, to `multidict>=6.9.1,<7`, from the 4.5 that
+      permit 3.0.x allowed: multidict 6.7.0 to 6.9.0 are affected by CVE-2026-104874, a
+      reference leak in the items-view union and subtraction. A project whose multidict pin
+      allows nothing from 6.9.1 up does not get permit 3.1.0. Releases after 3.1.0 require
+      `multidict>=7.2.1,<8`, the release they are tested on, so a project whose multidict pin
+      allows nothing from 7.2.1 up, a `<7` cap included, does not get them. multidict 7 is a
+      new major: it makes `istr` final, and `keys()` and iteration over a multidict yield each
+      key once, while `items()` and `len()` still count every pair. A project that imports
+      multidict itself checks those uses when it raises the pin.
+    - permit 3.1.0 also declares yarl, which it imports directly, as `yarl>=1.25.1,<2`. aiohttp
+      3.14.4 and later already require yarl 1.25.1, so this adds no limit beyond the aiohttp
+      floor. A project whose yarl pin allows nothing from 1.25.1 up does not get permit 3.1.0.
 - **Who is affected:** projects that pin one of these packages below its floor. loguru 0.8.0's
   new default format also reaches every project that had an older loguru, pinned or not.
 - **What to do:** raise the pin. To keep loguru 0.7's log line, pass loguru 0.7's default
