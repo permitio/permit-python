@@ -10,9 +10,20 @@ on:
   push:
     branches:
       - main
+  # The release workflow (python-sdk-publish.yml) runs every job here before it
+  # builds, with PROJECT_API_KEY passed to it by name. There github.event_name is
+  # `release`: the jobs that serve a pull request (docs, comment, dependency
+  # review), the dependency audit, which the release's own Security Gate
+  # replaces, and the advisory e2e-unpinned-pdp skip, and CI lets them.
+  workflow_call:
+    secrets:
+      PROJECT_API_KEY:
+        required: true
 
 # A push to a PR cancels the PR's older runs, so a PR only runs its head commit.
-# Runs on main are never cancelled: each push to main gets its own group.
+# Runs on main are never cancelled: each push to main gets its own group, and
+# so does each release that runs this workflow, as github.workflow is then the
+# release workflow's name and the group holds the tagged commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -399,9 +410,9 @@ jobs:
   # RUN_E2E in `pytest`). zizmor's bot-conditions audit flags github.actor, as
   # Dependabot can be the last actor on a pull request someone else opened; the
   # condition also needs the pull request's author to be Dependabot, which no one
-  # else can make it.
+  # else can make it. Skipped in a release too: there it would fail the release.
   e2e-unpinned-pdp:
-    if: ${{ !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }} # zizmor: ignore[bot-conditions]
+    if: ${{ github.event_name != 'release' && !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }} # zizmor: ignore[bot-conditions]
     name: e2e (${{ matrix.pdp }})
     # Starts once both `pytest` lanes pass, so it never repeats a failure they
     # already report. With them green, a red latest-PDP leg points at the PDP.
@@ -937,6 +948,8 @@ jobs:
   # reads, so a docs-tools update that hid those problems from it fails here.
   docs:
     name: Docs
+    # A release builds and publishes the site in docs-deploy.yml.
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     # A build takes about a minute; the limit stops a hung one.
     timeout-minutes: 15
@@ -1066,6 +1079,10 @@ jobs:
     # would hand arbitrary PR-authored code a writable token. The comment is
     # posted by a separate job that has the token but never executes any of
     # this PR's dependency code.
+    # A release skips this job: its own Security Gate audits the runtime trees,
+    # which a dev-tool advisory does not block, and RELEASE_SKIP_AUDIT_GATE can
+    # waive. Run here, this job would block on both.
+    if: github.event_name != 'release'
     permissions:
       contents: read
     steps:
@@ -1098,8 +1115,9 @@ jobs:
     # request from a branch of this repository; elsewhere they are skipped and
     # the job succeeds. Fork PRs get a read-only token, so the post would fail
     # -- they are served by the ::error:: annotations the audit job emits
-    # instead. A push has no PR to comment on.
-    if: ${{ !cancelled() }}
+    # instead. A push has no PR to comment on. A release skips the job, as it
+    # skips the audit.
+    if: ${{ !cancelled() && github.event_name != 'release' }}
     permissions:
       contents: read
       pull-requests: write
@@ -1515,9 +1533,10 @@ jobs:
   # GitHub counts a skipped required check as passing, and fails unless each of them
   # succeeded: a failed, cancelled or skipped job fails it. The audit comment job
   # succeeds with its steps skipped where it cannot post, and with a warning when
-  # the post fails, since the audit job is the gate. The one exception is
-  # dependency review, which runs on pull requests only: on a push its job is
-  # skipped and that passes; on a pull request it must succeed. CI does not need
+  # the post fails, since the audit job is the gate. The exceptions: dependency
+  # review runs on pull requests only, so on a push its job is skipped and that
+  # passes; and in a release (workflow_call) the audit, its comment, dependency
+  # review and docs are skipped and that passes. CI does not need
   # e2e-unpinned-pdp, which reports on PDPs this repository does not pin.
   # Exits 1 when a job did not succeed, and 2 when the results of fewer or more than
   # EXPECTED_JOBS jobs arrive. Change EXPECTED_JOBS when you change needs. The
@@ -1569,6 +1588,9 @@ jobs:
           failed=$(grep -v ' success$' <<<"$results" || true)
           if [[ $EVENT == push ]]; then
             failed=$(grep -vx 'dependency-review skipped' <<<"$failed" || true)
+          elif [[ $EVENT == release ]]; then
+            failed=$(grep -vx -e 'audit skipped' -e 'comment skipped' \
+              -e 'dependency-review skipped' -e 'docs skipped' <<<"$failed" || true)
           fi
           if [[ -n $failed ]]; then
             echo "::error title=CI::Jobs that did not succeed: ${failed//$'\n'/, }"

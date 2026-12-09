@@ -8,18 +8,67 @@ on:
 permissions:
   contents: read
 
+# One release at a time, and a second one waits rather than cancelling the first:
+# a cancelled release can stop between PyPI and the docs, or mid-upload.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   PYTHON_VERSION: "3.14"
 
 jobs:
+  # A release tag can name any commit, and a release from a branch would ship
+  # code main never reviewed. This fails unless the tagged commit is on main.
+  main-check:
+    name: Tagged commit is on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # .github/scripts/test_ci_checks.py runs this step against a planted origin.
+      - name: Check that the tagged commit is on main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "::error title=Release not from main::The release tag names ${GITHUB_SHA}, which is not on main. Tag a commit on main."
+            exit 1
+          fi
+          echo "${GITHUB_SHA} is on main."
+
+  # Every job of test.yml on the tagged commit, e2e tests included, as CI runs
+  # them on a pull request (test.yml lists the ones a release skips). The
+  # secret goes by name, not `secrets: inherit`, so test.yml gets no other.
+  # zizmor asks for the self-repository syntax ($/...) instead of ./, which
+  # actionlint (v1.7.12) rejects.
+  test:
+    name: Tests
+    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]
+    # A called workflow's jobs get no more than the caller grants, and GitHub
+    # refuses to start the release when one asks for more, skipped or not.
+    permissions:
+      contents: read
+      pull-requests: write
+    secrets:
+      PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+
   # Split into build -> scan -> publish with hard `needs:` edges rather than
   # bolting a scanner step onto the front of the publish job. A step that fails
   # inside the publish job can be skipped or reordered; a job that never runs
   # because its dependency failed cannot. The publish job is simply unreachable
-  # unless the scan succeeded.
+  # unless the scan succeeded, and the build waits for the main check and the
+  # tests.
   build:
     name: Build distribution
     runs-on: ubuntu-24.04
+    needs: [main-check, test]
     # Each job here usually takes under a minute. The timeouts end a hung
     # step long before GitHub's default of six hours.
     timeout-minutes: 10

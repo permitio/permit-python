@@ -356,14 +356,17 @@ a test there checks that `.github/api-specs/pdp.source.json` names the pinned im
 ## CI
 
 `.github/workflows/test.yml` holds every check a pull request must pass, and runs on every
-pull request and every push to `main`. A push to a pull request cancels the runs of its
+pull request, every push to `main` and, before it builds, every release (see
+[Releasing](#releasing)). A push to a pull request cancels the runs of its
 older commits, so a pull request only runs its head; runs on `main` are never cancelled.
 Only `CI` and the steps that delete a scratch environment or stop the PDP container keep
 running after a cancel. Its last job, `CI`, is the one check to require: it
 needs every other job in the workflow but the advisory ones (see below), and fails unless
 each of them succeeded. A job that failed, was cancelled or was skipped fails it, because
-GitHub counts a skipped required check as passing. The one exception is `Dependency Review`,
-which runs on pull requests only: on a push it is skipped, and `CI` passes.
+GitHub counts a skipped required check as passing. The exceptions: `Dependency Review` runs
+on pull requests only, so on a push it is skipped and `CI` passes; and in a release
+`Dependency Audit`, `Post Audit Comment`, `Dependency Review` and `Docs` are skipped and `CI`
+passes.
 `Post Audit Comment` runs on every event, posts only on a pull request from a branch of this
 repository, and elsewhere succeeds with its steps skipped. When the post fails, it warns that
 the pull request's comment may show an older report and still succeeds: `Dependency Audit`
@@ -444,7 +447,8 @@ that they pin the same gitleaks.
 The workflows read two repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
-  and `e2e` jobs of `test.yml` create their scratch environment with it, read that
+  and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
+  scratch environment with it, read that
   environment's API key, and delete the environment when they end. The runs GitHub starts
   for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
   skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
@@ -452,8 +456,9 @@ The workflows read two repository secrets and no other:
   `security.yml`, `schema-drift.yml` and `api-coverage.yml` post to. Without it they post
   nothing and log a warning.
 
-`GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. Releases read
-no secret (see [Releasing](#releasing)). Keep no other secret in the repository: delete any
+`GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
+reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
+to PyPI with no secret. Keep no other secret in the repository: delete any
 secret that no workflow reads, and revoke the credential behind it where it was issued.
 
 `test_ci_checks.py` reads every workflow, every local action and `.github/dependabot.yml`.
@@ -845,7 +850,21 @@ step 2 above names. The tag then sets the published version, suffix included: th
 writes it into `[project].version`. PyPI accepts each version once, so a version published
 from the wrong commit could not be replaced.
 
-The workflow has three jobs, each of which runs only if the one before it passed:
+One release runs at a time: a second one waits for the first to finish, and neither is
+cancelled. Two checks run first, and the build starts only if both pass:
+
+- **Tagged commit is on main** fails unless the tagged commit is on `main`
+  (`git merge-base --is-ancestor`), so a tag on a branch's commit publishes nothing.
+- **Tests** runs every job of `.github/workflows/test.yml` on the tagged commit, through
+  `workflow_call`, as `CI` runs them on a pull request: the `pytest` jobs with their e2e
+  tests, the offline tests on every supported Python, the secret scan, the CI script tests
+  and the rest. It takes about ten minutes, and its e2e jobs create and delete scratch
+  environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
+  release, `test.yml` skips the dependency audit and its pull request comment (the
+  Security Gate below replaces them), dependency review, the docs build (`docs-deploy.yml`
+  builds the site on release) and `e2e-unpinned-pdp`, which is advisory.
+
+Then three jobs, each of which runs only if the one before it passed:
 
 1. **Build distribution** checks the tag against `pyproject.toml` as described above, then
    builds the sdist and the wheel with the uv version and checksum pinned in the workflow.
@@ -873,11 +892,14 @@ The workflow has three jobs, each of which runs only if the one before it passed
    deployment rule that allows tags matching `v*` only, and a required reviewer. Add a tag
    ruleset as well, so that only maintainers can create `v*` tags.
 
-Releases read no secret, and the publish job has no token to fall back on: if PyPI does not
-accept the job as a trusted publisher, the upload fails and nothing is published. To
+Releases read one secret, `PROJECT_API_KEY`, which the release passes by name to the
+**Tests** run (see [Repository secrets](#repository-secrets)). The publish job has no token
+to fall back on: if PyPI does not accept the job as a trusted publisher, the upload fails
+and nothing is published. To
 recover, fix the trusted publisher on pypi.org and re-run the failed job within 7 days,
 while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a PyPI API
 token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
 publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
-None of the jobs uses the Actions cache, and each has a timeout.
+None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
+**Tests** are `test.yml`'s, with their own caches and timeouts.
