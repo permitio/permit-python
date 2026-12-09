@@ -35,6 +35,7 @@ import warnings
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 import pytest
@@ -170,6 +171,8 @@ V2_FINDINGS: set[Row] = {
     ("app/async_app.py", 34, "W1", REVIEW),
     ("app/async_app.py", 35, "W1", REVIEW),
     ("app/async_app.py", 39, "A1", REVIEW),
+    ("app/encoded_keys.py", 11, "A7", SAFE),
+    ("app/encoded_keys.py", 15, "A7", REVIEW),
     ("app/models.py", 5, "A4", REVIEW),
     ("app/models.py", 6, "A3", REVIEW),
     ("app/models.py", 10, "W5", REVIEW),
@@ -716,6 +719,54 @@ def test_starred_arguments_make_a_deprecated_call_need_review(tmp_path: Path) ->
         ("app.py", 8, "D2", REVIEW),
         ("app.py", 9, "D2", REVIEW),
         ("app.py", 10, "D2", SAFE),
+    ]
+
+
+def test_keys_encoded_with_quote_are_reported_wherever_a_permit_api_method_takes_them(
+    tmp_path: Path,
+) -> None:
+    write(
+        tmp_path,
+        {
+            "app.py": """
+            import urllib.parse
+            from urllib import parse
+            from urllib.parse import quote as q
+            from urllib.parse import quote_plus
+
+            from permit import Permit
+
+            permit = Permit(token="t")
+            api = permit.api
+
+
+            async def run(key, other):
+                await permit.api.users.get(urllib.parse.quote(key))
+                await api.tenants.get(parse.quote(key, safe=""))
+                await permit.api.users.assign_role({"user": q(key), "role": "r", "tenant": "t"})
+                await permit.api.resource_instances.get(instance_key=f"doc:{quote_plus(key)}")
+                await other.api.users.get(q(key))
+                await permit.api.users.get(key)
+                await permit.api.users.get(other.quote(key))
+                await permit.check(q(key), "read", "document")
+            """,
+            # No permit import and no traced client: an `.api` of something else.
+            "other.py": """
+            from urllib.parse import quote
+
+
+            async def run(client, key):
+                await client.api.items.get(quote(key))
+            """,
+        },
+    )
+
+    assert findings(tmp_path) == [
+        ("app.py", 13, "A7", SAFE),
+        ("app.py", 14, "A7", SAFE),
+        ("app.py", 15, "A7", SAFE),
+        ("app.py", 16, "A7", SAFE),
+        ("app.py", 17, "A7", REVIEW),
     ]
 
 
@@ -1906,6 +1957,20 @@ def test_the_guide_w1_diff_sends_only_the_fields_that_have_values(
 
     # The old code now clears last_name; the new code leaves it alone.
     assert bodies == [{"first_name": "Ada"}, {"first_name": "Ada", "last_name": None}]
+
+
+def test_the_guide_a7_diff_passes_the_key_unencoded(
+    httpserver: HTTPServer, config: PermitConfig
+) -> None:
+    httpserver.expect_request(f"{FACTS}/users/auth0|123", method="GET").respond_with_json(
+        user_json("auth0-123")
+    )
+    names = {"user_key": "auth0|123", "quote": quote}
+    before, after = diff_sides("A7")
+
+    assert run_snippet(after, {"permit": Permit(config), **names})["user"].key == "auth0-123"
+    with pytest.raises(ValueError, match=r"^user_key must not"):
+        run_snippet(before, {"permit": Permit(config), **names})
 
 
 def test_the_guide_w5_diff_matches_the_header_permit_sends(

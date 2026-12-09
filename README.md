@@ -245,6 +245,14 @@ matches, the answer is False. Only the container PDP serves this query: the clou
 404, which the SDK raises as a `PermitConnectionError` that says so. The blocking client has
 the same method.
 
+## Keys and ids
+
+Pass keys and ids unencoded: the SDK percent-encodes each one it puts in a request's URL path.
+From 3.1.0, every method that does raises `ValueError`, before anything is sent, for a key or
+id that is empty, `.` or `..`, or has a `/`, `?`, `#`, `%`, `\` or control character. A key
+encoded with `urllib.parse.quote()`, which 3.0.x accepted, is refused when the encoding added
+a `%`.
+
 ## Groups
 
 `permit.api.groups` manages groups. A group is a resource instance, of the `group` resource

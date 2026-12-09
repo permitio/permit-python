@@ -17,7 +17,8 @@ the site to the user with the recommendation, and apply what they choose).
 - API: [A1](#a1-resource_relationslist-returns-a-page) · [A2](#a2-three-permitsyncpermit-methods-are-synchronous) ·
   [A3](#a3-removed-symbols) · [A4](#a4-audit-log-models-accept-what-the-api-returns) ·
   [A5](#a5-relationship-tuple-and-api-key-models-accept-what-the-api-returns) ·
-  [A6](#a6-other-names-no-longer-importable)
+  [A6](#a6-other-names-no-longer-importable) ·
+  [A7](#a7-permit-310-encodes-the-keys-and-ids-in-a-url-path)
 - Wire behaviour: [W1](#w1-an-explicit-none-is-sent-as-null) · [W2](#w2-usersassign_role-and-unassign_role-omit-unset-fields) ·
   [W3](#w3-elementslogin_as-sends-hyphenated-uuids) · [W4](#w4-a-3xx-response-raises) ·
   [W5](#w5-authorization-bearer) · [W6](#w6-the-deprecated-assign_role-and-unassign_role-use-the-users-route)
@@ -279,6 +280,22 @@ These names are gone in 3.0.0 but are not in the release notes' list of removed 
 | `Enum` from `permit.api.elements` | `enum` | SAFE |
 | `RoleAssignmentsApi` from `permit.api.deprecated` | `permit.api.role_assignments` | SAFE |
 | `iscoroutinefunction` from `permit.utils.sync` | `inspect` | SAFE |
+
+### A7. permit 3.1.0 encodes the keys and ids in a URL path
+
+From permit 3.1.0, every method that puts a key or id in the URL path percent-encodes it, and
+raises `ValueError`, before anything is sent, for one that is empty, `.` or `..`, or has a `/`,
+`?`, `#`, `%`, `\` or control character. So do `ApiContext.set_project_level_context()` and
+`set_environment_level_context()` for the project and environment. No Permit key or id has any
+of these characters. 3.0.x sent a key the caller had encoded, such as
+`quote("auth0|123", safe="")`, as it was, and the API decoded it; 3.1.0 refuses it for its `%`.
+
+- Detect: a call to `urllib.parse.quote()` or `quote_plus()` passed to a `permit.api` method, as
+  an argument, as a value of a dict argument, or inside an f-string argument.
+- Edit: pass the key itself, as in `permit.api.users.get(user_key)`. **SAFE** on a traced
+  client: the SDK encodes the key, as aiohttp did under 3.0.x for each character of a valid key
+  that needs it, so the request is the same. On a receiver that is not traced to a permit
+  client, **NEEDS-REVIEW**.
 
 ## Wire behaviour
 

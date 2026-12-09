@@ -15,7 +15,7 @@ which can do the upgrade for you with an AI agent: see
 - [Who must act](#who-must-act)
 - [Before you upgrade](#before-you-upgrade)
 - [Compatibility](#compatibility): C1-C3
-- [API](#api): A1-A6
+- [API](#api): A1-A7
 - [Wire behaviour](#wire-behaviour): W1-W6
 - [Typing](#typing): T1-T3
 - [Deprecations (to be removed in 4.0)](#deprecations-to-be-removed-in-40): D1-D2
@@ -48,6 +48,8 @@ Code changes are needed only if you:
 - call `resource_relations.list()` (A1), or `authorized_users()`, `get_user_permissions()` or
   `filter_objects()` on the blocking `permit.sync.Permit` (A2);
 - import a removed name (A3, A6);
+- percent-encode a key or id yourself before passing it, as with `urllib.parse.quote()`, and
+  move to permit 3.1.0 (A7);
 - read audit logs, relationship tuples or API keys (A4, A5);
 - pass `None` for a field in a create, sync or update call, as a model field or a dict value (W1);
 - assert on the exact requests permit sends, in HTTP mocks or recorded fixtures (W2-W6);
@@ -323,6 +325,24 @@ Breaking change 4 in the release notes, the typed package, is covered under [Typ
 ```diff
 - from permit import PYDANTIC_VERSION
 + from permit.utils.pydantic_version import PYDANTIC_VERSION
+```
+
+### A7. permit 3.1.0 encodes the keys and ids in a URL path
+
+- **What changed:** from permit 3.1.0, every method that puts a key or id in the URL path
+  percent-encodes it, and raises `ValueError`, before anything is sent, for one that is empty,
+  `.` or `..`, or has a `/`, `?`, `#`, `%`, `\` or control character. So do
+  `ApiContext.set_project_level_context()` and `set_environment_level_context()` for the
+  project and environment. No Permit key or id has any of these characters.
+- **Who is affected:** code that percent-encodes a key before passing it, as in
+  `users.get(quote("auth0|123", safe=""))`. 3.0.x sent the encoded key as it was and the API
+  decoded it; 3.1.0 refuses it for its `%`. A key the encoding leaves as it is, such as
+  `quote("alice")`, still works.
+- **What to do:** pass the key itself. The SDK encodes it.
+
+```diff
+- user = await permit.api.users.get(quote(user_key, safe=""))
++ user = await permit.api.users.get(user_key)
 ```
 
 ## Wire behaviour
