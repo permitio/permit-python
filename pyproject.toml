@@ -119,7 +119,7 @@ dev = [
     # offline suite; mypy checks both. Pinned in the docs group too, at the same version,
     # which uv lock enforces: two different exact pins of one package do not resolve.
     "griffelib==2.3.0",
-    "prek==0.5.3",
+    "prek==0.6.0",
     # 9.x rather than 8.x: the old 8.3.0 floor is affected by CVE-2025-71176
     # (insecure temporary directory handling), fixed in 9.0.3. Caught by this
     # repo's own audit gate.
@@ -133,7 +133,7 @@ dev = [
     "trustme==1.2.1",
     # The second type checker, run alongside mypy with the settings in [tool.ty].
     "ty==0.0.115",
-    "typos==1.52.2",
+    "typos==1.53.0",
     # The uv version CI runs: every setup-uv step reads it from uv.lock
     # (version-file), except the publish build job, which pins its own version
     # and checksum. Dependabot bumps it like any other pin. setup-uv checks the
