@@ -54,7 +54,8 @@ class GroupsApi(BasePermitApi):
 
     Pass keys and ids as they are, not percent-encoded: the SDK encodes each one into a
     single URL path segment. A key or id that is empty, ``"."`` or ``".."``, or has a ``/``,
-    ``?``, ``#`` or ``%``, raises ``ValueError`` before any request is sent.
+    ``?``, ``#``, ``%``, backslash or control character, raises ``ValueError`` before any
+    request is sent.
     """
 
     @property
@@ -116,7 +117,7 @@ class GroupsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -174,7 +175,7 @@ class GroupsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -209,8 +210,9 @@ class GroupsApi(BasePermitApi):
                 group or the user does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``,
-                or has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         user = path_segment(user_key, name="user_key")
@@ -245,8 +247,9 @@ class GroupsApi(BasePermitApi):
                 group or the user does not exist.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``,
-                or has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+            ValueError: If ``group_instance_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         user = path_segment(user_key, name="user_key")
@@ -294,7 +297,7 @@ class GroupsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -327,7 +330,7 @@ class GroupsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -369,7 +372,7 @@ class GroupsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -403,7 +406,7 @@ class GroupsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``group_instance_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         group = path_segment(group_instance_key, name="group_instance_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)

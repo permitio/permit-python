@@ -45,7 +45,7 @@ class ResourceRelationsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -75,7 +75,8 @@ class ResourceRelationsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         relation = path_segment(relation_key, name="relation_key")
@@ -101,7 +102,8 @@ class ResourceRelationsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         relation = path_segment(relation_key, name="relation_key")
@@ -127,7 +129,7 @@ class ResourceRelationsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_id`` or ``relation_id`` is empty, ``"."`` or ``".."``, or has
-                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_id, name="resource_id")
         relation = path_segment(relation_id, name="relation_id")
@@ -153,7 +155,7 @@ class ResourceRelationsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -177,7 +179,8 @@ class ResourceRelationsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``relation_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         relation = path_segment(relation_key, name="relation_key")

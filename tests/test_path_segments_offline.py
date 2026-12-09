@@ -226,7 +226,15 @@ VALUES = {
     ".": "refused",
     "..": "refused",
     "": "refused",
-    "a b\tc\nd|e\\f<g>\u00e9": "encoded",
+    # The PDP's facts proxy decodes the path, then drops a tab, LF or CR: ".." and "alice".
+    ".\t.": "refused",
+    "alice\n": "refused",
+    "a\rb": "refused",
+    "a\x00b": "refused",
+    "a\x1fb": "refused",
+    "a\x7fb": "refused",
+    "a\\b": "refused",
+    "a b|c<d>\u00e9": "encoded",
     "a+b;c=d,e!$&'()*": "as is",
     "doc-1": "as is",
     "user@example.com": "as is",
@@ -584,6 +592,7 @@ USER_SYNC_KEYS = {
     "encoded": ({"key": "a b"}, ("segment", "a%20b")),
     "slash": ({"key": "../x"}, REFUSED),
     "question-mark": ({"key": "a?b"}, REFUSED),
+    "backslash": ({"key": "a\\b"}, REFUSED),
     "not-a-string": ({"key": ["user"]}, REFUSED),
 }
 

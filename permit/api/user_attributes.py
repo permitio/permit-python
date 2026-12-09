@@ -31,7 +31,8 @@ class UserAttributesApi(BasePermitApi):
     methods take and return the resource attribute models. They always act on the users'
     attributes: they never send the API's ``resource_id`` query parameter, which would
     select another resource, and an ``attribute_key`` that is empty, ``"."`` or ``".."``, or
-    has a ``/``, ``?``, ``#`` or ``%``, raises ``ValueError`` before anything is sent.
+    has a ``/``, ``?``, ``#``, ``%``, backslash or control character, raises ``ValueError``
+    before anything is sent.
     ``permit.api.resource_attributes`` manages the attributes of the other resources.
 
     Every method needs an environment-level API key, or a project- or organization-level
@@ -89,8 +90,8 @@ class UserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         attribute = path_segment(attribute_key, name="attribute_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -147,8 +148,8 @@ class UserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         attribute = path_segment(attribute_key, name="attribute_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -174,8 +175,8 @@ class UserAttributesApi(BasePermitApi):
                 users have no such attribute.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+            ValueError: If ``attribute_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         attribute = path_segment(attribute_key, name="attribute_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)

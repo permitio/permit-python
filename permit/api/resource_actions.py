@@ -44,7 +44,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -74,7 +74,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
-                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         action = path_segment(action_key, name="action_key")
@@ -100,7 +100,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
-                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         action = path_segment(action_key, name="action_key")
@@ -126,7 +126,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_id`` or ``action_id`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_id, name="resource_id")
         action = path_segment(action_id, name="action_id")
@@ -152,7 +152,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -182,7 +182,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
-                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         action = path_segment(action_key, name="action_key")
@@ -207,7 +207,7 @@ class ResourceActionsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``action_key`` is empty, ``"."`` or ``".."``, or has
-                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         action = path_segment(action_key, name="action_key")

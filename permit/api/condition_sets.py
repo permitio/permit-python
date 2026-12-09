@@ -65,7 +65,7 @@ class ConditionSetsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -89,7 +89,7 @@ class ConditionSetsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -113,7 +113,7 @@ class ConditionSetsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``condition_set_id`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         condition_set = path_segment(condition_set_id, name="condition_set_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -157,7 +157,7 @@ class ConditionSetsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -180,7 +180,7 @@ class ConditionSetsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``condition_set_key`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         condition_set = path_segment(condition_set_key, name="condition_set_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)

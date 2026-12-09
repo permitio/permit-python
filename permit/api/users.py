@@ -118,8 +118,8 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -146,8 +146,8 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -174,8 +174,8 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``user_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``user_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         user = path_segment(user_id, name="user_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -224,8 +224,8 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -250,8 +250,9 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If the user's ``key`` is empty, ``"."`` or ``".."``, has a ``/``,
-                ``?``, ``#`` or ``%``, or, in a dict, is not a string. Nothing is sent then.
+            ValueError: If the user's ``key`` is empty, ``"."`` or ``".."``, has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character, or, in a dict, is not a string.
+                Nothing is sent then.
         """
         if isinstance(user, dict):
             user_key = user.get("key")
@@ -280,8 +281,8 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``user_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         user = path_segment(user_key, name="user_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -397,8 +398,8 @@ class UsersApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+            ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         # validate_arguments has already turned a dict argument into the model.
         assignment = cast("RoleAssignmentCreate", assignment)
@@ -427,7 +428,7 @@ class UsersApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``unassignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
-                ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         # validate_arguments has already turned a dict argument into the model.
         unassignment = cast("RoleAssignmentRemove", unassignment)

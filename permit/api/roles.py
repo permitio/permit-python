@@ -81,8 +81,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -105,8 +105,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -129,8 +129,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_id, name="role_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -171,8 +171,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -190,8 +190,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -214,8 +214,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -242,8 +242,8 @@ class RolesApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``role_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         role = path_segment(role_key, name="role_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)

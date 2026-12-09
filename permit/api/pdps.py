@@ -109,8 +109,8 @@ class PdpsApi(BasePermitApi):
                 with this id.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``pdp_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#`` or
-                ``%``. Nothing is sent then.
+            ValueError: If ``pdp_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         pdp = path_segment(pdp_id, name="pdp_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)

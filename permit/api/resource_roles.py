@@ -56,7 +56,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -86,7 +86,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -112,7 +112,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -138,7 +138,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_id`` or ``role_id`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_id, name="resource_id")
         role = path_segment(role_id, name="role_id")
@@ -164,7 +164,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -192,7 +192,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -215,7 +215,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -246,7 +246,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -279,7 +279,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -313,7 +313,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -341,7 +341,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")
@@ -371,7 +371,7 @@ class ResourceRolesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``role_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         role = path_segment(role_key, name="role_key")

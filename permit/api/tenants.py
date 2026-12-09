@@ -103,7 +103,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -149,7 +149,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -196,7 +196,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -224,7 +224,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -251,8 +251,8 @@ class TenantsApi(BasePermitApi):
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
-            ValueError: If ``tenant_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+            ValueError: If ``tenant_id`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_id, name="tenant_id")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -302,7 +302,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -328,7 +328,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -363,7 +363,7 @@ class TenantsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         tenant = path_segment(tenant_key, name="tenant_key")
         user = path_segment(user_key, name="user_key")

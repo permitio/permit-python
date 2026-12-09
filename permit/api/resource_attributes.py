@@ -48,7 +48,7 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -80,7 +80,8 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         attribute = path_segment(attribute_key, name="attribute_key")
@@ -106,7 +107,8 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         attribute = path_segment(attribute_key, name="attribute_key")
@@ -132,7 +134,7 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_id`` or ``attribute_id`` is empty, ``"."`` or ``".."``, or has
-                a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_id, name="resource_id")
         attribute = path_segment(attribute_id, name="attribute_id")
@@ -158,7 +160,7 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         resource = path_segment(resource_key, name="resource_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -191,7 +193,8 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         attribute = path_segment(attribute_key, name="attribute_key")
@@ -216,7 +219,8 @@ class ResourceAttributesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``resource_key`` or ``attribute_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         resource = path_segment(resource_key, name="resource_key")
         attribute = path_segment(attribute_key, name="attribute_key")

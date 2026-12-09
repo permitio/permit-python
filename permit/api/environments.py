@@ -70,7 +70,7 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -102,7 +102,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -128,7 +129,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -154,7 +156,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_id`` or ``environment_id`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_id, name="project_id")
         environment = path_segment(environment_id, name="environment_id")
@@ -178,7 +181,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -205,7 +209,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -234,7 +239,7 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
-                ``#`` or ``%``. Nothing is sent then.
+                ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         project = path_segment(project_key, name="project_key")
         await self._ensure_access_level(ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY)
@@ -267,7 +272,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -298,7 +304,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -354,8 +361,8 @@ class EnvironmentsApi(BasePermitApi):
                 then.
             PermitContextError: If the API key is narrower than project level.
             ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key`` or
-                ``environment_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``
-                or ``%``. Nothing is sent then.
+                ``environment_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``, ``#``,
+                ``%``, backslash or control character. Nothing is sent then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -407,8 +414,8 @@ class EnvironmentsApi(BasePermitApi):
                 has expired.
             PermitContextError: If the API key is narrower than project level.
             ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key``,
-                ``environment_key`` or ``task_id`` is empty, ``"."`` or ``".."``, or has a
-                ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                ``environment_key`` or ``task_id`` is empty, ``"."`` or ``".."``, or has a ``/``,
+                ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
@@ -435,7 +442,8 @@ class EnvironmentsApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``project_key`` or ``environment_key`` is empty, ``"."`` or ``".."``, or
-                has a ``/``, ``?``, ``#`` or ``%``. Nothing is sent then.
+                has a ``/``, ``?``, ``#``, ``%``, backslash or control character. Nothing is sent
+                then.
         """
         project = path_segment(project_key, name="project_key")
         environment = path_segment(environment_key, name="environment_key")
