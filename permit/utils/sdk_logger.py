@@ -10,6 +10,11 @@ from yarl import URL
 REDACTED = "[REDACTED]"
 # The settings whose URL the SDK's requests go to.
 UrlSetting: TypeAlias = Literal["api_url", "pdp"]
+# The default of each setting, which the error for a URL that does not parse gives as an example.
+_EXAMPLE_URLS: dict[UrlSetting, str] = {
+    "api_url": "https://api.permit.io",
+    "pdp": "http://localhost:7766",
+}
 # What the client's start-up line, and the warning a client may issue as it is created, show
 # in place of an `api_url` or `pdp` that every request refuses (see `url_refusal`).
 CREDENTIALS_HIDDEN = "<url with credentials hidden>"
@@ -203,15 +208,17 @@ def url_refusal(setting: UrlSetting, url: str) -> str | None:
     """
     if not _may_hold_credentials(url):
         return None
-    found = (
-        "holds an '@', which in a URL marks a user name or password"
-        if "@" in url
-        else "does not parse as a URL"
-    )
+    if "@" in url:
+        return (
+            f"{setting} holds an '@', which in a URL marks a user name or password, so the SDK "
+            f"sent no request. The SDK authenticates with the API key and cannot send "
+            f"credentials in a URL. Set {setting} to the server's URL with no user name or "
+            f"password in it."
+        )
     return (
-        f"{setting} {found}, so the SDK sent no request. The SDK authenticates with the API "
-        f"key and cannot send credentials in a URL. Set {setting} to the server's URL with no "
-        f"user name or password in it."
+        f"{setting} does not parse as a URL, so the SDK sent no request. Set {setting} to a "
+        f"URL such as {_EXAMPLE_URLS[setting]}: check its host and port, and the brackets "
+        f"around an IPv6 host."
     )
 
 

@@ -1090,14 +1090,21 @@ def refused_url(template: str, httpserver: HTTPServer) -> str:
     return template.format(user=URL_USER, password=URL_PASSWORD, key=SENTINEL, address=address)
 
 
-def refusal(
-    setting: str, found: str = "holds an '@', which in a URL marks a user name or password"
-) -> str:
-    """The message of the ValueError a request raises for an api_url or pdp it refuses."""
+def refusal(setting: str) -> str:
+    """The message of the ValueError a request raises for an api_url or pdp with an "@"."""
     return (
-        f"{setting} {found}, so the SDK sent no request. The SDK authenticates with the API key "
-        f"and cannot send credentials in a URL. Set {setting} to the server's URL with no user "
-        f"name or password in it."
+        f"{setting} holds an '@', which in a URL marks a user name or password, so the SDK sent "
+        f"no request. The SDK authenticates with the API key and cannot send credentials in a "
+        f"URL. Set {setting} to the server's URL with no user name or password in it."
+    )
+
+
+def unparsed_refusal(setting: str) -> str:
+    """The message of the ValueError a request raises for an api_url or pdp that won't parse."""
+    example = {"api_url": "https://api.permit.io", "pdp": "http://localhost:7766"}[setting]
+    return (
+        f"{setting} does not parse as a URL, so the SDK sent no request. Set {setting} to a URL "
+        f"such as {example}: check its host and port, and the brackets around an IPv6 host."
     )
 
 
@@ -1200,7 +1207,8 @@ async def test_a_request_refuses_an_api_url_or_pdp_that_does_not_parse(
     for call, setting in calls_and_settings(permit):
         with pytest.raises(ValueError) as caught:  # noqa: PT011 - the message is checked below
             await resolved(call())
-        assert str(caught.value) == refusal(setting, "does not parse as a URL")
+        assert str(caught.value) == unparsed_refusal(setting)
+        assert url not in str(caught.value)
         assert caught.value.__cause__ is None
         assert caught.value.__context__ is None
     await resolved(permit.close())

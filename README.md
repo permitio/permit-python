@@ -139,6 +139,9 @@ permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
     Set pdp to the server's URL with no user name or password in it.
     ```
 
+    The message for a URL that does not parse says that instead, and gives the setting's
+    default as an example.
+
 - The `@` counts wherever it is, since a parser can read the credentials as something else:
   `http://user:12345/x@host` parses as host `user` and port 12345. Write an `@` that is part
   of the URL's path as `%40`.
