@@ -593,11 +593,13 @@ messages can differ from 2.x:
 - The `tests` package is no longer installed into your site-packages next to `permit`.
 - From 3.1.0, a `pdp` or `api_url` that holds an `@`, as a URL with a user name or password
   does, or that does not parse as a URL, makes every request to it raise `ValueError` before
-  anything is sent. The message names the setting and never shows the URL. Before, the
-  decision queries (`check()`, `bulk_check()` and the others) raised `PermitConnectionError`
-  for most such values, and every request did for a URL with credentials whose scheme is not
-  `http` or `https`. Where your code catches `PermitConnectionError` for a misconfigured
-  `pdp` or `api_url`, catch `ValueError` too, or fix the setting (see
+  anything is sent. The message names the setting and never shows the URL. Before, aiohttp
+  raised a `ValueError` of its own for a well-formed `http` or `https` URL with a user name or
+  password. Some of the other forms raised `PermitConnectionError`: the decision queries
+  (`check()`, `bulk_check()` and the others) for a URL that does not parse, and every request
+  for a URL with credentials whose scheme is not `http` or `https`. Where your code catches
+  `PermitConnectionError` for a misconfigured `pdp` or `api_url`, catch `ValueError` too, or
+  fix the setting (see
   [Server URLs](https://github.com/permitio/permit-python#server-urls) in the README).
 
 ## Staying on 2.x for now

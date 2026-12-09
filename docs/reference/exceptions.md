@@ -10,8 +10,9 @@ such as a proxy's `text/html` page, raises a `PermitConnectionError` too, as it 
 
 A `pdp` or `api_url` that holds an `@`, as a URL with a user name or password does, or that
 does not parse as a URL, makes every request to it raise a `ValueError`, not a `PermitError`,
-before anything is sent. Before 3.1.0, the PDP's decision queries raised
-`PermitConnectionError` for most such values.
+before anything is sent. Before 3.1.0, aiohttp raised a `ValueError` of its own for a
+well-formed `http` or `https` URL with a user name or password; some of the other forms raised
+`PermitConnectionError`, and now raise this `ValueError` too.
 
 ::: permit.exceptions.PermitError
 
