@@ -194,6 +194,8 @@ jobs:
           while (( SECONDS < 300 )); do
             if curl -sf --max-time 5 http://localhost:7766/healthy > /dev/null 2>&1; then
               echo "PDP healthy after ${SECONDS}s"
+              # The PDP logs step below starts its log here.
+              echo "PDP_HEALTHY_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
               exit 0
             fi
             sleep 1
@@ -226,17 +228,59 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      # Most of the PDP's log is its once-a-second health checks, which push the
-      # startup out of any tail. Drop the GET /health requests and every
-      # "Health check failed: horizon" line but the first, which says why the PDP
-      # was not healthy. The tail then shows how the policy and data fetches went:
-      # response codes, retries, restarts and errors.
+      # The PDP's log from the moment it became healthy, which is when the tests
+      # start, or all of it when it never did. The once-a-second GET /health lines
+      # are dropped, and every "Health check failed: horizon" line but the first,
+      # which says why the PDP was not healthy. The rest shows how the policy and
+      # data fetches went: what arrived when, retries, restarts and errors. The
+      # scratch environment's API key, any other Permit key, JWTs and bearer tokens
+      # are replaced before the log is written, as an artifact is not masked the way
+      # the job log is. The job log shows the first and last 512 KiB; the
+      # pdp-log-${{ matrix.dependency-group }} artifact holds all of it.
       - name: PDP logs
         if: failure()
+        env:
+          ENV_API_KEY: ${{ env.ENV_API_KEY }}
+          PDP_HEALTHY_AT: ${{ env.PDP_HEALTHY_AT }}
         run: |
-          docker logs permit-pdp 2>&1 \
+          set -uo pipefail
+          log="${RUNNER_TEMP}/pdp-log/pdp.log"
+          mkdir -p "$(dirname "${log}")"
+          # A failure here, such as no container, leaves docker's message in the log.
+          {
+            if [[ -n "${PDP_HEALTHY_AT:-}" ]]; then
+              docker logs --since "${PDP_HEALTHY_AT}" permit-pdp 2>&1 || true
+            else
+              docker logs permit-pdp 2>&1 || true
+            fi
+          } \
             | awk '/Health check failed: horizon/ && seen++ {next} !/GET \/health/' \
-            | tail -300 || true
+            | perl -pe '
+                BEGIN { $key = $ENV{ENV_API_KEY} // "" }
+                s/\Q$key\E/***/g if length $key;
+                s/permit_key_[A-Za-z0-9]+/permit_key_***/g;
+                s/eyJ[\w-]+\.[\w-]+\.[\w-]*/***/g;
+                s/(Bearer\s+)\S+/$1***/gi;
+              ' > "${log}"
+          size=$(wc -c < "${log}")
+          half=$((512 * 1024))
+          echo "PDP log since ${PDP_HEALTHY_AT:-the container started}: ${size} bytes"
+          if (( size <= 2 * half )); then
+            cat "${log}"
+          else
+            head -c "${half}" "${log}"
+            printf '\n[... %d bytes cut; the uploaded PDP log has them ...]\n' "$((size - 2 * half))"
+            tail -c "${half}" "${log}"
+          fi
+
+      - name: Upload the PDP log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdp-log-${{ matrix.dependency-group }}
+          path: ${{ runner.temp }}/pdp-log/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Stop the PDP
         if: always()
@@ -415,6 +459,8 @@ jobs:
           while (( SECONDS < 300 )); do
             if curl -sf --max-time 5 http://localhost:7766/healthy > /dev/null 2>&1; then
               echo "PDP healthy after ${SECONDS}s"
+              # The PDP logs step below starts its log here.
+              echo "PDP_HEALTHY_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
               exit 0
             fi
             sleep 1
@@ -453,12 +499,51 @@ jobs:
           print(f"all {tests} tests ran")
           PY
 
+      # The same log as in `pytest`, uploaded as pdp-log-${{ matrix.env-suffix }}.
       - name: PDP logs
         if: failure() && matrix.pdp-image != ''
+        env:
+          ENV_API_KEY: ${{ env.ENV_API_KEY }}
+          PDP_HEALTHY_AT: ${{ env.PDP_HEALTHY_AT }}
         run: |
-          docker logs permit-pdp 2>&1 \
+          set -uo pipefail
+          log="${RUNNER_TEMP}/pdp-log/pdp.log"
+          mkdir -p "$(dirname "${log}")"
+          # A failure here, such as no container, leaves docker's message in the log.
+          {
+            if [[ -n "${PDP_HEALTHY_AT:-}" ]]; then
+              docker logs --since "${PDP_HEALTHY_AT}" permit-pdp 2>&1 || true
+            else
+              docker logs permit-pdp 2>&1 || true
+            fi
+          } \
             | awk '/Health check failed: horizon/ && seen++ {next} !/GET \/health/' \
-            | tail -300 || true
+            | perl -pe '
+                BEGIN { $key = $ENV{ENV_API_KEY} // "" }
+                s/\Q$key\E/***/g if length $key;
+                s/permit_key_[A-Za-z0-9]+/permit_key_***/g;
+                s/eyJ[\w-]+\.[\w-]+\.[\w-]*/***/g;
+                s/(Bearer\s+)\S+/$1***/gi;
+              ' > "${log}"
+          size=$(wc -c < "${log}")
+          half=$((512 * 1024))
+          echo "PDP log since ${PDP_HEALTHY_AT:-the container started}: ${size} bytes"
+          if (( size <= 2 * half )); then
+            cat "${log}"
+          else
+            head -c "${half}" "${log}"
+            printf '\n[... %d bytes cut; the uploaded PDP log has them ...]\n' "$((size - 2 * half))"
+            tail -c "${half}" "${log}"
+          fi
+
+      - name: Upload the PDP log
+        if: failure() && matrix.pdp-image != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdp-log-${{ matrix.env-suffix }}
+          path: ${{ runner.temp }}/pdp-log/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Stop the PDP
         if: always() && matrix.pdp-image != ''
@@ -1129,7 +1214,8 @@ jobs:
       # installed above and download its vulnerability database, the tests of
       # the release workflow's tag check, which read it with yq, the tests of
       # the wheel and sdist check, which read both workflows that run it, and
-      # the tests of the scratch environments' cleanup, which run its bash.
+      # the tests of the scratch environments' cleanup and of the PDP log steps,
+      # which run their bash.
       - name: Run CI script tests
         run: >-
           uv run --locked --only-dev
@@ -1139,6 +1225,7 @@ jobs:
           .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
           .github/scripts/test_check_release_version.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
+          .github/scripts/test_pdp_log_steps.py
 
       - name: Shellcheck the shell scripts
         run: shellcheck .github/scripts/audit-deps.sh scripts/generate_models.sh
