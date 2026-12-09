@@ -591,6 +591,14 @@ messages can differ from 2.x:
   `/facts/bulk/tenants`; 2.x sent them to its users endpoint.
 - `resource_instances.list(detailed_key=...)` works; 2.x raised `TypeError` on the boolean.
 - The `tests` package is no longer installed into your site-packages next to `permit`.
+- From 3.1.0, a `pdp` or `api_url` that holds an `@`, as a URL with a user name or password
+  does, or that does not parse as a URL, makes every request to it raise `ValueError` before
+  anything is sent. The message names the setting and never shows the URL. Before, the
+  decision queries (`check()`, `bulk_check()` and the others) raised `PermitConnectionError`
+  for most such values, and every request did for a URL with credentials whose scheme is not
+  `http` or `https`. Where your code catches `PermitConnectionError` for a misconfigured
+  `pdp` or `api_url`, catch `ValueError` too, or fix the setting (see
+  [Server URLs](https://github.com/permitio/permit-python#server-urls) in the README).
 
 ## Staying on 2.x for now
 

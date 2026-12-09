@@ -115,6 +115,8 @@ class ElementsApi(BasePermitApi):
 
         Raises:
             PermitApiError: If the API returns an error HTTP status code.
+            ValueError: If ``api_url`` holds an ``@``, as a URL with a user name or
+                password does, or does not parse as a URL. The request is not sent.
         """
         if isinstance(user_id, UUID):
             user_id = str(user_id)

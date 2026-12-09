@@ -24,7 +24,13 @@ from permit.config import PermitConfig
 
 
 class PermitApiClient(DeprecatedApi):
-    """Entry point to the Permit REST API; one attribute per API area."""
+    """Entry point to the Permit REST API; one attribute per API area.
+
+    Every request of these APIs raises ``ValueError``, and is not sent, when ``api_url``
+    holds an ``@``, as a URL with a user name or password does, or does not parse as a URL.
+    So do the facts requests sent to ``pdp`` with ``proxy_facts_via_pdp`` on, for such a
+    ``pdp``.
+    """
 
     def __init__(self, config: PermitConfig) -> None:
         """Constructs a new instance of the ApiClient class with the specified SDK configuration.

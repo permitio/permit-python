@@ -385,6 +385,8 @@ class Enforcer:
         Raises:
             PermitConnectionError: If an error occurs while sending the authorization request to the
                 PDP, or the PDP answers with a body that is not an authorized-users result.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
 
         Examples:
             ```python
@@ -518,6 +520,8 @@ class Enforcer:
             PermitConnectionError: If an error occurs while sending the authorization request to the
                 PDP, or the PDP's answer does not hold one boolean ``allow`` per query. No
                 decision of the call is returned then.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
 
         Examples:
             ```python
@@ -658,6 +662,8 @@ class Enforcer:
             PermitConnectionError: If an error occurs while sending the authorization request to the
                 PDP, or the PDP's answer has no boolean ``allow``. Any other ``allow``, such as
                 ``"false"``, ``1`` or null, is not read as allowed or denied.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
 
         Examples:
             ```python
@@ -803,6 +809,8 @@ class Enforcer:
         Raises:
             PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
                 other error status, answers without a boolean ``allow``, or cannot be reached.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
         normalized_user: UserInput = (
             UserInput(key=user) if isinstance(user, str) else UserInput(**user)
@@ -898,6 +906,8 @@ class Enforcer:
         Raises:
             PermitConnectionError: If the PDP rejects the request, cannot be reached, or answers
                 with a body that is not a JSON object of permissions.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
         input_data: dict[str, Any] = {
             "user": {"key": user} if isinstance(user, str) else user,
@@ -989,6 +999,8 @@ class Enforcer:
         Raises:
             PermitConnectionError: If the PDP answers an error status, answers with a body
                 that is not a JSON list of tenants, or cannot be reached.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
         normalized_user: UserInput = (
             UserInput(key=user) if isinstance(user, str) else UserInput(**user)
@@ -1073,6 +1085,8 @@ class Enforcer:
             PermitConnectionError: If an error occurs while sending the request to the PDP, or
                 the PDP's answer does not hold one boolean ``allow`` per resource. No resource
                 is returned then.
+            ValueError: If ``pdp`` holds an ``@``, as a URL with a user name or password
+                does, or does not parse as a URL. The query is not sent.
         """
         requests: list[CheckQuery] = []
         for resource in resources:

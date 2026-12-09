@@ -412,7 +412,12 @@ class SimpleHttpClient:
 
 
 class BasePermitApi:
-    """The base class for Permit APIs."""
+    """The base class for Permit APIs.
+
+    Each request raises ``ValueError``, and is not sent, when the URL it goes to,
+    ``api_url``, or ``pdp`` for the facts requests with ``proxy_facts_via_pdp`` on, holds an
+    ``@`` or does not parse as a URL (see ``url_refusal``).
+    """
 
     def __init__(self, config: PermitConfig) -> None:
         """Initialize a BasePermitApi.
