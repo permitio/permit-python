@@ -1,9 +1,10 @@
-"""Each key or id a permit.api method puts in its URL path is one segment (PER-20642).
+"""Each key or id a client method puts in its URL path is one segment (PER-20642).
 
-Every public method of ``permit.api`` is found by introspection, on the async and on the
-blocking client, and called with generated arguments: every string and UUID it takes, as an
-argument or as a field of a model argument, is a distinct token. The tokens in the path of
-the request the method sends are its path arguments.
+Every public method of ``permit.api``, ``permit.elements`` and ``permit.pdp_api`` is found by
+introspection, on the async and on the blocking client, and called with generated arguments:
+every string and UUID it takes, as an argument or as a field of a model argument, is a
+distinct token. The tokens in the path of the request the method sends are its path
+arguments. Only methods of ``permit.api`` have any: the others send ids in bodies and queries.
 
 ``PATH_ARGUMENTS`` lists them. ``test_the_path_arguments_are_the_listed_ones`` fails for a
 method that puts an argument in its path and is not listed there, so a method added later
@@ -15,6 +16,10 @@ request target as it was sent, still percent-encoded:
 - a value that cannot be one segment raises ``ValueError`` that names the argument, and
   nothing is sent;
 - a valid key, an email or a ``"<type>:<key>"`` instance id is sent byte for byte as it is.
+
+The methods in ``FACTS_PROXY_METHODS`` send their requests to the PDP's facts proxy when
+``proxy_facts_via_pdp`` is on, which decodes the path once more before it forwards it: they
+are tested that way too.
 
 Every request is answered 404 by a local ``KeepAliveServer``, which each method raises as a
 ``PermitApiError``: only the request it sent matters here. The server keeps connections
@@ -40,6 +45,7 @@ from permit.api.base import BasePermitApi
 from permit.api.context import ApiContext, ApiContextLevel
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
+from permit.pdp_api.base import BasePdpPermitApi
 from permit.sync import Permit as SyncPermit
 from tests.keepalive_server import KeepAliveServer
 from tests.utils import ENVIRONMENT, FACTS, NOT_FOUND, ORG, PROJECT
@@ -50,7 +56,8 @@ pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 FLAVOURS = ["async", "sync"]
 
 # Every method that puts an argument in its URL path, and those arguments: a parameter by
-# its name, a field of a model argument as "<parameter>.<field>".
+# its name, a field of a model argument as "<parameter>.<field>". A method of permit.api is
+# named by its path under permit.api, such as "users.get".
 PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "access_requests.approve": (
         "access_request_id",
@@ -202,6 +209,42 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "users.update": ("user_key",),
 }
 
+# The methods of PATH_ARGUMENTS that send their requests to the PDP's facts proxy, at
+# "/facts/...", when proxy_facts_via_pdp is on: those of users, tenants and
+# resource_instances, and the deprecated methods that call them.
+FACTS_PROXY_METHODS = frozenset(
+    {
+        "assign_role",
+        "delete_tenant",
+        "delete_user",
+        "get_tenant",
+        "get_user",
+        "resource_instances.delete",
+        "resource_instances.get",
+        "resource_instances.get_by_id",
+        "resource_instances.get_by_key",
+        "resource_instances.update",
+        "sync_user",
+        "tenants.delete",
+        "tenants.delete_tenant_user",
+        "tenants.get",
+        "tenants.get_by_id",
+        "tenants.get_by_key",
+        "tenants.list_tenant_users",
+        "tenants.update",
+        "unassign_role",
+        "update_tenant",
+        "users.assign_role",
+        "users.delete",
+        "users.get",
+        "users.get_by_id",
+        "users.get_by_key",
+        "users.sync",
+        "users.unassign_role",
+        "users.update",
+    }
+)
+
 REFUSED = ("refused",)
 
 # Values for a path argument, and what a method must do with each:
@@ -241,7 +284,7 @@ SEGMENT = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})+")
 
 
 class Target(NamedTuple):
-    """A method, by its dotted path under ``permit.api``, and the arguments to call it with."""
+    """A method, by its name in ``public_methods()``, and the arguments to call it with."""
 
     path: str
     kwargs: dict[str, Any]
@@ -265,9 +308,8 @@ def server() -> Iterator[KeepAliveServer]:
         yield server
 
 
-@pytest.fixture
-def config(server: KeepAliveServer) -> PermitConfig:
-    """The API and the PDP at ``server``.
+def make_config(server: KeepAliveServer, *, facts_via_pdp: bool) -> PermitConfig:
+    """The API and the PDP at ``server``, the facts requests sent to the PDP if ``facts_via_pdp``.
 
     The key is organization-level and the context is the environment, which every method of
     ``permit.api`` accepts.
@@ -275,23 +317,45 @@ def config(server: KeepAliveServer) -> PermitConfig:
     context = ApiContext()
     context._save_api_key_accessible_scope(org=ORG)
     context.set_environment_level_context(ORG, PROJECT, ENVIRONMENT)
-    return PermitConfig(token="test-token", api_url=server.url, pdp=server.url, api_context=context)
+    return PermitConfig(
+        token="test-token",
+        api_url=server.url,
+        pdp=server.url,
+        api_context=context,
+        proxy_facts_via_pdp=facts_via_pdp,
+    )
 
 
-def public_methods(api: object) -> dict[str, Callable[..., Any]]:
-    """Every public method of ``api``, a client's ``permit.api``, and of the APIs it holds."""
+@pytest.fixture
+def config(server: KeepAliveServer) -> PermitConfig:
+    """The API and the PDP at ``server``, the facts requests sent to the API."""
+    return make_config(server, facts_via_pdp=False)
+
+
+def public_methods(client: Permit | SyncPermit) -> dict[str, Callable[..., Any]]:
+    """Every public method of a client's ``api``, ``elements`` and ``pdp_api``, and their APIs.
+
+    A method of ``permit.api`` is named by its path under it, such as ``"users.get"``; one of
+    ``permit.elements`` or ``permit.pdp_api`` by its path under the client, such as
+    ``"elements.login_as"``. ``permit.api`` has no API of either name.
+    """
+    return {
+        **_methods(client.api, ""),
+        **_methods(client.elements, "elements."),
+        **_methods(client.pdp_api, "pdp_api."),
+    }
+
+
+def _methods(api: object, prefix: str) -> dict[str, Callable[..., Any]]:
     methods: dict[str, Callable[..., Any]] = {}
     for name in dir(type(api)):
         if name.startswith("_"):
             continue
         value = getattr(api, name)
-        if isinstance(value, BasePermitApi):
-            for method_name in dir(type(value)):
-                method = getattr(value, method_name)
-                if not method_name.startswith("_") and inspect.ismethod(method):
-                    methods[f"{name}.{method_name}"] = method
+        if isinstance(value, (BasePermitApi, BasePdpPermitApi)):
+            methods.update(_methods(value, f"{prefix}{name}."))
         elif inspect.ismethod(value):
-            methods[name] = value
+            methods[f"{prefix}{name}"] = value
     return methods
 
 
@@ -312,7 +376,7 @@ def run(config: PermitConfig, flavour: str, server: KeepAliveServer, build: Buil
         return asyncio.run(_run_async(config, server, build))
     outcomes = []
     with SyncPermit(config) as permit:
-        methods = public_methods(permit.api)
+        methods = public_methods(permit)
         for target in build(methods):
             before = len(server.requests)
             try:
@@ -330,7 +394,7 @@ def run(config: PermitConfig, flavour: str, server: KeepAliveServer, build: Buil
 async def _run_async(config: PermitConfig, server: KeepAliveServer, build: Build) -> list[Outcome]:
     outcomes = []
     async with Permit(config) as permit:
-        methods = public_methods(permit.api)
+        methods = public_methods(permit)
         for target in build(methods):
             before = len(server.requests)
             try:
@@ -519,9 +583,11 @@ def _segment(paths: tuple[str, ...], baseline: tuple[str, ...], token: str) -> s
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("facts_via_pdp", [False, True], ids=["api", "facts-via-pdp"])
 def test_the_path_arguments_are_the_listed_ones(
-    server: KeepAliveServer, config: PermitConfig, flavour: str
+    server: KeepAliveServer, flavour: str, *, facts_via_pdp: bool
 ) -> None:
+    config = make_config(server, facts_via_pdp=facts_via_pdp)
     tokens: dict[str, Tokens] = {}
 
     def build(methods: dict[str, Callable[..., Any]]) -> list[Target]:
@@ -535,17 +601,34 @@ def test_the_path_arguments_are_the_listed_ones(
     assert {name: o for name, o in outcomes.items() if o.error or not o.paths} == {}
     found = {name: tokens[name].in_paths(outcome.paths) for name, outcome in outcomes.items()}
     assert {name: slots for name, slots in found.items() if slots} == PATH_ARGUMENTS
+    via_facts_proxy = {
+        name
+        for name in PATH_ARGUMENTS
+        if any(path.startswith("/facts/") for path in outcomes[name].paths)
+    }
+    assert via_facts_proxy == (FACTS_PROXY_METHODS if facts_via_pdp else set())
 
 
-SLOTS = [(method, slot) for method, slots in PATH_ARGUMENTS.items() for slot in slots]
+SLOTS = [
+    (method, slot, facts_via_pdp)
+    for facts_via_pdp in (False, True)
+    for method, slots in PATH_ARGUMENTS.items()
+    for slot in slots
+    if not facts_via_pdp or method in FACTS_PROXY_METHODS
+]
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize("target", SLOTS, ids=[f"{method}-{slot}" for method, slot in SLOTS])
+@pytest.mark.parametrize(
+    "target",
+    SLOTS,
+    ids=[f"{method}-{slot}{'-facts-via-pdp' * via_pdp}" for method, slot, via_pdp in SLOTS],
+)
 def test_a_path_argument_is_one_segment_or_refused(
-    server: KeepAliveServer, config: PermitConfig, target: tuple[str, str], flavour: str
+    server: KeepAliveServer, target: tuple[str, str, bool], flavour: str
 ) -> None:
-    method, slot = target
+    method, slot, facts_via_pdp = target
+    config = make_config(server, facts_via_pdp=facts_via_pdp)
     values = list(VALUES)
     baseline_tokens = Tokens()
     checks: list[Callable[[object], bool]] = []
