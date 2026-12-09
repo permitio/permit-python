@@ -750,8 +750,10 @@ def test_the_slack_guide_link_points_at_a_contributing_heading(
 
 
 def test_notify_runs_after_a_failed_drift_job(drift_workflow: dict[str, Any]) -> None:
-    # Without always(), a failed `needs` job skips notify, and a red run posts nothing.
+    # Without !cancelled(), a failed `needs` job skips notify, and a red run posts nothing.
+    # always() would also post from a run that was cancelled.
     condition = drift_workflow["jobs"]["notify"]["if"]
-    assert "always()" in condition
+    assert condition.startswith("!cancelled() && (")
+    assert "always()" not in condition
     assert "github.event_name == 'schedule' && needs.drift.result != 'success'" in condition
     assert "github.event_name == 'workflow_dispatch'" in condition

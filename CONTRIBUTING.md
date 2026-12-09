@@ -325,7 +325,10 @@ a test there checks that `.github/api-specs/pdp.source.json` names the pinned im
 ## CI
 
 `.github/workflows/test.yml` holds every check a pull request must pass, and runs on every
-pull request and every push to `main`. Its last job, `CI`, is the one check to require: it
+pull request and every push to `main`. A push to a pull request cancels the runs of its
+older commits, so a pull request only runs its head; runs on `main` are never cancelled.
+Only `CI` and the steps that delete a scratch environment or stop the PDP container keep
+running after a cancel. Its last job, `CI`, is the one check to require: it
 needs every other job in the workflow but the advisory ones (see below), and fails unless
 each of them succeeded. A job that failed, was cancelled or was skipped fails it, because
 GitHub counts a skipped required check as passing. The one exception is `Dependency Review`,

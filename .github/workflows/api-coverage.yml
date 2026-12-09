@@ -124,7 +124,7 @@ jobs:
     timeout-minutes: 5
     needs: [coverage]
     if: |
-      always() && (
+      !cancelled() && (
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'schedule' && needs.coverage.result != 'success')
       )

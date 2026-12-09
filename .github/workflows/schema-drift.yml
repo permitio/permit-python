@@ -108,7 +108,7 @@ jobs:
     timeout-minutes: 5
     needs: [drift]
     if: |
-      always() && (
+      !cancelled() && (
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'schedule' && needs.drift.result != 'success')
       )

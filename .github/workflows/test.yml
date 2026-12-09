@@ -10,7 +10,12 @@ on:
   push:
     branches:
       - main
-      - master
+
+# A push to a PR cancels the PR's older runs, so a PR only runs its head commit.
+# Runs on main are never cancelled: each push to main gets its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: read-only by default. Nothing in this workflow writes to the
 # repository; the Permit API calls authenticate with their own secret, not
@@ -1008,13 +1013,14 @@ jobs:
     name: Post Audit Comment
     runs-on: ubuntu-24.04
     needs: [audit]
-    # always(): the comment matters most when the audit FAILED. The job runs on
+    # !cancelled(): the comment matters most when the audit FAILED, but a
+    # cancelled run (a newer push to the PR) posts nothing. The job runs on
     # every event, so it is never skipped, and its steps post only on a pull
     # request from a branch of this repository; elsewhere they are skipped and
     # the job succeeds. Fork PRs get a read-only token, so the post would fail
     # -- they are served by the ::error:: annotations the audit job emits
     # instead. A push has no PR to comment on.
-    if: always()
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       pull-requests: write
@@ -1091,9 +1097,10 @@ jobs:
               ].join('\n');
             }
 
-            // Nothing cancels the run of a commit the PR has moved past, so it
-            // can finish after the run of the new head. Only the run of the PR's
-            // current head posts, so the comment never shows an older report.
+            // A push to the PR cancels the run of the commit it moved past, but
+            // a re-run of that older run is not cancelled, and can finish after
+            // the run of the new head. Only the run of the PR's current head
+            // posts, so the comment never shows an older report.
             const { data: pr } = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,

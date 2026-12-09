@@ -53,7 +53,7 @@ jobs:
     name: Notify Slack
     runs-on: ubuntu-24.04
     needs: [audit]
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     env:
       # The secrets context is not available in a job-level `if:`, so the
       # webhook is read into the environment here and the steps below gate on

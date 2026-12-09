@@ -10,7 +10,8 @@ block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` ste
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
 The pre-commit job's pydantic 1 step must run the mypy and ty hooks' commands again
-under pydantic 1. The last tests read every workflow: each Slack post must fail its
+under pydantic 1. A push to a PR cancels its older runs, and only the CI job and the
+cleanup steps call always(). The last tests read every workflow: each Slack post must fail its
 job when Slack rejects it, and the workflows, the local actions and dependabot.yml
 must read no secret but those CONTRIBUTING.md lists under "Repository secrets".
 
@@ -675,6 +676,94 @@ def test_ci_runs_each_type_check_hook_under_pydantic_1_too(
     under_pydantic_1 = entry.replace(LOCKED_RUN, f"{LOCKED_RUN}--group pydantic-v1 ", 1)
     commands = find_step(workflow, PYDANTIC_1_STEP)["run"].splitlines()
     assert under_pydantic_1 in commands
+
+
+# --- cancelled runs stop, in every workflow and local action ------------------
+
+# The standard concurrency block: a push to a PR cancels the PR's older runs, and
+# every other run (main, a release) has a group of its own and is never cancelled.
+CONCURRENCY = {
+    "group": (
+        "${{ github.workflow }}-${{ github.event_name == 'pull_request' "
+        "&& github.ref || github.sha }}"
+    ),
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+}
+ALWAYS = re.compile(r"(?<![\w.])always\s*\(\s*\)")
+# On a cancel GitHub evaluates `if:` again and always() is true, so these keep running.
+# CI must, so that a cancelled run fails it rather than skipping it, and so must the
+# steps that release a scratch environment or a container.
+RUN_AFTER_A_CANCEL = {
+    "test.yml: jobs.ci",
+    "test.yml: jobs.pytest: Stop the PDP",
+    "test.yml: jobs.pytest: Delete env ${{ env.ENV_KEY }}",
+    "test.yml: jobs.e2e-unpinned-pdp: Stop the PDP",
+    "test.yml: jobs.e2e-unpinned-pdp: Delete the scratch environment",
+}
+
+
+def always_conditions(path: Path) -> set[str]:
+    """The jobs and steps of a workflow or local action whose `if:` calls always()."""
+    document = read_workflow(path)
+    found: set[str] = set()
+    steps: list[tuple[str, dict[str, Any]]] = [
+        (f"{path.name}: runs", step) for step in document.get("runs", {}).get("steps", [])
+    ]
+    for job_id, job in document.get("jobs", {}).items():
+        if ALWAYS.search(str(job.get("if", ""))):
+            found.add(f"{path.name}: jobs.{job_id}")
+        steps.extend((f"{path.name}: jobs.{job_id}", step) for step in job.get("steps", []))
+    for where, step in steps:
+        if ALWAYS.search(str(step.get("if", ""))):
+            found.add(f"{where}: {step.get('name', step.get('uses'))}")
+    return found
+
+
+def test_only_ci_and_cleanup_steps_run_after_a_cancel() -> None:
+    found: set[str] = set()
+    for path in [*workflow_files(), *action_files()]:
+        found |= always_conditions(path)
+    assert found == RUN_AFTER_A_CANCEL
+
+
+@pytest.mark.parametrize(
+    "condition", ["always()", "${{ always() && x }}", "!cancelled() || always ( )"]
+)
+def test_always_conditions_finds_always_in_any_form(tmp_path: Path, condition: str) -> None:
+    planted = {"jobs": {"job": {"if": condition, "steps": [{"name": "s", "if": condition}]}}}
+    path = tmp_path / "planted.yml"
+    path.write_text(json.dumps(planted), encoding="utf-8")
+    assert always_conditions(path) == {"planted.yml: jobs.job", "planted.yml: jobs.job: s"}
+
+
+@pytest.mark.parametrize("condition", ["${{ !cancelled() }}", "success() && steps.always.outcome"])
+def test_always_conditions_ignores_other_conditions(tmp_path: Path, condition: str) -> None:
+    planted = {"runs": {"steps": [{"name": "s", "if": condition}]}}
+    path = tmp_path / "action.yml"
+    path.write_text(json.dumps(planted), encoding="utf-8")
+    assert always_conditions(path) == set()
+
+
+def test_a_push_to_a_pr_cancels_its_older_test_runs(workflow: dict[str, Any]) -> None:
+    assert workflow["concurrency"] == CONCURRENCY
+
+
+def test_every_pull_request_workflow_cancels_superseded_pr_runs() -> None:
+    checked = []
+    for path in workflow_files():
+        document = read_workflow(path)
+        if "pull_request" not in document["on"]:
+            continue
+        checked.append(path.name)
+        assert document["concurrency"]["cancel-in-progress"] == CONCURRENCY["cancel-in-progress"]
+        assert "github.ref" in document["concurrency"]["group"], path.name
+    assert "test.yml" in checked
+
+
+def test_test_runs_on_pushes_to_main_only(workflow: dict[str, Any]) -> None:
+    # A PR's commits run as a pull_request event; a push trigger on its branch would run
+    # them a second time.
+    assert workflow["on"]["push"] == {"branches": ["main"]}
 
 
 # --- Slack posts in every workflow --------------------------------------------

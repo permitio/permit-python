@@ -95,7 +95,7 @@ runs:
         echo "exit=${render_exit}" >> "$GITHUB_OUTPUT"
 
     - name: Publish to job summary
-      if: always() && steps.render.outputs.exit == '0'
+      if: ${{ !cancelled() && steps.render.outputs.exit == '0' }}
       shell: bash
       run: cat /tmp/audit/comment.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -103,7 +103,7 @@ runs:
     # that reaches a fork PR, where no PR comment is posted for want of a
     # write token.
     - name: Annotate blocking advisories
-      if: always() && steps.audit.outputs.ran == 'true'
+      if: ${{ !cancelled() && steps.audit.outputs.ran == 'true' }}
       shell: bash
       run: |
         set -uo pipefail
@@ -157,12 +157,12 @@ runs:
         fi
         exit "${gate_exit}"
 
-    # if: always() is load-bearing: the Gate step above exits non-zero on a
+    # !cancelled() is load-bearing: the Gate step above exits non-zero on a
     # failing audit, and that is precisely when the jobs that read this
     # artifact (the PR comment, the weekly Slack message) need it to tell
-    # someone what broke.
+    # someone what broke. A cancelled run uploads nothing.
     - name: Upload audit artifacts
-      if: always()
+      if: ${{ !cancelled() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: dependency-audit
