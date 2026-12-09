@@ -43,6 +43,10 @@ of these in its own repository instead:
 For an issue in the Permit cloud service (the Permit API, the Permit app and Elements), or when
 you are not sure where the issue is, report it here.
 
+For an issue in the Permit cloud service, the fix is deployed to the service rather than
+released here; the maintainers tell you in the report when it is, and no advisory names the
+permit package for it.
+
 ## Verifying a release
 
 Releases from 3.1.0 on are uploaded to PyPI by this repository's
