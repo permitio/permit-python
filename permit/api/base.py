@@ -125,8 +125,10 @@ class SimpleHttpClient:
         url_setting: The SDK setting ``client_config["base_url"]`` comes from, ``api_url``
             or ``pdp``. When that URL may hold a user name or password, each request raises
             a ``ValueError`` (see ``url_refusal``), which names the setting, and sends
-            nothing. None, the default, for a client whose ``base_url`` is its own:
-            aiohttp sends the credentials such a URL holds as basic auth.
+            nothing. None, the default, for a client whose ``base_url`` is its own: aiohttp
+            sends the user name and password of an ``http`` or ``https`` URL as basic auth,
+            or, when ``headers`` hold an ``Authorization`` header, raises a ``ValueError``
+            and sends nothing.
 
     Raises:
         TypeError: If ``client_config`` has a key other than those above.
