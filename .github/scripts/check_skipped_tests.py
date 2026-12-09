@@ -246,7 +246,7 @@ def check(args: argparse.Namespace) -> int:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse the command line."""
-    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("report", type=Path, help="the JUnit XML report pytest wrote")
     parser.add_argument("--allowlist", type=Path, help="the allowlist of skips with tickets")
     parser.add_argument(

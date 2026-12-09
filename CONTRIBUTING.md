@@ -392,11 +392,9 @@ repository, and elsewhere succeeds with its steps skipped. When the post fails, 
 the pull request's comment may show an older report and still succeeds: `Dependency Audit`
 is the gate.
 
-Until the `main` ruleset requires `CI` alone, it requires the check names of six jobs:
-`pytest (Pydantic pydantic<2.0.0)`, `pytest (Pydantic pydantic>=2.0.0)`, `pre-commit`,
-`Dependency Audit`, `Audit Script Tests` and `Workflow Hardening`. Do not rename those jobs
-until then: GitHub leaves a required check that never reports pending, which blocks every
-pull request.
+The `main` ruleset requires `CI` alone, by that name. Do not rename it: GitHub leaves a
+required check that never reports pending, which blocks every pull request. The other jobs
+can be renamed freely.
 
 `.github/CODEOWNERS` makes the `@permitio/r-d` team the owner of every file, so GitHub asks
 that team to review every pull request.
@@ -428,6 +426,15 @@ run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
 actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
 that, with the options actionlint uses.
+
+The repository's Actions settings allow only the actions GitHub owns and those of
+`aquasecurity/setup-trivy`, `aquasecurity/trivy-action`, `astral-sh/setup-uv`,
+`pypa/gh-action-pypi-publish`, `rhysd/actionlint`, `slackapi/slack-github-action` and
+`zizmorcore/zizmor-action`, each pinned to a full commit SHA. A workflow that uses any other
+action, itself or through an action it uses, does not start. Install another tool from its
+release, pinned by version and checksum, as the secret scans install gitleaks and TruffleHog
+with `.github/scripts/install-release-binary.sh`, or have a maintainer add the action to
+that list (Settings, Actions, General) before a pull request uses it.
 
 ### Secret scanning
 

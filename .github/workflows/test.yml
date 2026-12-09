@@ -1008,7 +1008,6 @@ jobs:
   # than j178/prek-action, so CI runs the version developers run, Dependabot's
   # uv updates move it, and the dependency audit scans it.
   pre-commit:
-    # The check name the main ruleset requires: keep it exactly.
     name: pre-commit
     runs-on: ubuntu-24.04
     # Under a minute with the hook environments cached; building them all
@@ -1543,11 +1542,8 @@ jobs:
   # Workflow Hardening job fails when a job is in neither needs nor its
   # ADVISORY_JOBS, when a job in needs sets continue-on-error, or when
   # EXPECTED_JOBS is not the number of jobs in needs.
-  # Until the ruleset on main requires CI alone, it requires the check names of
-  # six jobs here, so do not rename those jobs until then (a required check that
-  # never reports leaves every pull request waiting):
-  # "pytest (Pydantic pydantic<2.0.0)", "pytest (Pydantic pydantic>=2.0.0)",
-  # "pre-commit", "Dependency Audit", "Audit Script Tests", "Workflow Hardening".
+  # The ruleset on main requires this check alone, by its name: renaming it leaves
+  # a required check that never reports, and every pull request waits for it.
   ci:
     name: CI
     if: always()
