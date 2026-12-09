@@ -31,7 +31,9 @@ tests". The `e2e` tests need a Permit environment and a PDP: "End-to-end tests".
   host, private repository, customer or person's email. Linear ticket IDs (PER-12345) are
   fine.
 - **No secrets, not even in tests.** Fixtures use fake keys that cannot be real. The gitleaks
-  hook (`.gitleaks.toml`) catches a real-format `permit_key_` before it is committed.
+  hook (`.gitleaks.toml`) catches a real-format `permit_key_` before it is committed. A fake
+  key either breaks that format, with an underscore within the first 20 characters after
+  `permit_key_`, or is allowlisted in `.gitleaks.toml` by its exact value.
 - **Zero warnings.** ruff runs `select = ["ALL"]`, mypy is strict, ty fails on warnings, and
   pytest turns every warning into an error. Silence a finding only on its line, with the
   reason.

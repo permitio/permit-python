@@ -15,10 +15,16 @@ description = "Permit.io API key"
 regex = '''permit_key_[A-Za-z0-9]{20,}'''
 keywords = ["permit_key_"]
 
+# A made-up key in a test either breaks the pattern, with a character other than a
+# letter or a digit within its first 20 after `permit_key_`, or is listed here by its
+# exact value.
 [[rules.allowlists]]
 description = "Made-up keys in tests"
 regexes = [
-  # The scratch environment's key in the PDP log step's tests.
+  # The keys of the CI project and of its scratch environment in the tests of the
+  # workflow steps: .github/scripts/test_scratch_env_steps.py uses both, and
+  # .github/scripts/test_pdp_log_steps.py the scratch environment's.
+  '''^permit_key_TheProjectKeyOfTheCiProject$''',
   '''^permit_key_TheScratchEnvironmentKey$''',
 ]
 
