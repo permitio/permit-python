@@ -1,0 +1,29 @@
+{
+  "skips": [
+    {
+      "test": "tests.test_cloud_pdp_e2e",
+      "ticket": "PER-16676",
+      "reason": "Runs against the cloud PDP only, and skips wherever PDP_URL names a PDP container, as it does in the pytest lanes and the latest-PDP leg. The e2e (cloud PDP) leg runs the module and fails when any of its tests is skipped."
+    },
+    {
+      "test": "tests.test_environment_copy_e2e::test_copy_async_copies_an_environment_into_a_new_one",
+      "ticket": "PER-16737",
+      "reason": "copy_async() needs a project-level API key. The CI jobs hold the scratch environment's key, which is environment-level."
+    },
+    {
+      "test": "tests.test_fix_pydantic1_deprecation::test_importing_permit_on_pydantic_1_warns_once_at_the_import",
+      "ticket": "PER-16236",
+      "reason": "Runs on pydantic 1 only, so every pydantic 2 run skips it. It goes when the SDK drops pydantic 1."
+    },
+    {
+      "test": "tests.test_fix_pydantic1_deprecation::test_importing_permit_on_pydantic_2_does_not_warn",
+      "ticket": "PER-16236",
+      "reason": "Runs on pydantic 2 only, so the pydantic 1 lane skips it. The skip goes when the SDK drops pydantic 1."
+    },
+    {
+      "test": "tests.test_fix_logging::test_the_pure_python_parser_is_in_use",
+      "ticket": "PER-16680",
+      "reason": "Runs only in the pytest subprocess that test_the_raw_answers_hold_no_key_on_the_pure_python_parser starts with AIOHTTP_NO_EXTENSIONS=1, and skips everywhere else."
+    }
+  ]
+}

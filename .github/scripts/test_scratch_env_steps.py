@@ -1,12 +1,14 @@
-"""Tests for the scratch-environment cleanup in .github/workflows/test.yml.
+"""Tests for the scratch-environment steps in .github/workflows/test.yml.
 
 The `pytest` lanes and both legs of `e2e-unpinned-pdp` each create a scratch Permit
-environment and delete it in a last step that runs whatever happened before it.
-These tests read each delete step and its `env:` from test.yml with yq (mikefarah
-v4) and run its bash as GitHub runs a step with no `shell:` (`bash -e`), with a
-stand-in for curl on PATH that answers with a chosen HTTP status, or fails as a
-timeout does, and records each request. The last test checks that every curl in
-every workflow has a time limit.
+environment, read its API key, and delete it in a last step that runs whatever
+happened before it. These tests read each of those steps and its `env:` from test.yml
+with yq (mikefarah v4) and run its bash as GitHub runs a step with no `shell:`
+(`bash -e`), with a stand-in for curl on PATH that answers with a chosen HTTP status
+and body, or fails as a timeout does, and records each request, its arguments and the
+headers it read from stdin. The project API key must reach curl only through stdin,
+never on its command line. The last tests check that every curl in every workflow has
+a time limit and that no curl or docker command line carries a secret.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_scratch_env_steps.py
@@ -35,18 +37,21 @@ PROJECT_ID = "project-id"
 ENV_ID = "0123456789abcdef0123456789abcdef"
 ENV_KEY = "python-sdk-ci-123-1-pdp-latest"
 ENVS_URL = f"https://api.permit.io/v2/projects/{PROJECT_ID}/envs"
+PROJECT_API_KEY = "permit_key_TheProjectKeyOfTheCiProject"
 LEAKED = "::warning title=Scratch env leaked::"
 
-# Answers like curl: the body goes to stdout or to -o's file, -w's %{http_code} to
-# stdout after it, and -f turns a status of 400 or more into exit 22. CURL_EXIT set
-# stands for a transfer that got no response (28 is a timeout), which curl reports
-# as status 000. Each call appends its method and URL to CURL_LOG.
+# Answers like curl: the body (CURL_BODY, or {}) goes to stdout or to -o's file, -w's
+# %{http_code} to stdout after it, and -f turns a status of 400 or more into exit 22.
+# `-H @-` reads header lines from stdin. CURL_EXIT set stands for a transfer that got no
+# response (28 is a timeout), which curl reports as status 000. Each call appends its
+# method and URL to CURL_LOG, and its arguments and headers, as JSON, to CURL_CALLS.
 FAKE_CURL = """\
+import json
 import os
 import sys
 
 args = sys.argv[1:]
-method, url, out, write_out, fail = "GET", None, None, "", False
+method, url, out, write_out, fail, headers = "GET", None, None, "", False, []
 i = 0
 while i < len(args):
     arg = args[i]
@@ -59,7 +64,13 @@ while i < len(args):
     elif arg == "-w":
         i += 1
         write_out = args[i]
-    elif arg in ("-H", "-d", "--max-time", "--retry"):
+    elif arg == "-H":
+        i += 1
+        if args[i] == "@-":
+            headers.extend(line.rstrip("\\r\\n") for line in sys.stdin if line.strip())
+        else:
+            headers.append(args[i])
+    elif arg in ("-d", "--max-time", "--retry"):
         i += 1
     elif arg == "--fail" or (arg[:1] == "-" and arg[1:2] != "-" and "f" in arg):
         fail = True
@@ -68,10 +79,12 @@ while i < len(args):
     i += 1
 with open(os.environ["CURL_LOG"], "a", encoding="utf-8") as log:
     log.write(f"{method} {url}\\n")
+with open(os.environ["CURL_CALLS"], "a", encoding="utf-8") as calls:
+    calls.write(json.dumps({"argv": args, "headers": headers}) + "\\n")
 code = int(os.environ.get("CURL_EXIT", "0"))
 status = "000" if code else os.environ["CURL_STATUS"]
 if not code:
-    body = "{}"
+    body = os.environ.get("CURL_BODY", "{}")
     if out is None:
         sys.stdout.write(body)
     elif out != "/dev/null":
@@ -110,22 +123,29 @@ def workflow() -> dict[str, Any]:
     return read_workflow(WORKFLOWS / "test.yml")
 
 
-@pytest.fixture(params=DELETE_STEPS, ids=[job for job, _ in DELETE_STEPS])
-def delete_step(request: pytest.FixtureRequest, workflow: dict[str, Any]) -> dict[str, Any]:
-    job, name = request.param
+def find_step(workflow: dict[str, Any], job: str, name: str) -> dict[str, Any]:
     steps = [step for step in workflow["jobs"][job]["steps"] if step.get("name") == name]
     assert len(steps) == 1, f"expected one step named {name!r} in job {job!r}"
     step: dict[str, Any] = steps[0]
+    assert "shell" not in step, "the tests run the step as GitHub's default shell does"
     return step
 
 
-class Cleanup:
-    """Runs a delete step against the stand-in curl and keeps what it requested."""
+@pytest.fixture(params=DELETE_STEPS, ids=[job for job, _ in DELETE_STEPS])
+def delete_step(request: pytest.FixtureRequest, workflow: dict[str, Any]) -> dict[str, Any]:
+    job, name = request.param
+    return find_step(workflow, job, name)
+
+
+class StepWithCurl:
+    """Runs a step against the stand-in curl and keeps what it requested."""
 
     def __init__(self, step: dict[str, Any], tmp_path: Path) -> None:
         self.step = step
         self.tmp_path = tmp_path
         self.log = tmp_path / "curl.log"
+        self.calls_log = tmp_path / "curl-calls.jsonl"
+        self.github_env = tmp_path / "github_env"
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         curl = bin_dir / "curl"
@@ -133,28 +153,27 @@ class Cleanup:
         curl.chmod(0o755)
         self.path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
 
-    def run(
-        self, *, env_id: str, env_key: str, status: str = "204", curl_exit: int = 0
+    def run_with(
+        self, env: dict[str, str], *, status: str, body: str = "{}", curl_exit: int = 0
     ) -> subprocess.CompletedProcess[str]:
-        assert "shell" not in self.step, "the tests run the step as GitHub's default shell does"
         script = self.tmp_path / "step.sh"
         script.write_text(self.step["run"], encoding="utf-8")
         # The step's own env: names what it reads; the values stand in for its expressions.
-        assert set(self.step["env"]) == {"PROJECT_ID", "ENV_ID", "ENV_KEY", "PROJECT_API_KEY"}
-        env = {
+        assert set(self.step["env"]) == set(env)
+        full_env = {
+            **env,
             "PATH": self.path,
-            "PROJECT_ID": PROJECT_ID,
-            "ENV_ID": env_id,
-            "ENV_KEY": env_key,
-            "PROJECT_API_KEY": "project-api-key",
+            "GITHUB_ENV": str(self.github_env),
             "CURL_LOG": str(self.log),
+            "CURL_CALLS": str(self.calls_log),
             "CURL_STATUS": status,
+            "CURL_BODY": body,
         }
         if curl_exit:
-            env["CURL_EXIT"] = str(curl_exit)
+            full_env["CURL_EXIT"] = str(curl_exit)
         return subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
             [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
-            env=env,
+            env=full_env,
             cwd=self.tmp_path,
             capture_output=True,
             text=True,
@@ -166,10 +185,48 @@ class Cleanup:
             return []
         return self.log.read_text(encoding="utf-8").splitlines()
 
+    def calls(self) -> list[dict[str, list[str]]]:
+        if not self.calls_log.exists():
+            return []
+        lines = self.calls_log.read_text(encoding="utf-8").splitlines()
+        return [json.loads(line) for line in lines]
+
+    def exported(self) -> dict[str, str]:
+        """What the step wrote to $GITHUB_ENV."""
+        if not self.github_env.exists():
+            return {}
+        lines = self.github_env.read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+
+class Cleanup(StepWithCurl):
+    """Runs a delete step against the stand-in curl."""
+
+    def run(
+        self, *, env_id: str, env_key: str, status: str = "204", curl_exit: int = 0
+    ) -> subprocess.CompletedProcess[str]:
+        env = {
+            "PROJECT_ID": PROJECT_ID,
+            "ENV_ID": env_id,
+            "ENV_KEY": env_key,
+            "PROJECT_API_KEY": PROJECT_API_KEY,
+        }
+        return self.run_with(env, status=status, curl_exit=curl_exit)
+
 
 @pytest.fixture
 def cleanup(delete_step: dict[str, Any], tmp_path: Path) -> Cleanup:
     return Cleanup(delete_step, tmp_path)
+
+
+def assert_key_only_on_stdin(step: StepWithCurl) -> None:
+    """Every request sent the project key in a header curl read from stdin, never in argv."""
+    calls = step.calls()
+    assert calls, "the step sent no request"
+    for call in calls:
+        assert f"Authorization: Bearer {PROJECT_API_KEY}" in call["headers"]
+        assert not [arg for arg in call["argv"] if PROJECT_API_KEY in arg], call["argv"]
+        assert "@-" in call["argv"]
 
 
 def test_it_deletes_the_environment_by_the_recorded_id(cleanup: Cleanup) -> None:
@@ -242,6 +299,105 @@ def test_with_neither_key_nor_id_it_sends_nothing(cleanup: Cleanup) -> None:
     assert "::warning" not in result.stdout
 
 
+@pytest.mark.parametrize("env_id", [ENV_ID, ""])
+def test_the_delete_reads_the_project_key_from_stdin(cleanup: Cleanup, env_id: str) -> None:
+    result = cleanup.run(env_id=env_id, env_key=ENV_KEY)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert_key_only_on_stdin(cleanup)
+
+
+# --- creating the environment and reading its key -------------------------------
+
+CREATE_STEPS = [
+    (
+        "pytest",
+        "Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ matrix.pydantic-version }}",
+    ),
+    ("e2e-unpinned-pdp", "Create the scratch environment"),
+]
+FETCH_STEPS = [
+    ("pytest", "Fetch API_KEY of ${{ env.ENV_KEY }}"),
+    ("e2e-unpinned-pdp", "Fetch the scratch environment's API key"),
+]
+ENV_API_KEY = "permit_key_TheScratchEnvironmentKey"
+
+
+def run_create(step: StepWithCurl, body: str) -> subprocess.CompletedProcess[str]:
+    suffix = next(name for name in step.step["env"] if name.endswith("_SUFFIX"))
+    env = {
+        "PROJECT_ID": PROJECT_ID,
+        "ENV_NAME": "python-sdk-ci",
+        "RUN_ID": "123",
+        "RUN_ATTEMPT": "1",
+        suffix: "v2",
+        "PROJECT_API_KEY": PROJECT_API_KEY,
+    }
+    return step.run_with(env, status="200", body=body)
+
+
+def run_fetch(step: StepWithCurl, body: str) -> subprocess.CompletedProcess[str]:
+    env = {"PROJECT_ID": PROJECT_ID, "ENV_ID": ENV_ID, "PROJECT_API_KEY": PROJECT_API_KEY}
+    return step.run_with(env, status="200", body=body)
+
+
+@pytest.fixture(params=CREATE_STEPS, ids=[job for job, _ in CREATE_STEPS])
+def create(
+    request: pytest.FixtureRequest, workflow: dict[str, Any], tmp_path: Path
+) -> StepWithCurl:
+    job, name = request.param
+    return StepWithCurl(find_step(workflow, job, name), tmp_path)
+
+
+@pytest.fixture(params=FETCH_STEPS, ids=[job for job, _ in FETCH_STEPS])
+def fetch(request: pytest.FixtureRequest, workflow: dict[str, Any], tmp_path: Path) -> StepWithCurl:
+    job, name = request.param
+    return StepWithCurl(find_step(workflow, job, name), tmp_path)
+
+
+def test_create_records_the_key_and_the_id_and_sends_the_project_key_on_stdin(
+    create: StepWithCurl,
+) -> None:
+    result = run_create(create, json.dumps({"id": ENV_ID}))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert create.requests() == [f"POST {ENVS_URL}"]
+    assert create.exported() == {"ENV_KEY": "python-sdk-ci-123-1-v2", "ENV_ID": ENV_ID}
+    assert_key_only_on_stdin(create)
+
+
+@pytest.mark.parametrize("body", ["{}", '{"id": null}', "not json"])
+def test_create_fails_without_an_id_having_recorded_the_key(
+    create: StepWithCurl, body: str
+) -> None:
+    # The key comes first, so the delete step can still find what the POST created.
+    result = run_create(create, body)
+
+    assert result.returncode != 0
+    assert create.exported() == {"ENV_KEY": "python-sdk-ci-123-1-v2"}
+
+
+def test_fetch_masks_and_exports_the_environment_key_and_sends_the_project_key_on_stdin(
+    fetch: StepWithCurl,
+) -> None:
+    result = run_fetch(fetch, json.dumps({"secret": ENV_API_KEY}))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert fetch.requests() == [f"GET https://api.permit.io/v2/api-key/{PROJECT_ID}/{ENV_ID}"]
+    assert result.stdout.splitlines() == [f"::add-mask::{ENV_API_KEY}"]
+    assert fetch.exported() == {"ENV_API_KEY": ENV_API_KEY}
+    assert_key_only_on_stdin(fetch)
+
+
+@pytest.mark.parametrize("body", ["{}", '{"secret": null}'])
+def test_fetch_fails_without_a_key(fetch: StepWithCurl, body: str) -> None:
+    result = run_fetch(fetch, body)
+
+    assert result.returncode == 1
+    assert "::error title=API key fetch failed::" in result.stdout
+    assert fetch.exported() == {}
+
+
 # --- every curl in every workflow has a time limit ------------------------------
 
 CURL = re.compile(r"(?<![\w-])curl(?![\w-])")
@@ -277,3 +433,54 @@ def test_curl_commands_finds_continued_lines_and_skips_comments() -> None:
     script = "# curl in a comment\nx=$(curl -sS \\\n  --max-time 5 https://a)\necho curly\n"
 
     assert curl_commands(script) == ["x=$(curl -sS    --max-time 5 https://a)"]
+
+
+# --- no secret on a command line ------------------------------------------------
+
+# The variables the workflows hold secrets in. A process's command line is readable by
+# every other process on the runner, and shows in error messages and traces.
+SECRET_VARIABLE = re.compile(
+    r"\$\{?(PROJECT_API_KEY|ENV_API_KEY|PDP_API_KEY|ORG_PDP_API_KEY|PROJECT_PDP_API_KEY"
+    r"|SLACK_WEBHOOK_URL|GITHUB_TOKEN|GH_TOKEN)\b"
+)
+DOCKER = re.compile(r"(?<![\w-])docker(?![\w-])")
+
+
+def commands(script: str, program: re.Pattern[str]) -> list[str]:
+    """Each command line of a bash script that runs `program`, continuations joined."""
+    joined = re.sub(r"\\\n", " ", script)
+    return [
+        line.strip()
+        for line in joined.splitlines()
+        if not line.lstrip().startswith("#") and program.search(line)
+    ]
+
+
+def test_no_curl_or_docker_command_line_holds_a_secret() -> None:
+    checked: list[str] = []
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job_id, job in read_workflow(path)["jobs"].items():
+            for step in job.get("steps", []):
+                run = str(step.get("run", ""))
+                for command in [*commands(run, CURL), *commands(run, DOCKER)]:
+                    where = f"{path.name}: {job_id}: {step.get('name')}"
+                    assert not SECRET_VARIABLE.search(command), f"{where}: {command}"
+                    checked.append(command)
+    # The scratch environment's create, fetch and delete in two jobs, and the PDP starts.
+    assert len(checked) >= 8, checked
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'curl -H "Authorization: Bearer ${PROJECT_API_KEY}" https://a',
+        'docker run -e PDP_API_KEY="$ENV_API_KEY" image',
+        "curl --max-time 5 https://hooks.example/$SLACK_WEBHOOK_URL",
+    ],
+)
+def test_the_secret_check_finds_a_secret_on_a_command_line(command: str) -> None:
+    assert SECRET_VARIABLE.search(command)
+
+
+def test_the_secret_check_passes_a_variable_docker_reads_from_the_environment() -> None:
+    assert not SECRET_VARIABLE.search("docker run -d -e PDP_API_KEY -e PDP_DEBUG=true image")

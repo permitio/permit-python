@@ -10,7 +10,23 @@ on:
   push:
     branches:
       - main
-      - master
+  # The release workflow (python-sdk-publish.yml) runs every job here before it
+  # builds, with PROJECT_API_KEY passed to it by name. There github.event_name is
+  # `release`: the jobs that serve a pull request (docs, comment, dependency
+  # review), the dependency audit, which the release's own Security Gate
+  # replaces, and the advisory e2e-unpinned-pdp skip, and CI lets them.
+  workflow_call:
+    secrets:
+      PROJECT_API_KEY:
+        required: true
+
+# A push to a PR cancels the PR's older runs, so a PR only runs its head commit.
+# Runs on main are never cancelled: each push to main gets its own group, and
+# so does each release that runs this workflow, as github.workflow is then the
+# release workflow's name and the group holds the tagged commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Least privilege: read-only by default. Nothing in this workflow writes to the
 # repository; the Permit API calls authenticate with their own secret, not
@@ -58,6 +74,15 @@ jobs:
             dependency-group: pydantic-v2
             pydantic-major: '2'
     name: pytest (Pydantic ${{ matrix.pydantic-version }})
+    # A run GitHub starts for Dependabot gets Dependabot's secrets, not the
+    # repository's, so PROJECT_API_KEY is empty and no scratch environment can be
+    # made. On a Dependabot pull request the e2e steps skip, and a step runs the
+    # offline tests and says so in the job summary; the e2e tests run on main once
+    # it merges. The condition names Dependabot twice: github.actor alone is
+    # whoever acted last, and a pull request someone else opened must still run
+    # its e2e tests.
+    env:
+      RUN_E2E: ${{ !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,6 +106,7 @@ jobs:
       # into the script body. zizmor flags the interpolated form as
       # template-injection; env-passing is the canonical fix.
       - name: Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ matrix.pydantic-version }}
+        if: env.RUN_E2E == 'true'
         id: create_env
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
@@ -96,11 +122,14 @@ jobs:
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${PYDANTIC_SUFFIX}"
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
-          response=$(curl -sS --max-time 30 --retry 2 -X POST \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}" \
-            -H 'Content-Type: application/json' \
-            -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
+          # curl reads the Authorization header from stdin (-H @-), and printf is a
+          # bash builtin, so the key is on no process's command line.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X POST \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
+              -H @- \
+              -H 'Content-Type: application/json' \
+              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
 
           ENV_ID=$(echo "$response" | jq -r '.id')
           if [ -z "$ENV_ID" ] || [ "$ENV_ID" = "null" ]; then
@@ -111,15 +140,18 @@ jobs:
           echo "New env created with key: $ENV_KEY"
 
       - name: Fetch API_KEY of ${{ env.ENV_KEY }}
+        if: env.RUN_E2E == 'true'
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          response=$(curl -sS --max-time 30 --retry 2 -X GET \
-            "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}")
+          # The header comes from stdin, as in the step that creates the environment.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X GET \
+              "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
+              -H @-)
 
           ENV_API_KEY=$(echo "$response" | jq -r '.secret')
           if [ -z "$ENV_API_KEY" ] || [ "$ENV_API_KEY" = "null" ]; then
@@ -137,15 +169,18 @@ jobs:
       # every decision request with a 403 whose body is plain text, which the
       # SDK surfaces as "cannot connect to the PDP container". That mismatch is
       # why the ReBAC and RBAC decision tests could never pass.
+      # `-e PDP_API_KEY` with no value hands the container this step's variable,
+      # so the key is not on docker's command line.
       - name: Start the PDP
+        if: env.RUN_E2E == 'true'
         env:
-          ENV_API_KEY: ${{ env.ENV_API_KEY }}
+          PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_IMAGE: ${{ env.PINNED_PDP_IMAGE }}
         run: |
           set -euo pipefail
           docker run -d --name permit-pdp \
             -p 7766:7000 \
-            -e PDP_API_KEY="${ENV_API_KEY}" \
+            -e PDP_API_KEY \
             -e PDP_DEBUG=true \
             "${PDP_IMAGE}"
           echo "PDP container started; it warms up while dependencies install."
@@ -188,6 +223,7 @@ jobs:
       # environment's first policy bundle and data have arrived, which has taken
       # 63-154s in CI. Until then the PDP restarts horizon about once a minute.
       - name: Wait for the PDP
+        if: env.RUN_E2E == 'true'
         run: |
           set -uo pipefail
           # Bound by elapsed time, not by tries: a probe can take up to 5s.
@@ -208,6 +244,7 @@ jobs:
       # request the tests send. The `API Coverage` job below reads the e2e tests' requests
       # from it, for the operations exercised against the real API and PDP.
       - name: Test with pytest
+        if: env.RUN_E2E == 'true'
         env:
           PDP_URL: http://localhost:7766
           API_TIER: prod
@@ -216,11 +253,34 @@ jobs:
           PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-${{ matrix.dependency-group }}.jsonl
-        run: uv run --no-sync pytest -s --cache-clear tests/
+        run: uv run --no-sync pytest -s --cache-clear --junitxml="${RUNNER_TEMP}/junit.xml" tests/
+
+      # On a Dependabot pull request, in place of the step above (see RUN_E2E). The
+      # e2e tests are deselected, not skipped, so the check below passes them.
+      - name: Offline tests (Dependabot pull request)
+        if: env.RUN_E2E != 'true'
+        run: |
+          set -euo pipefail
+          {
+            echo "**e2e tests skipped:** a Dependabot pull request gets Dependabot's"
+            echo "secrets, so PROJECT_API_KEY is empty. The offline tests ran; the e2e"
+            echo "tests run on main once this merges."
+          } >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-sync pytest -s --cache-clear -m "not e2e" \
+            --junitxml="${RUNNER_TEMP}/junit.xml" tests/
+
+      # A test skipped without a ticket passes unnoticed, so this fails the job on
+      # one: its skip reason must name a ticket, or an entry of the allowlist must
+      # (.github/scripts/check_skipped_tests.py; CONTRIBUTING.md, "Skipped tests").
+      - name: Check that every skipped test has a ticket
+        run: >-
+          uv run --no-sync python .github/scripts/check_skipped_tests.py "${RUNNER_TEMP}/junit.xml"
+          --allowlist .github/scripts/skipped_tests_allowlist.json
+          --summary "$GITHUB_STEP_SUMMARY"
 
       # The record holds methods and paths only: no query strings, headers or bodies.
       - name: Upload the request record
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.RUN_E2E == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: api-coverage-e2e-${{ matrix.dependency-group }}
@@ -238,7 +298,7 @@ jobs:
       # the job log is. The job log shows the first and last 512 KiB; the
       # pdp-log-${{ matrix.dependency-group }} artifact holds all of it.
       - name: PDP logs
-        if: failure()
+        if: failure() && env.RUN_E2E == 'true'
         env:
           ENV_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_HEALTHY_AT: ${{ env.PDP_HEALTHY_AT }}
@@ -265,6 +325,11 @@ jobs:
           size=$(wc -c < "${log}")
           half=$((512 * 1024))
           echo "PDP log since ${PDP_HEALTHY_AT:-the container started}: ${size} bytes"
+          # The log is the PDP's text, so a line in it that reads as a workflow
+          # command must not run as one. The runner ignores workflow commands
+          # until it sees the random token again.
+          stop_token=$(openssl rand -hex 16)
+          echo "::stop-commands::${stop_token}"
           if (( size <= 2 * half )); then
             cat "${log}"
           else
@@ -272,9 +337,10 @@ jobs:
             printf '\n[... %d bytes cut; the uploaded PDP log has them ...]\n' "$((size - 2 * half))"
             tail -c "${half}" "${log}"
           fi
+          echo "::${stop_token}::"
 
       - name: Upload the PDP log
-        if: failure()
+        if: failure() && env.RUN_E2E == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pdp-log-${{ matrix.dependency-group }}
@@ -310,9 +376,11 @@ jobs:
             echo "No scratch environment key or id recorded; nothing to delete."
             exit 0
           fi
-          status=$(curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}") || true
+          # The header comes from stdin, so the key is on no command line.
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
+              -H @-) || true
           if [[ "${status}" == 2?? ]]; then
             echo "Deleted scratch environment ${env_ref}."
           elif [ "${status}" = 404 ] && [ "${by}" = key ]; then
@@ -338,7 +406,13 @@ jobs:
   #   a PDP container (see that module).
   # Each leg makes its own scratch environment, keyed by run, attempt and leg,
   # so it never shares one with a `pytest` lane, the other leg or a re-run.
+  # Skipped on a Dependabot pull request, which has no PROJECT_API_KEY (see
+  # RUN_E2E in `pytest`). zizmor's bot-conditions audit flags github.actor, as
+  # Dependabot can be the last actor on a pull request someone else opened; the
+  # condition also needs the pull request's author to be Dependabot, which no one
+  # else can make it. Skipped in a release too: there it would fail the release.
   e2e-unpinned-pdp:
+    if: ${{ github.event_name != 'release' && !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }} # zizmor: ignore[bot-conditions]
     name: e2e (${{ matrix.pdp }})
     # Starts once both `pytest` lanes pass, so it never repeats a failure they
     # already report. With them green, a red latest-PDP leg points at the PDP.
@@ -394,11 +468,14 @@ jobs:
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${ENV_SUFFIX}"
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
-          response=$(curl -sS --max-time 30 --retry 2 -X POST \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}" \
-            -H 'Content-Type: application/json' \
-            -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
+          # curl reads the Authorization header from stdin (-H @-), and printf is a
+          # bash builtin, so the key is on no process's command line.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X POST \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
+              -H @- \
+              -H 'Content-Type: application/json' \
+              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
 
           ENV_ID=$(echo "$response" | jq -r '.id')
           if [ -z "$ENV_ID" ] || [ "$ENV_ID" = "null" ]; then
@@ -415,9 +492,11 @@ jobs:
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          response=$(curl -sS --max-time 30 --retry 2 -X GET \
-            "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}")
+          # The header comes from stdin, as in the step that creates the environment.
+          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -X GET \
+              "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
+              -H @-)
 
           ENV_API_KEY=$(echo "$response" | jq -r '.secret')
           if [ -z "$ENV_API_KEY" ] || [ "$ENV_API_KEY" = "null" ]; then
@@ -430,16 +509,17 @@ jobs:
 
       # Prints the digest :latest resolved to, which names the PDP release a
       # failure here is about (look it up on Docker Hub).
+      # As in `pytest`, docker reads the key from this step's PDP_API_KEY.
       - name: Start the PDP
         if: matrix.pdp-image != ''
         env:
-          ENV_API_KEY: ${{ env.ENV_API_KEY }}
+          PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_IMAGE: ${{ matrix.pdp-image }}
         run: |
           set -euo pipefail
           docker run -d --name permit-pdp \
             -p 7766:7000 \
-            -e PDP_API_KEY="${ENV_API_KEY}" \
+            -e PDP_API_KEY \
             -e PDP_DEBUG=true \
             "${PDP_IMAGE}"
           docker image inspect --format '{{join .RepoDigests ", "}}' "${PDP_IMAGE}"
@@ -480,24 +560,22 @@ jobs:
           uv run --no-sync pytest -s --cache-clear
           --junitxml="${RUNNER_TEMP}/junit.xml" "${TESTS}"
 
-      # Cloud leg only. tests/test_cloud_pdp_e2e.py skips itself unless PDP_URL is
-      # the cloud PDP. If that check and this leg's PDP_URL ever disagree, every
-      # test skips and the leg passes having tested nothing. The whole suite,
-      # which the latest-PDP leg runs, has tests that skip by design.
-      - name: Check that no test was skipped
-        if: matrix.all-must-run
+      # As in `pytest`, every skipped test needs a ticket. The cloud leg must run
+      # every test: tests/test_cloud_pdp_e2e.py skips itself unless PDP_URL is the
+      # cloud PDP, and if that check and this leg's PDP_URL ever disagree, every
+      # test skips and the leg passes having tested nothing.
+      - name: Check the skipped tests
+        env:
+          ALL_MUST_RUN: ${{ matrix.all-must-run }}
         run: |
           set -euo pipefail
-          uv run --no-sync python - "${RUNNER_TEMP}/junit.xml" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          suite = ET.parse(sys.argv[1]).getroot().find("testsuite")
-          tests, skipped = int(suite.get("tests")), int(suite.get("skipped"))
-          if skipped:
-              sys.exit(f"{skipped} of {tests} tests were skipped; this leg must run them all")
-          print(f"all {tests} tests ran")
-          PY
+          args=(--allowlist .github/scripts/skipped_tests_allowlist.json)
+          args+=(--summary "$GITHUB_STEP_SUMMARY")
+          if [[ "${ALL_MUST_RUN}" == true ]]; then
+            args+=(--no-skips)
+          fi
+          uv run --no-sync python .github/scripts/check_skipped_tests.py \
+            "${RUNNER_TEMP}/junit.xml" "${args[@]}"
 
       # The same log as in `pytest`, uploaded as pdp-log-${{ matrix.env-suffix }}.
       - name: PDP logs
@@ -528,6 +606,11 @@ jobs:
           size=$(wc -c < "${log}")
           half=$((512 * 1024))
           echo "PDP log since ${PDP_HEALTHY_AT:-the container started}: ${size} bytes"
+          # The log is the PDP's text, so a line in it that reads as a workflow
+          # command must not run as one. The runner ignores workflow commands
+          # until it sees the random token again.
+          stop_token=$(openssl rand -hex 16)
+          echo "::stop-commands::${stop_token}"
           if (( size <= 2 * half )); then
             cat "${log}"
           else
@@ -535,6 +618,7 @@ jobs:
             printf '\n[... %d bytes cut; the uploaded PDP log has them ...]\n' "$((size - 2 * half))"
             tail -c "${half}" "${log}"
           fi
+          echo "::${stop_token}::"
 
       - name: Upload the PDP log
         if: failure() && matrix.pdp-image != ''
@@ -574,9 +658,11 @@ jobs:
             echo "No scratch environment key or id recorded; nothing to delete."
             exit 0
           fi
-          status=$(curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-            "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
-            -H "Authorization: Bearer ${PROJECT_API_KEY}") || true
+          # The header comes from stdin, so the key is on no command line.
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
+              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
+              -H @-) || true
           if [[ "${status}" == 2?? ]]; then
             echo "Deleted scratch environment ${env_ref}."
           elif [ "${status}" = 404 ] && [ "${by}" = key ]; then
@@ -862,6 +948,8 @@ jobs:
   # reads, so a docs-tools update that hid those problems from it fails here.
   docs:
     name: Docs
+    # A release builds and publishes the site in docs-deploy.yml.
+    if: github.event_name != 'release'
     runs-on: ubuntu-24.04
     # A build takes about a minute; the limit stops a hung one.
     timeout-minutes: 15
@@ -920,7 +1008,12 @@ jobs:
   # than j178/prek-action, so CI runs the version developers run, Dependabot's
   # uv updates move it, and the dependency audit scans it.
   pre-commit:
+    # The check name the main ruleset requires: keep it exactly.
+    name: pre-commit
     runs-on: ubuntu-24.04
+    # Under a minute with the hook environments cached; building them all
+    # takes a few.
+    timeout-minutes: 15
     env:
       # Where prek keeps cloned hook repositories and hook environments. Set
       # here so prek and the cache step below use the same path.
@@ -977,6 +1070,8 @@ jobs:
   audit:
     name: Dependency Audit
     runs-on: ubuntu-24.04
+    # Under a minute, Trivy's database download included.
+    timeout-minutes: 15
     # Read-only ON PURPOSE. `uv pip compile` builds an sdist to read its
     # metadata for any dependency without a wheel, which runs that package's
     # setup.py on the runner -- against a dependency list the PR author
@@ -984,6 +1079,10 @@ jobs:
     # would hand arbitrary PR-authored code a writable token. The comment is
     # posted by a separate job that has the token but never executes any of
     # this PR's dependency code.
+    # A release skips this job: its own Security Gate audits the runtime trees,
+    # which a dev-tool advisory does not block, and RELEASE_SKIP_AUDIT_GATE can
+    # waive. Run here, this job would block on both.
+    if: github.event_name != 'release'
     permissions:
       contents: read
     steps:
@@ -1007,17 +1106,21 @@ jobs:
   comment:
     name: Post Audit Comment
     runs-on: ubuntu-24.04
+    # A download and one API call: about 10 seconds.
+    timeout-minutes: 5
     needs: [audit]
-    # always(): the comment matters most when the audit FAILED. The job runs on
+    # !cancelled(): the comment matters most when the audit FAILED, but a
+    # cancelled run (a newer push to the PR) posts nothing. The job runs on
     # every event, so it is never skipped, and its steps post only on a pull
     # request from a branch of this repository; elsewhere they are skipped and
     # the job succeeds. Fork PRs get a read-only token, so the post would fail
     # -- they are served by the ::error:: annotations the audit job emits
-    # instead. A push has no PR to comment on.
-    if: always()
+    # instead. A push has no PR to comment on. A release skips the job, as it
+    # skips the audit.
+    if: ${{ !cancelled() && github.event_name != 'release' }}
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write # creates or updates the audit comment on the PR
     env:
       SAME_REPO_PR: >-
         ${{ github.event_name == 'pull_request' &&
@@ -1091,9 +1194,10 @@ jobs:
               ].join('\n');
             }
 
-            // Nothing cancels the run of a commit the PR has moved past, so it
-            // can finish after the run of the new head. Only the run of the PR's
-            // current head posts, so the comment never shows an older report.
+            // A push to the PR cancels the run of the commit it moved past, but
+            // a re-run of that older run is not cancelled, and can finish after
+            // the run of the new head. Only the run of the PR's current head
+            // posts, so the comment never shows an older report.
             const { data: pr } = await github.rest.pulls.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -1149,10 +1253,12 @@ jobs:
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-24.04
+    # About 10 seconds.
+    timeout-minutes: 5
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: write # comment-summary-in-pr posts the review on the PR when it fails
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1170,6 +1276,8 @@ jobs:
   audit-scripts-test:
     name: Audit Script Tests
     runs-on: ubuntu-24.04
+    # About a minute, Trivy's database download included.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1214,8 +1322,8 @@ jobs:
       # installed above and download its vulnerability database, the tests of
       # the release workflow's tag check, which read it with yq, the tests of
       # the wheel and sdist check, which read both workflows that run it, and
-      # the tests of the scratch environments' cleanup and of the PDP log steps,
-      # which run their bash.
+      # the tests of the scratch environments' steps and of the PDP log steps,
+      # which run their bash, and the tests of the skipped-test check.
       - name: Run CI script tests
         run: >-
           uv run --locked --only-dev
@@ -1225,15 +1333,58 @@ jobs:
           .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
           .github/scripts/test_check_release_version.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
-          .github/scripts/test_pdp_log_steps.py
+          .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
+          .github/scripts/test_secret_scans.py
 
       - name: Shellcheck the shell scripts
         run: shellcheck .github/scripts/audit-deps.sh scripts/generate_models.sh
+
+  # gitleaks on the commits a pull request or a push adds, with the rules and
+  # allowlist in .gitleaks.toml and the accepted findings in .gitleaksignore
+  # (.github/scripts/gitleaks-scan.sh; CONTRIBUTING.md, "Secret scanning"). It fails
+  # on a finding, printed with the secret left out, and when it cannot scan: no
+  # .gitleaks.toml, or a range git cannot read. security.yml scans the whole history
+  # weekly.
+  gitleaks:
+    name: Secret Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The whole history, so both ends of the range are in the clone.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Dependabot does not update this pin. To move it, take the version and the
+      # linux_x64 archive's line of gitleaks_<version>_checksums.txt from
+      # https://github.com/gitleaks/gitleaks/releases, here and in security.yml.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          release="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          .github/scripts/install-release-binary.sh \
+            "${release}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            "${GITLEAKS_SHA256}" gitleaks "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Scan the new commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: .github/scripts/gitleaks-scan.sh
 
   # A CVE gate that runs in a workflow an attacker can rewrite is not a gate.
   workflow-hardening:
     name: Workflow Hardening
     runs-on: ubuntu-24.04
+    # Under a minute.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1253,6 +1404,11 @@ jobs:
           # Advanced Security. Keep it to the job log and the exit code.
           advanced-security: false
           persona: regular
+          # The action defaults to the newest zizmor, so a zizmor release could
+          # fail every PR. The action installs this version from a wheel it
+          # pins by hash. Move it with the action's pin (Dependabot updates the
+          # action, not this), to a release at least 7 days old.
+          version: "1.33.1"
 
       # actionlint shellchecks the `run:` blocks of workflows, not those of the
       # local actions under .github/actions. This step shellchecks each of their
@@ -1377,9 +1533,10 @@ jobs:
   # GitHub counts a skipped required check as passing, and fails unless each of them
   # succeeded: a failed, cancelled or skipped job fails it. The audit comment job
   # succeeds with its steps skipped where it cannot post, and with a warning when
-  # the post fails, since the audit job is the gate. The one exception is
-  # dependency review, which runs on pull requests only: on a push its job is
-  # skipped and that passes; on a pull request it must succeed. CI does not need
+  # the post fails, since the audit job is the gate. The exceptions: dependency
+  # review runs on pull requests only, so on a push its job is skipped and that
+  # passes; and in a release (workflow_call) the audit, its comment, dependency
+  # review and docs are skipped and that passes. CI does not need
   # e2e-unpinned-pdp, which reports on PDPs this repository does not pin.
   # Exits 1 when a job did not succeed, and 2 when the results of fewer or more than
   # EXPECTED_JOBS jobs arrive. Change EXPECTED_JOBS when you change needs. The
@@ -1402,6 +1559,7 @@ jobs:
       - compatibility
       - dependency-review
       - docs
+      - gitleaks
       - migration-skill
       - pre-commit
       - pytest
@@ -1415,7 +1573,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          EXPECTED_JOBS: 11
+          EXPECTED_JOBS: 12
         run: |
           if ! results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<<"$NEEDS"); then
             echo "::error title=CI::Could not read the job results."
@@ -1430,6 +1588,9 @@ jobs:
           failed=$(grep -v ' success$' <<<"$results" || true)
           if [[ $EVENT == push ]]; then
             failed=$(grep -vx 'dependency-review skipped' <<<"$failed" || true)
+          elif [[ $EVENT == release ]]; then
+            failed=$(grep -vx -e 'audit skipped' -e 'comment skipped' \
+              -e 'dependency-review skipped' -e 'docs skipped' <<<"$failed" || true)
           fi
           if [[ -n $failed ]]; then
             echo "::error title=CI::Jobs that did not succeed: ${failed//$'\n'/, }"

@@ -108,7 +108,7 @@ jobs:
     timeout-minutes: 5
     needs: [drift]
     if: |
-      always() && (
+      !cancelled() && (
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'schedule' && needs.drift.result != 'success')
       )
@@ -149,8 +149,11 @@ jobs:
         # exits 1; exit 1 without them is a crash, not a comparison.
         run: |
           set -uo pipefail
+          # A random delimiter: text that holds a fixed one would end the value
+          # early and write the lines after it as outputs of their own.
+          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
           {
-            echo "text<<SLACK_EOF"
+            echo "text<<${delimiter}"
             if [ "${DRIFT_RESULT:-}" = "success" ] && [ "${CHECK_EXIT:-}" = "0" ]; then
               echo ":white_check_mark: *${REPO} - API schema drift check passed*"
               echo ">permit/api/models.py matches the API schema apart from allowlisted differences. ${INFORMATIONAL:-0} new informational."
@@ -165,7 +168,7 @@ jobs:
               echo ">The SDK maintainers own this run and fix it before the next scheduled run: ${GUIDE_URL}"
             fi
             echo ">${RUN_URL}"
-            echo "SLACK_EOF"
+            echo "${delimiter}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Post to Slack

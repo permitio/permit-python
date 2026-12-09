@@ -3,9 +3,12 @@
 When a job with a PDP container fails, its `PDP logs` step prints the container's log
 from the time the `Wait for the PDP` step saw it healthy, and writes it to a file the
 next step uploads. GitHub masks the scratch environment's key in the job log but not
-in an artifact, so the step scrubs the key and other credentials itself. These tests
-read both steps with yq (mikefarah v4) and run their bash as GitHub runs a step with
-no `shell:` (`bash -e`), with stand-ins for docker and curl on PATH.
+in an artifact, so the step scrubs the key and other credentials itself, and it prints
+the log with workflow commands stopped, so a line of the PDP's that reads as one does
+not run. The `Start the PDP` step hands the container the key through its environment,
+not docker's command line. These tests read those steps with yq (mikefarah v4) and run
+their bash as GitHub runs a step with no `shell:` (`bash -e`), with stand-ins for
+docker and curl on PATH.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_pdp_log_steps.py
@@ -31,13 +34,17 @@ HEALTHY_AT = "2026-12-09T10:11:12Z"
 HALF = 512 * 1024
 
 # Prints the file FAKE_DOCKER_OUTPUT names, or fails as docker does for a container
-# that does not exist. Each call appends its arguments to DOCKER_LOG.
+# that does not exist. Each call appends its arguments to DOCKER_LOG, and the
+# PDP_API_KEY it was started with, if any, to DOCKER_ENV_LOG.
 FAKE_DOCKER = """\
 import os
 import sys
 
 with open(os.environ["DOCKER_LOG"], "a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
+if "PDP_API_KEY" in os.environ and "DOCKER_ENV_LOG" in os.environ:
+    with open(os.environ["DOCKER_ENV_LOG"], "a", encoding="utf-8") as log:
+        log.write(os.environ["PDP_API_KEY"] + "\\n")
 output = os.environ.get("FAKE_DOCKER_OUTPUT")
 if not output:
     sys.stderr.write("Error response from daemon: No such container: permit-pdp\\n")
@@ -230,7 +237,81 @@ def test_a_log_over_1_mib_shows_its_ends_and_keeps_all_of_it_in_the_file(
     assert len(stdout) < 2 * HALF + 1000
 
 
+STOP_COMMANDS = re.compile(r"::stop-commands::([0-9a-f]{32})")
+
+
+def test_the_job_log_prints_the_pdp_log_with_workflow_commands_stopped(
+    log_step: LogStep,
+) -> None:
+    # A line of the PDP's own text that reads as a workflow command must not run as one.
+    pdp_log = "policy bundle fetched\n::add-mask::hidden\n::error::planted\nno newline at the end"
+
+    stdout = log_step.run(pdp_log)
+
+    lines = stdout.splitlines()
+    starts = [match for match in map(STOP_COMMANDS.fullmatch, lines) if match]
+    assert len(starts) == 1, stdout
+    start = lines.index(starts[0][0])
+    # The log written to the file always ends in a newline, so the token gets a line
+    # of its own.
+    end = lines.index(f"::{starts[0][1]}::")
+    assert lines[start + 1 : end] == [
+        "policy bundle fetched",
+        "::add-mask::hidden",
+        "::error::planted",
+        "no newline at the end",
+    ]
+    assert not [line for line in lines[end + 1 :] if line.startswith("::")]
+
+
+def test_each_run_stops_workflow_commands_with_a_new_token(log_step: LogStep) -> None:
+    first = STOP_COMMANDS.search(log_step.run("one\n"))
+    second = STOP_COMMANDS.search(log_step.run("two\n"))
+
+    assert first
+    assert second
+    assert first[1] != second[1]
+
+
 def test_a_missing_container_leaves_dockers_message_without_failing(log_step: LogStep) -> None:
     log_step.run(None)
 
     assert "No such container: permit-pdp" in log_step.log.read_text(encoding="utf-8")
+
+
+# --- starting the PDP -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("job", JOBS)
+def test_the_pdp_gets_the_key_from_the_environment_not_the_command_line(
+    workflow: dict[str, Any], job: str, tmp_path: Path
+) -> None:
+    start = step(workflow, job, "Start the PDP")
+    assert set(start["env"]) == {"PDP_API_KEY", "PDP_IMAGE"}
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}", encoding="utf-8")
+    docker.chmod(0o755)
+    output = tmp_path / "docker-output"
+    output.write_text("container-id\n", encoding="utf-8")
+    docker_log = tmp_path / "docker.log"
+    env_log = tmp_path / "docker-env.log"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PDP_API_KEY": ENV_API_KEY,
+        "PDP_IMAGE": "permitio/pdp-v2:1.2.3",
+        "FAKE_DOCKER_OUTPUT": str(output),
+        "DOCKER_LOG": str(docker_log),
+        "DOCKER_ENV_LOG": str(env_log),
+    }
+
+    result = run_bash(start["run"], env, tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = docker_log.read_text(encoding="utf-8").splitlines()
+    run = [call for call in calls if call.startswith("run ")]
+    assert len(run) == 1, calls
+    assert "-e PDP_API_KEY " in run[0]
+    assert ENV_API_KEY not in docker_log.read_text(encoding="utf-8")
+    assert ENV_API_KEY in env_log.read_text(encoding="utf-8").splitlines()

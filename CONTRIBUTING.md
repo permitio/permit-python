@@ -154,6 +154,23 @@ Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`),
 one `import permit` issues on pydantic 1 on purpose. The migration skill's and the CI
 scripts' tests do the same with their own configs.
 
+### Skipped tests
+
+A skipped test is a test that did not run, so CI fails a run that skipped one without a
+ticket. The `pytest` jobs and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
+and `.github/scripts/check_skipped_tests.py` reads it: each skipped test's reason must
+name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
+`.github/scripts/skipped_tests_allowlist.json` must name the test, a ticket and the
+reason. Entries are for tests that skip by design in some runs, such as the pydantic 1
+tests on pydantic 2. `e2e (cloud PDP)` fails on any skipped test. The check runs only in
+those jobs; to run it on a local run:
+
+```sh
+uv run pytest -m "not e2e" --junitxml=junit.xml
+uv run python .github/scripts/check_skipped_tests.py junit.xml \
+  --allowlist .github/scripts/skipped_tests_allowlist.json
+```
+
 ### Both pydantic majors
 
 The SDK supports pydantic 1 and 2, and CI runs the suite once per major. Each major is a
@@ -225,7 +242,8 @@ See [skills/tests/README.md](skills/tests/README.md).
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
-API coverage report, the docs build gate and the release tag check (see
+API coverage report, the docs build gate, the skipped-test check, the secret scans (see
+[Secret scanning](#secret-scanning)) and the release tag check (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
@@ -237,6 +255,9 @@ those listed under [Repository secrets](#repository-secrets); `test_check_docs_b
 workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq, and `test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
+`test_secret_scans.py` runs the secret scan scripts and steps against planted git
+repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
+and curl.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -250,7 +271,10 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py \
   .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py \
   .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
-  .github/scripts/test_check_release_version.py
+  .github/scripts/test_check_release_version.py \
+  .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
+  .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
+  .github/scripts/test_secret_scans.py
 ```
 
 ### End-to-end tests
@@ -279,6 +303,13 @@ passed or not:
   with `proxy_facts_via_pdp` on, whose routes the cloud PDP does not serve, raise the SDK's
   error for its 404. The module runs only against the cloud PDP and skips anywhere else, so this
   job fails if any of its tests is skipped.
+
+A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
+no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
+opened, while Dependabot is the one that last updated it, the `pytest` jobs skip their e2e
+steps, run the suite with `-m "not e2e"` and say so in their job summary, and both `e2e`
+legs are skipped. The e2e tests run on `main` once the pull request merges. A push by anyone
+else to that pull request runs them as usual.
 
 The jobs set:
 
@@ -345,11 +376,17 @@ a test there checks that `.github/api-specs/pdp.source.json` names the pinned im
 ## CI
 
 `.github/workflows/test.yml` holds every check a pull request must pass, and runs on every
-pull request and every push to `main`. Its last job, `CI`, is the one check to require: it
+pull request, every push to `main` and, before it builds, every release (see
+[Releasing](#releasing)). A push to a pull request cancels the runs of its
+older commits, so a pull request only runs its head; runs on `main` are never cancelled.
+Only `CI` and the steps that delete a scratch environment or stop the PDP container keep
+running after a cancel. Its last job, `CI`, is the one check to require: it
 needs every other job in the workflow but the advisory ones (see below), and fails unless
 each of them succeeded. A job that failed, was cancelled or was skipped fails it, because
-GitHub counts a skipped required check as passing. The one exception is `Dependency Review`,
-which runs on pull requests only: on a push it is skipped, and `CI` passes.
+GitHub counts a skipped required check as passing. The exceptions: `Dependency Review` runs
+on pull requests only, so on a push it is skipped and `CI` passes; and in a release
+`Dependency Audit`, `Post Audit Comment`, `Dependency Review` and `Docs` are skipped and `CI`
+passes.
 `Post Audit Comment` runs on every event, posts only on a pull request from a branch of this
 repository, and elsewhere succeeds with its steps skipped. When the post fails, it warns that
 the pull request's comment may show an older report and still succeeds: `Dependency Audit`
@@ -379,9 +416,10 @@ entry is not a job, is listed twice or is also in `needs`, when a job in `needs`
 of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its id from
 `needs` and lower `EXPECTED_JOBS`, or remove it from `ADVISORY_JOBS`.
 
-`.github/workflows/security.yml` is the weekly dependency audit. Every Monday at 09:00 UTC,
-and when started with Run workflow, it runs the same audit as the `Dependency Audit` job
-(`.github/actions/dependency-audit`) and posts the result to Slack. It gates no pull
+`.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
+at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
+Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
+[Secret scanning](#secret-scanning)) and posts the results to Slack. It gates no pull
 request. Neither do the schema drift check (`schema-drift.yml`) and the weekly API coverage
 run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
 [Releasing](#releasing)) skips only the release workflow's Security Gate: nothing skips the
@@ -391,22 +429,59 @@ actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
 that, with the options actionlint uses.
 
+### Secret scanning
+
+The `Secret Scan` job of `test.yml`, which `CI` needs, runs gitleaks on the commits a pull
+request adds (its base to its head), or on a push to `main` the commits the push adds,
+through `.github/scripts/gitleaks-scan.sh`. gitleaks reads its rules and allowlist from
+`.gitleaks.toml` and the findings accepted as not secret from `.gitleaksignore`. The job
+fails on a finding, printed as an annotation with where it is and its fingerprint but not
+the secret, and fails without scanning when `.gitleaks.toml` is missing or git cannot read
+the range. A secret that reached a commit stays in the history, so revoke it where it was
+issued; removing it in a later commit does not help. A finding that is not a secret goes in
+`.gitleaksignore`, by its fingerprint, with a comment saying why. To scan your branch the
+way the job does:
+
+```sh
+gitleaks git --config .gitleaks.toml --redact --log-opts="origin/main..HEAD"
+```
+
+Every Monday, with the dependency audit, `security.yml` scans the whole history twice:
+
+- `gitleaks (whole history)` runs gitleaks with the same config and uploads its findings,
+  redacted, to code scanning (Security, Code scanning), where they wait for review. They do
+  not fail the job; the job fails when gitleaks cannot scan.
+- `TruffleHog (verified secrets)` runs TruffleHog through
+  `.github/scripts/trufflehog-verified.sh` and keeps only the secrets it verified, by
+  authenticating with each candidate at its provider, still work. A verified secret fails
+  the job and the Slack message, which carries both results, says so; the log names its
+  file, line, commit and detector, never the secret. Revoke it where it was issued. Its
+  candidates include credentials in URLs, so the hosts they name get a sign-in attempt each
+  week, and providers may log a failed sign-in.
+
+The jobs install gitleaks and TruffleHog from their GitHub releases, each pinned by version
+and by the SHA-256 of the archive (`.github/scripts/install-release-binary.sh`). Dependabot
+does not update those pins: to move one, change the version and the checksum, taken from the
+release's `checksums.txt`, in every workflow that installs it. `test_secret_scans.py` checks
+that they pin the same gitleaks.
+
 ### Repository secrets
 
 The workflows read two repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
-  and `e2e` jobs of `test.yml` create their scratch environment with it, read that
-  environment's API key, and delete the environment when they end. The runs of a pull
-  request that Dependabot opened get Dependabot secrets only, so the key must also be a
-  Dependabot secret (Settings, Secrets and variables, Dependabot), or those jobs fail on
-  Dependabot's pull requests.
+  and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
+  scratch environment with it, read that
+  environment's API key, and delete the environment when they end. The runs GitHub starts
+  for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
+  skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
   `security.yml`, `schema-drift.yml` and `api-coverage.yml` post to. Without it they post
   nothing and log a warning.
 
-`GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. Releases read
-no secret (see [Releasing](#releasing)). Keep no other secret in the repository: delete any
+`GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
+reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
+to PyPI with no secret. Keep no other secret in the repository: delete any
 secret that no workflow reads, and revoke the credential behind it where it was issued.
 
 `test_ci_checks.py` reads every workflow, every local action and `.github/dependabot.yml`.
@@ -798,7 +873,21 @@ step 2 above names. The tag then sets the published version, suffix included: th
 writes it into `[project].version`. PyPI accepts each version once, so a version published
 from the wrong commit could not be replaced.
 
-The workflow has three jobs, each of which runs only if the one before it passed:
+One release runs at a time: a second one waits for the first to finish, and neither is
+cancelled. Two checks run first, and the build starts only if both pass:
+
+- **Tagged commit is on main** fails unless the tagged commit is on `main`
+  (`git merge-base --is-ancestor`), so a tag on a branch's commit publishes nothing.
+- **Tests** runs every job of `.github/workflows/test.yml` on the tagged commit, through
+  `workflow_call`, as `CI` runs them on a pull request: the `pytest` jobs with their e2e
+  tests, the offline tests on every supported Python, the secret scan, the CI script tests
+  and the rest. It takes about ten minutes, and its e2e jobs create and delete scratch
+  environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
+  release, `test.yml` skips the dependency audit and its pull request comment (the
+  Security Gate below replaces them), dependency review, the docs build (`docs-deploy.yml`
+  builds the site on release) and `e2e-unpinned-pdp`, which is advisory.
+
+Then three jobs, each of which runs only if the one before it passed:
 
 1. **Build distribution** checks the tag against `pyproject.toml` as described above, then
    builds the sdist and the wheel with the uv version and checksum pinned in the workflow.
@@ -826,11 +915,14 @@ The workflow has three jobs, each of which runs only if the one before it passed
    deployment rule that allows tags matching `v*` only, and a required reviewer. Add a tag
    ruleset as well, so that only maintainers can create `v*` tags.
 
-Releases read no secret, and the publish job has no token to fall back on: if PyPI does not
-accept the job as a trusted publisher, the upload fails and nothing is published. To
+Releases read one secret, `PROJECT_API_KEY`, which the release passes by name to the
+**Tests** run (see [Repository secrets](#repository-secrets)). The publish job has no token
+to fall back on: if PyPI does not accept the job as a trusted publisher, the upload fails
+and nothing is published. To
 recover, fix the trusted publisher on pypi.org and re-run the failed job within 7 days,
 while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a PyPI API
 token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
 publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
-None of the jobs uses the Actions cache, and each has a timeout.
+None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
+**Tests** are `test.yml`'s, with their own caches and timeouts.
