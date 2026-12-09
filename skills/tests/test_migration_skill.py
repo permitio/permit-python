@@ -927,6 +927,32 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             id="below-a-floor-raised-after-3.0.0",
         ),
         pytest.param(
+            "requirements.txt",
+            """
+            permit>=3.0.0,<4
+            multidict==6.8.0
+            multidict>=6.9.1
+            yarl<1.25
+            yarl>=1.25.1,<2
+            """,
+            [(2, "C3", SAFE), (4, "C3", SAFE)],
+            id="below-the-multidict-or-yarl-floor",
+        ),
+        pytest.param(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = [
+                "permit>=3.0.0,<4",
+                "multidict==6.8.0",
+                "multidict>=6.9.1",
+                "yarl<1.25",
+            ]
+            """,
+            [(4, "C3", SAFE), (6, "C3", SAFE)],
+            id="pep621-below-the-multidict-or-yarl-floor",
+        ),
+        pytest.param(
             "pyproject.toml",
             """
             [project]
@@ -1616,9 +1642,8 @@ def test_the_removed_name_tables_match_the_scanner() -> None:
 # describe the upgrade to 3.0.0 and stay at it. A later 3.x release may raise one of these
 # floors (3.1.0 raises aiohttp's to 3.14.5 for advisories fixed in 3.14.4, and loguru's to
 # 0.8.0 and typing-extensions' to 4.16.0, the releases uv.lock pins), but never lowers one or
-# moves a ceiling. The scanner checks pins against the current floors in pyproject.toml, so a
-# pin it accepts lets the newest 3.x release install, and section C3 of both documents names
-# each floor raised since 3.0.0.
+# moves a ceiling. The current floors are checked against the scanner and section C3 by
+# test_every_runtime_floor_is_in_the_scanner_and_both_c3_sections.
 PERMIT_3_0_0_REQUIREMENTS = {
     "aiohttp": ">=3.14.3,<4",
     "loguru": ">=0.7.3,<1",
@@ -1664,13 +1689,6 @@ def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floo
             current_ceiling = next(s.version for s in current.specifier if s.operator == "<")
             assert Version(current_floor) >= Version(floor), name
             assert current_ceiling == ceiling, name
-            current_text = f"{name}>={current_floor},<{current_ceiling}"
-            assert scan.FLOOR_TEXT[name] == current_text, name
-            assert scan.FLOORS[name] == [
-                (Version(current_floor).release, Version(current_ceiling).release)
-            ], name
-            if Version(current_floor) > Version(floor):
-                assert f"`{current_text}`" in doc_section(path, "C3"), (path.name, name)
         floors = re.findall(
             r"`>=([\d.]+),<2` or `>=([\d.]+)` on (?:Python )?(3\.\d+)(?:-(3\.\d+))?",
             cells["pydantic"],
@@ -1692,6 +1710,36 @@ def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floo
             (Version(floors[0][0]).release, (2,)),
             (Version(floors[0][1]).release, None),
         ]
+
+
+def test_every_runtime_floor_is_in_the_scanner_and_both_c3_sections() -> None:
+    """A floor raised or added in pyproject.toml fails here until scan.py and both C3s name it.
+
+    pydantic is left out: its floors differ per Python range, and the test above checks them.
+    """
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        dependencies = tomllib.load(file)["project"]["dependencies"]
+    floors: dict[str, str] = {}
+    for dependency in dependencies:
+        requirement = Requirement(dependency)
+        name = requirement.name.lower().replace("_", "-")
+        if name == "pydantic":
+            continue
+        bounds = {spec.operator: spec.version for spec in requirement.specifier}
+        assert set(bounds) == {">=", "<"}, f"{dependency}: expected a >= floor and a < ceiling"
+        assert name not in floors, f"{name} has more than one requirement line"
+        floors[name] = f"{name}>={bounds['>=']},<{bounds['<']}"
+        assert scan.FLOORS.get(name) == [
+            (Version(bounds[">="]).release, Version(bounds["<"]).release)
+        ], f"scan.py FLOORS does not hold {floors[name]}"
+
+    assert set(scan.FLOORS) == {*floors, "pydantic"}
+    assert set(scan.FLOOR_TEXT) == set(scan.FLOORS)
+    assert {name: scan.FLOOR_TEXT[name] for name in floors} == floors
+    for path in (MIGRATION, CHANGES):
+        section = doc_section(path, "C3")
+        missing = [text for text in floors.values() if f"`{text}`" not in section]
+        assert not missing, f"section C3 of {path.name} does not name {missing}"
 
 
 def test_the_staying_on_2x_advice_states_what_was_verified() -> None:
