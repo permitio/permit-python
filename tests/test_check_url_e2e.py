@@ -18,7 +18,6 @@ made. Teardown runs in reverse order of registration, and a 404 there counts as 
 """
 
 import functools
-from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from typing import Any, Final
 
@@ -42,13 +41,6 @@ POLL_INTERVAL: Final[float] = 1.0
 NOT_FOUND: Final[int] = 404
 
 settled = functools.partial(poll_for, timeout=PROPAGATION_TIMEOUT, interval=POLL_INTERVAL)
-
-
-@pytest.fixture
-async def teardown() -> AsyncIterator[AsyncExitStack]:
-    """The deletes a test registers, run once the test ends."""
-    async with AsyncExitStack() as stack:
-        yield stack
 
 
 def proxy_configs_url(permit: Permit) -> str:

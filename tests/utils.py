@@ -210,6 +210,16 @@ def delete_quietly_blocking(delete: Callable[[], None], description: str) -> Non
         handle_cleanup_error(error, f"could not delete {description}")
 
 
+async def delete_and_check_gone(
+    delete: Callable[[], Awaitable[None]], get: Callable[[], Awaitable[object]], description: str
+) -> None:
+    """Delete one object at teardown, as ``delete_quietly``, then check ``get`` answers 404."""
+    await delete_quietly(delete, description)
+    with pytest.raises(PermitApiError) as exc_info:
+        await get()
+    assert exc_info.value.status_code == 404, f"{description} still exists after cleanup"
+
+
 T = TypeVar("T")
 
 

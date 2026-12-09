@@ -2,7 +2,8 @@ import asyncio
 import functools
 import os
 import random
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from contextlib import AsyncExitStack
 from typing import Any, ParamSpec, TypeVar
 
 import pytest
@@ -71,6 +72,18 @@ def permit_config() -> PermitConfig:
 @pytest.fixture
 def permit(permit_config: PermitConfig) -> Permit:
     return Permit(permit_config)
+
+
+@pytest.fixture
+async def teardown() -> AsyncIterator[AsyncExitStack]:
+    """The deletes a test and its fixtures register, run once the test ends.
+
+    Register each delete just before the create it undoes. Teardown then removes what the
+    test made, even when it fails part way, and sends no delete for an object it never got
+    as far as creating. Deletes run in reverse order of registration.
+    """
+    async with AsyncExitStack() as stack:
+        yield stack
 
 
 @pytest.fixture

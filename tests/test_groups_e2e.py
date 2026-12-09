@@ -13,7 +13,6 @@ registration, and a 404 there counts as success.
 """
 
 import functools
-from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
 from typing import Any, Final
@@ -74,13 +73,6 @@ class GroupPolicy:
             resource_instance=document_key,
             tenant=self.tenant,
         )
-
-
-@pytest.fixture
-async def teardown() -> AsyncIterator[AsyncExitStack]:
-    """The deletes a test and its fixtures register, run once the test ends."""
-    async with AsyncExitStack() as stack:
-        yield stack
 
 
 @pytest.fixture
