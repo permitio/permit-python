@@ -404,6 +404,15 @@ actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
 that, with the options actionlint uses.
 
+The repository's Actions settings allow only the actions GitHub owns and those of
+`aquasecurity/setup-trivy`, `aquasecurity/trivy-action`, `astral-sh/setup-uv`,
+`pypa/gh-action-pypi-publish`, `rhysd/actionlint`, `slackapi/slack-github-action` and
+`zizmorcore/zizmor-action`, each pinned to a full commit SHA. A workflow that uses any other
+action, itself or through an action it uses, does not start. Install another tool from its
+release, pinned by version and checksum, as the secret scans install gitleaks and TruffleHog
+with `.github/scripts/install-release-binary.sh`, or have a maintainer add the action to
+that list (Settings, Actions, General) before a pull request uses it.
+
 ### Secret scanning
 
 The `Secret Scan` job of `test.yml`, which `CI` needs, runs gitleaks on the commits a pull
