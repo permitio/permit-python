@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import UUID
 
-from permit.api.base import BasePermitApi
+from permit.api.base import BasePermitApi, path_segment
 from permit.api.elements import ElementsApi, EmbeddedLoginRequestOutput
 from permit.api.models import (
     ResourceCreate,
@@ -137,6 +137,8 @@ class DeprecatedApi(BasePermitApi):
         self, user_key: str, role_key: str, tenant_key: str
     ) -> RoleAssignmentRead:
         """Deprecated: use `permit.api.users.assign_role()` instead."""
+        # users.assign_role() encodes the key, but its ValueError would name assignment.user.
+        path_segment(user_key, name="user_key")
         return await self.__users.assign_role(
             RoleAssignmentCreate(user=user_key, role=role_key, tenant=tenant_key)
         )
@@ -144,6 +146,8 @@ class DeprecatedApi(BasePermitApi):
     @deprecated(_removal_notice("unassign_role", "permit.api.users.unassign_role"))
     async def unassign_role(self, user_key: str, role_key: str, tenant_key: str) -> None:
         """Deprecated: use `permit.api.users.unassign_role()` instead."""
+        # users.unassign_role() encodes the key, but its ValueError would name unassignment.user.
+        path_segment(user_key, name="user_key")
         return await self.__users.unassign_role(
             RoleAssignmentRemove(user=user_key, role=role_key, tenant=tenant_key)
         )

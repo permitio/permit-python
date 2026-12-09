@@ -202,13 +202,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "users.update": ("user_key",),
 }
 
-# The name a refusal names where it is not the argument's own: the deprecated facade passes
-# user_key on to users.assign_role() and users.unassign_role() as a field of a model.
-ERROR_NAMES = {
-    ("assign_role", "user_key"): "assignment.user",
-    ("unassign_role", "user_key"): "unassignment.user",
-}
-
 REFUSED = ("refused",)
 
 # Values for a path argument, and what a method must do with each:
@@ -568,9 +561,8 @@ def test_a_path_argument_is_one_segment_or_refused(
     assert baseline.error is None
     assert baseline.paths
     token = baseline_tokens.token(slot)
-    name = ERROR_NAMES.get(target, slot)
     described = {
-        value: _kind(value, describe(outcome, baseline, token, name))
+        value: _kind(value, describe(outcome, baseline, token, slot))
         for value, outcome in zip(values, outcomes, strict=True)
     }
     (accepts,) = checks
