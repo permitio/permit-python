@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     AddRolePermissions,
@@ -26,6 +26,7 @@ from permit.api.models import (
     ResourceRoleUpdate,
 )
 from permit.utils.model_input import ModelInput
+from permit.utils.path_segments import path_segment
 
 
 class ResourceRolesApi(BasePermitApi):

@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     PaginatedResultUserRead,
@@ -28,6 +28,7 @@ from permit.api.models import (
 )
 from permit.utils.deprecation import deprecated
 from permit.utils.model_input import ModelInput, ModelListInput
+from permit.utils.path_segments import path_segment
 
 
 class TenantsApi(BasePermitApi):

@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     PaginatedResultUserRead,
@@ -30,6 +30,7 @@ from permit.api.models import (
     UserUpdate,
 )
 from permit.utils.model_input import ModelInput, ModelListInput
+from permit.utils.path_segments import path_segment
 
 # sync() sends a dict that is not a valid UserCreate as it is, so the annotation
 # validate_arguments reads keeps the bare `dict` it always had: `Dict[str, Any]`

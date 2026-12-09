@@ -11,7 +11,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, pagination_params, path_segment
+from permit.api.base import BasePermitApi, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     APIKeyRead,
@@ -24,6 +24,7 @@ from permit.api.models import (
 )
 from permit.config import PermitConfig
 from permit.utils.model_input import ModelInput
+from permit.utils.path_segments import path_segment
 
 
 def _wait_params(wait: float | None) -> dict[str, float]:

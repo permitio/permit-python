@@ -11,7 +11,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import Field, validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     AccessRequestApproved,
@@ -25,6 +25,7 @@ from permit.api.models import (
     RequestStatus,
 )
 from permit.utils.model_input import ModelInput
+from permit.utils.path_segments import path_segment
 
 # The characters a user key may hold, a superset of the tenant and element key characters.
 # "\Z", not "$", so a trailing newline does not pass.

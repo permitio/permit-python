@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import UUID
 
-from permit.api.base import BasePermitApi, path_segment
+from permit.api.base import BasePermitApi
 from permit.api.elements import ElementsApi, EmbeddedLoginRequestOutput
 from permit.api.models import (
     ResourceCreate,
@@ -25,6 +25,7 @@ from permit.api.tenants import TenantsApi
 from permit.api.users import UsersApi
 from permit.config import PermitConfig
 from permit.utils.deprecation import deprecated
+from permit.utils.path_segments import path_segment
 
 
 def _removal_notice(method: str, replacement: str) -> str:

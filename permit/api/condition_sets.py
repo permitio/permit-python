@@ -10,10 +10,11 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import validate_arguments
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import ConditionSetCreate, ConditionSetRead, ConditionSetUpdate
 from permit.utils.model_input import ModelInput
+from permit.utils.path_segments import path_segment
 
 
 class ConditionSetsApi(BasePermitApi):

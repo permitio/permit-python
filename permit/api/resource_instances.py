@@ -12,7 +12,7 @@ else:
 
 import builtins
 
-from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params, path_segment
+from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.models import (
     PaginatedResultResourceInstanceDetailedRead,
@@ -26,6 +26,7 @@ from permit.api.models import (
 )
 from permit.utils.deprecation import _warn_deprecated
 from permit.utils.model_input import ModelInput, ModelListInput
+from permit.utils.path_segments import path_segment
 
 _DETAILED_KEY_DEPRECATION = (
     "The detailed_key argument of permit.api.resource_instances.list() is deprecated and will "
