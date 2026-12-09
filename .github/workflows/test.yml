@@ -270,6 +270,11 @@ jobs:
           size=$(wc -c < "${log}")
           half=$((512 * 1024))
           echo "PDP log since ${PDP_HEALTHY_AT:-the container started}: ${size} bytes"
+          # The log is the PDP's text, so a line in it that reads as a workflow
+          # command must not run as one. The runner ignores workflow commands
+          # until it sees the random token again.
+          stop_token=$(openssl rand -hex 16)
+          echo "::stop-commands::${stop_token}"
           if (( size <= 2 * half )); then
             cat "${log}"
           else
@@ -277,6 +282,7 @@ jobs:
             printf '\n[... %d bytes cut; the uploaded PDP log has them ...]\n' "$((size - 2 * half))"
             tail -c "${half}" "${log}"
           fi
+          echo "::${stop_token}::"
 
       - name: Upload the PDP log
         if: failure()
@@ -533,6 +539,11 @@ jobs:
           size=$(wc -c < "${log}")
           half=$((512 * 1024))
           echo "PDP log since ${PDP_HEALTHY_AT:-the container started}: ${size} bytes"
+          # The log is the PDP's text, so a line in it that reads as a workflow
+          # command must not run as one. The runner ignores workflow commands
+          # until it sees the random token again.
+          stop_token=$(openssl rand -hex 16)
+          echo "::stop-commands::${stop_token}"
           if (( size <= 2 * half )); then
             cat "${log}"
           else
@@ -540,6 +551,7 @@ jobs:
             printf '\n[... %d bytes cut; the uploaded PDP log has them ...]\n' "$((size - 2 * half))"
             tail -c "${half}" "${log}"
           fi
+          echo "::${stop_token}::"
 
       - name: Upload the PDP log
         if: failure() && matrix.pdp-image != ''

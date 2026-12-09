@@ -673,8 +673,9 @@ def slack_message(
     )
     assert completed.returncode == 0, completed.stderr
     lines = output.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "text<<SLACK_EOF"
-    assert lines[-1] == "SLACK_EOF"
+    start = re.fullmatch(r"text<<(SLACK_EOF_[0-9a-f]{32})", lines[0])
+    assert start, lines[0]
+    assert lines[-1] == start[1]
     return lines[1:-1]
 
 

@@ -3,8 +3,9 @@
 When a job with a PDP container fails, its `PDP logs` step prints the container's log
 from the time the `Wait for the PDP` step saw it healthy, and writes it to a file the
 next step uploads. GitHub masks the scratch environment's key in the job log but not
-in an artifact, so the step scrubs the key and other credentials itself. These tests
-read both steps with yq (mikefarah v4) and run their bash as GitHub runs a step with
+in an artifact, so the step scrubs the key and other credentials itself, and it prints
+the log with workflow commands stopped, so a line of the PDP's that reads as one does not
+run. These tests read both steps with yq (mikefarah v4) and run their bash as GitHub runs a step with
 no `shell:` (`bash -e`), with stand-ins for docker and curl on PATH.
 
 Run with:
@@ -228,6 +229,42 @@ def test_a_log_over_1_mib_shows_its_ends_and_keeps_all_of_it_in_the_file(
     assert stdout.count("first line") == 1
     assert stdout.count("last line") == 1
     assert len(stdout) < 2 * HALF + 1000
+
+
+STOP_COMMANDS = re.compile(r"::stop-commands::([0-9a-f]{32})")
+
+
+def test_the_job_log_prints_the_pdp_log_with_workflow_commands_stopped(
+    log_step: LogStep,
+) -> None:
+    # A line of the PDP's own text that reads as a workflow command must not run as one.
+    pdp_log = "policy bundle fetched\n::add-mask::hidden\n::error::planted\nno newline at the end"
+
+    stdout = log_step.run(pdp_log)
+
+    lines = stdout.splitlines()
+    starts = [match for match in map(STOP_COMMANDS.fullmatch, lines) if match]
+    assert len(starts) == 1, stdout
+    start = lines.index(starts[0][0])
+    # The log written to the file always ends in a newline, so the token gets a line
+    # of its own.
+    end = lines.index(f"::{starts[0][1]}::")
+    assert lines[start + 1 : end] == [
+        "policy bundle fetched",
+        "::add-mask::hidden",
+        "::error::planted",
+        "no newline at the end",
+    ]
+    assert not [line for line in lines[end + 1 :] if line.startswith("::")]
+
+
+def test_each_run_stops_workflow_commands_with_a_new_token(log_step: LogStep) -> None:
+    first = STOP_COMMANDS.search(log_step.run("one\n"))
+    second = STOP_COMMANDS.search(log_step.run("two\n"))
+
+    assert first
+    assert second
+    assert first[1] != second[1]
 
 
 def test_a_missing_container_leaves_dockers_message_without_failing(log_step: LogStep) -> None:

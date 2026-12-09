@@ -113,8 +113,11 @@ jobs:
           AUDIT_RESULT: ${{ needs.audit.result }}
         run: |
           set -uo pipefail
+          # A random delimiter: text that holds a fixed one would end the value
+          # early and write the lines after it as outputs of their own.
+          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
           {
-            echo "text<<SLACK_EOF"
+            echo "text<<${delimiter}"
             if [ ! -f /tmp/audit/trivy-runtime-ceiling.json ]; then
               # The audit job never produced a report. Say so plainly rather
               # than rendering a message that would imply a clean tree.
@@ -139,7 +142,7 @@ jobs:
                 --repo "${REPO}" \
                 --run-url "${RUN_URL}"
             fi
-            echo "SLACK_EOF"
+            echo "${delimiter}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Post to Slack

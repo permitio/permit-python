@@ -159,8 +159,11 @@ jobs:
           SDK_ONLY: ${{ needs.coverage.outputs.sdk_only }}
         run: |
           set -uo pipefail
+          # A random delimiter: text that holds a fixed one would end the value
+          # early and write the lines after it as outputs of their own.
+          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
           {
-            echo "text<<SLACK_EOF"
+            echo "text<<${delimiter}"
             if [ "${REPORT_EXIT:-}" = "0" ]; then
               echo ":white_check_mark: *${REPO} - API coverage against the live spec passed*"
               echo ">Every GA operation in the live control-plane spec is covered or allowlisted."
@@ -172,7 +175,7 @@ jobs:
               echo ">The report did not run, so there is no result."
             fi
             echo ">${RUN_URL}"
-            echo "SLACK_EOF"
+            echo "${delimiter}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Post to Slack

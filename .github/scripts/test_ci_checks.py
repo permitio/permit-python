@@ -814,6 +814,94 @@ def test_every_job_has_a_time_limit() -> None:
     assert len(jobs) >= 20, jobs
 
 
+# --- multi-line step outputs end at a random delimiter --------------------------
+
+# `echo "name<<DELIMITER"` starts a multi-line value in $GITHUB_OUTPUT or $GITHUB_ENV.
+MULTI_LINE_VALUE = re.compile(r"""echo\s+["']?[A-Za-z_][\w-]*<<(?P<delimiter>[^"'\s]*)""")
+SLACK_RENDER_STEPS = [
+    ("security.yml", "notify", "Render Slack message"),
+    ("schema-drift.yml", "notify", "Render Slack message"),
+    ("api-coverage.yml", "notify", "Render Slack message"),
+]
+
+
+def run_blocks() -> list[tuple[str, str]]:
+    """Every `run:` block in the workflows and the local actions, with where it is."""
+    blocks: list[tuple[str, str]] = []
+    for path in [*workflow_files(), *action_files()]:
+        document = read_workflow(path)
+        steps = [("runs", step) for step in document.get("runs", {}).get("steps", [])]
+        for job_id, job in document.get("jobs", {}).items():
+            steps.extend((job_id, step) for step in job.get("steps", []))
+        blocks.extend(
+            (f"{path.name}: {where}: {step.get('name')}", str(step["run"]))
+            for where, step in steps
+            if "run" in step
+        )
+    return blocks
+
+
+def test_every_multi_line_value_ends_at_a_delimiter_from_a_variable() -> None:
+    # A fixed delimiter that turns up in the text ends the value early, and the lines
+    # after it are written as outputs or variables of their own.
+    found = []
+    for where, run in run_blocks():
+        for match in MULTI_LINE_VALUE.finditer(run):
+            assert match["delimiter"].startswith("$"), f"{where}: {match[0]}"
+            found.append(where)
+    assert len(found) >= len(SLACK_RENDER_STEPS), found
+
+
+def render_slack_text(step: dict[str, Any], tmp_path: Path) -> tuple[str, list[str]]:
+    """Runs a render step as GitHub runs a step with no `shell:`; returns delimiter and text.
+
+    A stand-in `python` prints one line in place of the audit report.
+    """
+    tmp_path.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    python = bin_dir / "python"
+    python.write_text("#!/bin/sh\necho 'the audit report'\n", encoding="utf-8")
+    python.chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    output = tmp_path / "github_output"
+    env = {key: f"<{key}>" for key in step.get("env", {})}
+    env.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
+    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
+        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    lines = output.read_text(encoding="utf-8").splitlines()
+    start = re.fullmatch(r"text<<(.+)", lines[0])
+    assert start, lines[0]
+    assert lines[-1] == start[1]
+    return start[1], lines[1:-1]
+
+
+@pytest.mark.parametrize(
+    ("workflow_file", "job", "name"), SLACK_RENDER_STEPS, ids=[w for w, _, _ in SLACK_RENDER_STEPS]
+)
+def test_each_slack_text_ends_at_a_new_random_delimiter(
+    tmp_path: Path, workflow_file: str, job: str, name: str
+) -> None:
+    path = REPO_ROOT / ".github" / "workflows" / workflow_file
+    step = find_step(read_workflow(path), (job, name))
+
+    first, text = render_slack_text(step, tmp_path / "first")
+    second, _ = render_slack_text(step, tmp_path / "second")
+
+    assert re.fullmatch(r"SLACK_EOF_[0-9a-f]{32}", first), first
+    assert first != second
+    assert text
+    assert not [line for line in text if first in line]
+
+
 # --- Slack posts in every workflow --------------------------------------------
 
 SLACK_ACTION = "slackapi/slack-github-action@"
