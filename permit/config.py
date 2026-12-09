@@ -1,9 +1,11 @@
 import ssl
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Literal
 
 from permit.api.context import ApiContext
 from permit.utils.http_sessions import require_verifying_client_context
 from permit.utils.pydantic_version import PYDANTIC_VERSION
+from permit.utils.sdk_logger import shown_url
 
 if TYPE_CHECKING:
     # The v1 API is what runs under either pydantic major, so type-check against it.
@@ -83,6 +85,10 @@ class MultiTenancyConfig(BaseModel):
     )
 
 
+# The PermitConfig fields that hold a URL the SDK sends its requests to.
+_URL_FIELDS = frozenset({"api_url", "pdp"})
+
+
 class PermitConfig(BaseModel):
     """Configuration of the Permit SDK."""
 
@@ -102,13 +108,14 @@ class PermitConfig(BaseModel):
         description="Configures the Policy Decision Point (PDP) url. The SDK authenticates "
         "with the API key and cannot send credentials in a URL: a pdp that holds an '@', as "
         "one with a user name or password does, or that does not parse as a URL, is accepted "
-        "here, but every request to it raises ValueError before it is sent.",
+        "here, but every request to it raises ValueError before it is sent. repr() and str() "
+        "of the config show such a pdp as '<url with credentials hidden>'.",
     )
     api_url: str = Field(
         default="https://api.permit.io",
         description="The url of Permit REST API. Like pdp, an api_url that holds an '@' or does "
         "not parse as a URL is accepted here, but every request to it raises ValueError before "
-        "it is sent.",
+        "it is sent, and repr() and str() of the config hide it.",
     )
     log: LoggerConfig = Field(
         default=LoggerConfig(), description="the logger configuration used by the SDK"
@@ -194,6 +201,18 @@ class PermitConfig(BaseModel):
 
     class Config:
         arbitrary_types_allowed = True
+
+    def __repr_args__(self) -> Sequence[tuple[str | None, Any]]:
+        """The fields ``repr()`` and ``str()`` show, with ``pdp`` and ``api_url`` hidden as needed.
+
+        A ``pdp`` or ``api_url`` that every request refuses, one that may hold a user name or
+        password, is shown as ``<url with credentials hidden>``, and any other as it is. The
+        attributes hold the values as given.
+        """
+        return [
+            (name, shown_url(value) if name in _URL_FIELDS and isinstance(value, str) else value)
+            for name, value in super().__repr_args__()
+        ]
 
     @validator("ssl_context", pre=True)
     @classmethod

@@ -1291,6 +1291,31 @@ def test_a_url_without_credentials_is_shown_as_it_is_and_not_refused(url: str) -
     assert shown_url(url) == url
 
 
+@pytest.mark.parametrize("setting", ["api_url", "pdp"])
+@pytest.mark.parametrize("template", REFUSED_URLS)
+def test_repr_and_str_of_the_config_hide_a_url_that_requests_refuse(
+    setting: str, template: str
+) -> None:
+    url = template.format(
+        user=URL_USER, password=URL_PASSWORD, key=SENTINEL, address="127.0.0.1:7766"
+    )
+    good = "http://127.0.0.1:7766"
+    other = "pdp" if setting == "api_url" else "api_url"
+    config = (
+        PermitConfig(token=SENTINEL, api_url=url, pdp=good)
+        if setting == "api_url"
+        else PermitConfig(token=SENTINEL, api_url=good, pdp=url)
+    )
+
+    for shown in (repr(config), str(config)):
+        assert f"{setting}={CREDENTIALS_HIDDEN!r}" in shown
+        assert f"{other}={good!r}" in shown
+        for secret in SECRETS:
+            assert secret not in shown
+    assert getattr(config, setting) == url
+    assert getattr(config.copy(), setting) == url
+
+
 def redirect_to_a_url_with_credentials(_: Request) -> Response:
     """A redirect to a URL aiohttp does not follow, which its error's text then shows."""
     location = f"ftp://{URL_CREDENTIALS}elsewhere.example/x"
