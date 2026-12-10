@@ -581,7 +581,9 @@ await permit.elements.approve_access_request(
   runs, the SDK's log records and the exceptions it raises show `[REDACTED]` in its place, as
   for the API key. A token shorter than 12 characters, or with a space, a control character
   or a character outside ASCII, raises pydantic's `ValidationError`, which does not show it,
-  before anything is sent.
+  before anything is sent. A traceback that shows each frame's values (loguru's
+  `diagnose=True`, error trackers that record local variables) still shows it, as the
+  method's argument.
 - `elements_config_key` takes the same keys and ids as above. The SDK's API context must be
   the environment of the login; the API key is used only to look that environment up. The
   requests go to the Permit REST API, even with `proxy_facts_via_pdp`. The blocking client has

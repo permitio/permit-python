@@ -908,7 +908,9 @@ class Enforcer:
         ``resource`` in each tenant, and lists the tenants in which it may. It decides in
         each tenant in turn, so it ignores the resource's tenant: a ``tenant`` in
         ``resource``, or the default tenant that the ``multi_tenancy`` settings add to a
-        resource without one, changes nothing.
+        resource without one, changes nothing. Its cost grows with the number of tenants in
+        the environment: on a large environment, or under many concurrent calls, the PDP's
+        policy engine may time out, and the PDP answers an error status.
 
         Container PDP only: the cloud PDP does not serve this query. It answers 404, which
         this method raises as a ``PermitConnectionError`` that says so. On the cloud PDP,
