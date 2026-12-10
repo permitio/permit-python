@@ -575,8 +575,8 @@ await permit.elements.approve_access_request(
   `update_operation_approval_reviewer()`.
 - Neither list is limited to the requests filed through the element: `list_access_requests()`
   takes `tenant`, `status`, `role`, `resource` and `resource_instance` filters, and
-  `list_operation_approvals()` lists the approvals in the login's tenant that the user may
-  review. A filter is sent only when you give one.
+  `list_operation_approvals()` lists the approvals that the user may review. A filter is sent
+  only when you give one.
 - The client does not keep the token. It goes in the `Authorization` header, and while a call
   runs, the SDK's log records and the exceptions it raises show `[REDACTED]` in its place, as
   for the API key. A token shorter than 12 characters, or with a space, a control character

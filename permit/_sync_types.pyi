@@ -181,15 +181,15 @@ class SyncElementsApi(BasePermitApi):
         page: int = 1,
         per_page: int = 100,
     ) -> PaginatedResultAccessRequestList:
-        """Lists the access requests of the environment that the logged-in user may see.
+        """Lists the access requests that the logged-in user may see.
 
         Early access: the API may change.
 
-        A user whose permission level in the element lets them review requests sees every
-        access request; other users see at most the requests they filed. Unlike
-        ``permit.api.access_requests.list()``, the list is not limited to the requests filed
-        through the element: pass ``tenant`` and the other filters to narrow it. A filter is
-        sent only when given.
+        The user's permission level in the element decides which requests they see: a user
+        who may review requests sees the requests they may review, and other users see at
+        most the requests they filed. Unlike ``permit.api.access_requests.list()``, the list
+        is not limited to the requests filed through the element; pass the filters to narrow
+        it. A filter is sent only when given.
 
         Args:
             elements_config_key: The key or id of the element whose permission levels apply.
@@ -509,7 +509,7 @@ class SyncElementsApi(BasePermitApi):
         page: int = 1,
         per_page: int = 100,
     ) -> PaginatedResultOperationApprovalList:
-        """Lists the operation approvals in the login's tenant that the logged-in user may review.
+        """Lists the operation approvals that the logged-in user may review.
 
         Early access: the API may change.
 
