@@ -23,6 +23,7 @@ fails part way still removes what it made. Teardown runs in reverse order of reg
 a 404 there counts as success. No PDP is involved: every route is on the API.
 """
 
+import asyncio
 import functools
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
@@ -45,6 +46,11 @@ pytestmark = pytest.mark.e2e
 
 NOT_FOUND: Final[int] = 404
 FORBIDDEN: Final[int] = 403
+RATE_LIMITED: Final[int] = 429
+# Like the SDK-call retry in conftest.py, which these plain requests bypass: the shared test
+# environment hits the API's burst limit during teardown.
+RATE_LIMIT_ATTEMPTS: Final[int] = 9
+MAX_BACKOFF_S: Final[float] = 30.0
 
 
 @pytest.fixture
@@ -55,14 +61,25 @@ async def teardown() -> AsyncIterator[AsyncExitStack]:
 
 
 async def send(permit: Permit, method: str, url: str, body: object = None) -> int:
-    """Send ``body`` to the Permit API with the client's API key, and return the status."""
+    """Send ``body`` to the Permit API with the client's API key, and return the status.
+
+    A 429 is retried after the server's Retry-After, or with exponential backoff when it sends
+    none, so a throttled teardown still deletes what the test made. The last 429 is returned.
+    """
     headers = {"Authorization": f"Bearer {permit.config.token}"}
-    async with (
-        aiohttp.ClientSession() as session,
-        session.request(method, url, json=body, headers=headers) as response,
-    ):
-        await response.read()
-        return response.status
+    async with aiohttp.ClientSession() as session:
+        for attempt in range(RATE_LIMIT_ATTEMPTS):
+            async with session.request(method, url, json=body, headers=headers) as response:
+                await response.read()
+                retry_after = response.headers.get("Retry-After", "")
+                if response.status != RATE_LIMITED or attempt == RATE_LIMIT_ATTEMPTS - 1:
+                    return response.status
+            delay = (
+                float(retry_after) if retry_after.isdigit() else min(2.0**attempt, MAX_BACKOFF_S)
+            )
+            await asyncio.sleep(delay)
+    msg = "unreachable"
+    raise AssertionError(msg)
 
 
 async def create(
