@@ -359,8 +359,8 @@ class TenantsApi(BasePermitApi):
             user_key: The key of the user to remove from the tenant.
 
         Raises:
-            PermitApiError: If the user has no role and no membership in the tenant (404), or
-                the API returns any other error HTTP status code.
+            PermitNotFoundError: If the user has no role and no membership in the tenant.
+            PermitApiError: If the API returns any other error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or has a

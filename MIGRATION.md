@@ -630,6 +630,16 @@ messages can differ from 2.x:
   `PermitConnectionError` for a misconfigured `pdp` or `api_url`, catch `ValueError` too, or
   fix the setting (see
   [Server URLs](https://github.com/permitio/permit-python#server-urls) in the README).
+- From 3.2.0, a 404 or 409 whose body is a plain `{"detail": "<text>"}` raises
+  `PermitNotFoundError` or `PermitAlreadyExistsError`, not the base `PermitApiError`.
+  Examples: `environments.get_copy_result()` for a task this environment did not start,
+  `tenants.delete_tenant_user()` for a user with no role or membership in the tenant, and
+  `pdps.refresh()` for an environment with no PDP configuration. `code` is `NOT_FOUND` or
+  `DUPLICATE_ENTITY`, and `id` is the `X-Request-ID` header. A 404 whose body is exactly
+  `{"detail": "Not Found"}` still raises `PermitApiError`. Check two kinds of code: an
+  `except PermitNotFoundError` or `except PermitAlreadyExistsError` block now catches these,
+  and an `except PermitApiError` block that checks `status_code == 404` or `409` no longer
+  runs for them when an `except` for the typed error comes before it.
 
 ## Staying on 2.x for now
 

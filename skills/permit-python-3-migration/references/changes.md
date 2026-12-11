@@ -458,6 +458,16 @@ may change:
 - With `proxy_facts_via_pdp`, `tenants.bulk_create()` / `bulk_delete()` go to the PDP's
   `/facts/bulk/tenants` instead of its users endpoint.
 - `resource_instances.list(detailed_key=...)` no longer raises `TypeError`.
+- From 3.2.0, a 404 or 409 whose body is a plain `{"detail": "<text>"}` raises
+  `PermitNotFoundError` or `PermitAlreadyExistsError`, not the base `PermitApiError`. Examples:
+  `environments.get_copy_result()` for a task this environment did not start,
+  `tenants.delete_tenant_user()` for a user with no role or membership in the tenant, and
+  `pdps.refresh()` for an environment with no PDP configuration. `code` is `NOT_FOUND` or
+  `DUPLICATE_ENTITY`, and `id` is the `X-Request-ID` header. A 404 whose body is exactly
+  `{"detail": "Not Found"}` still raises `PermitApiError`. Check `except PermitNotFoundError`
+  and `except PermitAlreadyExistsError` blocks, which now catch these, and
+  `except PermitApiError` blocks that test `status_code == 404` or `409` after an `except` for
+  the typed error, which no longer run for them.
 
 ## What the scan cannot see
 

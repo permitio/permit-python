@@ -6,8 +6,9 @@ with FastAPI's plain ``{"detail": "<text>"}`` instead, which used to raise the b
 ``PermitApiError``, so code that caught ``PermitNotFoundError`` to mean "it doesn't exist"
 missed them. Such a body now raises the typed error too, with its ``content`` built from the
 response. A 404 or 409 with any other body, and any other status, raise what they did before.
-So does a 404 whose body is exactly FastAPI's default, ``{"detail": "Not Found"}``, which a
-route the server does not serve gets, as from a wrong URL: it says nothing about an object.
+So does a 404 whose body is exactly ``{"detail": "Not Found"}``: FastAPI's default 404 body,
+which an unknown route gets, as from a wrong URL, and so does a route that answers 404 without
+a message. It does not tell a missing object from a wrong URL.
 
 Each call goes through the async and the blocking client, each closed once the call returns.
 Every request is served by a local ``pytest_httpserver`` and the API context is
@@ -33,7 +34,7 @@ from tests.utils import FACTS, call, error_details, invoke, offline_config
 FLAVOURS = ["async", "sync"]
 USER_PATH = f"{FACTS}/users/alice"
 GET_USER = call("users.get", "alice")
-# The API sends its request ID in this header, on every response.
+# The API sends its request ID in this header, on its error responses.
 REQUEST_ID = {"X-Request-ID": "718ce5738cf848d48845a99a192627a7"}
 # A made-up key. The underscore within its first 20 characters after `permit_key_` keeps it
 # from matching the gitleaks rule for real keys.
@@ -152,23 +153,25 @@ def test_a_plain_detail_without_a_request_id_header_has_an_empty_id(
     assert type(error) is status.raises
     assert isinstance(error, PermitApiDetailedError)  # narrows the type for `.id`
     assert error.id == ""
+    # No empty "(Request ID: )" clause.
+    assert str(error).endswith(f"\nFor more information: {DEFAULT_SUPPORT_LINK}")
 
 
-UNKNOWN_ROUTE_BODY = {"detail": "Not Found"}
+DEFAULT_404_BODY = {"detail": "Not Found"}
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_fastapis_default_404_body_raises_the_base_error(
     httpserver: HTTPServer, config: PermitConfig, flavour: str
 ) -> None:
-    """The body a route the server does not serve gets, as from a wrong URL."""
+    """The body an unknown route gets, as from a wrong URL, and a 404 without a message."""
     error = raise_for(
-        httpserver, config, flavour, status=404, body=UNKNOWN_ROUTE_BODY, headers=REQUEST_ID
+        httpserver, config, flavour, status=404, body=DEFAULT_404_BODY, headers=REQUEST_ID
     )
 
     assert type(error) is PermitApiError
     assert not isinstance(error, PermitNotFoundError)
-    assert error.details == UNKNOWN_ROUTE_BODY
+    assert error.details == DEFAULT_404_BODY
     assert str(error) == "404 API Error: {'detail': 'Not Found'}"
 
 
@@ -184,8 +187,8 @@ class NearMiss(NamedTuple):
 # API's own answer, and so is the same body with a 409, which no unknown route gets.
 NEAR_MISSES = {
     "other-case": NearMiss(404, {"detail": "Not found"}, PermitNotFoundError),
-    "another-key": NearMiss(404, {**UNKNOWN_ROUTE_BODY, "path": "/v2/x"}, PermitNotFoundError),
-    "409": NearMiss(409, UNKNOWN_ROUTE_BODY, PermitAlreadyExistsError),
+    "another-key": NearMiss(404, {**DEFAULT_404_BODY, "path": "/v2/x"}, PermitNotFoundError),
+    "409": NearMiss(409, DEFAULT_404_BODY, PermitAlreadyExistsError),
 }
 
 

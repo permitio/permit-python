@@ -22,14 +22,19 @@ from permit import Permit
 from permit.api.models import PDPDataRefreshResponse
 from permit.api.pdps import PdpsApi
 from permit.config import PermitConfig
-from permit.exceptions import (
-    PermitApiDetailedError,
-    PermitApiError,
-    PermitContextError,
-    PermitNotFoundError,
-)
+from permit.exceptions import PermitApiError, PermitContextError, PermitNotFoundError
 from permit.sync import Permit as SyncPermit
-from tests.utils import ENVIRONMENT, ORG, PROJECT, Call, call, sent
+from tests.utils import (
+    ENVIRONMENT,
+    FORBIDDEN,
+    NOT_FOUND,
+    ORG,
+    PROJECT,
+    ApiError,
+    Call,
+    call,
+    sent,
+)
 
 FLAVOURS = ["async", "sync"]
 REFRESH = f"/v2/pdps/{PROJECT}/{ENVIRONMENT}/configs/refresh"
@@ -135,17 +140,12 @@ def test_refresh_goes_to_the_api_even_with_proxy_facts_via_pdp(
     assert httpserver_ipv4.log == []
 
 
-class ApiError(NamedTuple):
-    """An error status, the error code the API sends with it, and what the SDK raises."""
-
-    status: int
-    error_code: str
-    raises: type[PermitApiError]
-
-
 API_ERRORS = {
-    "read-only-key": ApiError(403, "FORBIDDEN_ACCESS", PermitApiDetailedError),
-    "no-pdp-configuration": ApiError(404, "NOT_FOUND", PermitNotFoundError),
+    "read-only-key": FORBIDDEN,
+    # The API answers with a plain detail, not a detailed error body.
+    "no-pdp-configuration": ApiError(
+        404, {"detail": "No PDP configurations found in this environment"}, PermitNotFoundError
+    ),
 }
 
 
@@ -154,20 +154,16 @@ API_ERRORS = {
 def test_refresh_raises_the_matching_permit_api_error(
     httpserver: HTTPServer, config: PermitConfig, error: ApiError, flavour: str
 ) -> None:
-    detail = {
-        "id": "request-1",
-        "title": f"status {error.status}",
-        "error_code": error.error_code,
-        "message": f"status {error.status}",
-    }
-    httpserver.expect_request(REFRESH, method="POST").respond_with_json(detail, status=error.status)
+    httpserver.expect_request(REFRESH, method="POST").respond_with_json(
+        error.body, status=error.status
+    )
 
     with pytest.raises(PermitApiError) as raised:
         invoke(config, flavour, call("refresh"))
 
     assert type(raised.value) is error.raises
     assert raised.value.status_code == error.status
-    assert raised.value.details == detail
+    assert raised.value.details == error.body
     assert len(httpserver.log) == 1
 
 
@@ -259,8 +255,8 @@ def test_refresh_pdp_goes_to_the_api_even_with_proxy_facts_via_pdp(
 
 
 REFRESH_PDP_ERRORS = {
-    "read-only-key": ApiError(403, "FORBIDDEN_ACCESS", PermitApiDetailedError),
-    "no-such-pdp-configuration": ApiError(404, "NOT_FOUND", PermitNotFoundError),
+    "read-only-key": FORBIDDEN,
+    "no-such-pdp-configuration": NOT_FOUND,
 }
 
 
@@ -269,14 +265,8 @@ REFRESH_PDP_ERRORS = {
 def test_refresh_pdp_raises_the_matching_permit_api_error(
     httpserver: HTTPServer, config: PermitConfig, error: ApiError, flavour: str
 ) -> None:
-    detail = {
-        "id": "request-1",
-        "title": f"status {error.status}",
-        "error_code": error.error_code,
-        "message": f"status {error.status}",
-    }
     httpserver.expect_request(REFRESH_PDP, method="POST").respond_with_json(
-        detail, status=error.status
+        error.body, status=error.status
     )
 
     with pytest.raises(PermitApiError) as raised:
@@ -284,7 +274,7 @@ def test_refresh_pdp_raises_the_matching_permit_api_error(
 
     assert type(raised.value) is error.raises
     assert raised.value.status_code == error.status
-    assert raised.value.details == detail
+    assert raised.value.details == error.body
     assert len(httpserver.log) == 1
 
 

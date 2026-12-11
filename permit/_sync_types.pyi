@@ -1182,7 +1182,9 @@ class SyncConditionSetRulesApi(BasePermitApi):
             rule: The condition set rule to delete.
 
         Raises:
-            PermitApiError: If the API returns an error HTTP status code.
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when no
+                condition set rule matches ``rule``. That 404 is a ``PermitApiError``, not a
+                ``PermitNotFoundError``: its body is FastAPI's default 404 body.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
@@ -1975,9 +1977,10 @@ class SyncPdpsApi(BasePermitApi):
         Raises:
             pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters. Nothing
                 is sent.
-            PermitApiError: If the API returns an error HTTP status code, such as 403 for a
-                read-only API key, 404 when the environment has no PDP configuration, or 422
-                when it has more PDP configurations than one refresh can reach.
+            PermitNotFoundError: If the environment has no PDP configuration.
+            PermitApiError: If the API returns any other error HTTP status code, such as 403
+                for a read-only API key, or 422 when the environment has more PDP
+                configurations than one refresh can reach.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
@@ -4043,8 +4046,8 @@ class SyncTenantsApi(BasePermitApi):
             user_key: The key of the user to remove from the tenant.
 
         Raises:
-            PermitApiError: If the user has no role and no membership in the tenant (404), or
-                the API returns any other error HTTP status code.
+            PermitNotFoundError: If the user has no role and no membership in the tenant.
+            PermitApiError: If the API returns any other error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
             ValueError: If ``tenant_key`` or ``user_key`` is empty, ``"."`` or ``".."``, or has a

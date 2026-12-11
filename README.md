@@ -416,8 +416,9 @@ else:
 - Both need a project-level API key, or an organization-level one, as `copy()` does. The
   API checks the key's permissions on the target on every call, and answers 404 for a task
   that was not started from the environment it is asked through, which the SDK raises as a
-  `PermitNotFoundError`. A 404 whose body is FastAPI's default, `{"detail": "Not Found"}`,
-  which an unknown route gets, such as from a wrong `api_url`, stays a `PermitApiError`. The
+  `PermitNotFoundError`. A 404 whose body is exactly `{"detail": "Not Found"}` stays a
+  `PermitApiError`: it is FastAPI's default 404 body, which an unknown route gets, such as
+  from a wrong `api_url`, and so does a route that answers 404 without a message. The
   blocking client has the same methods.
 
 ## User attributes
