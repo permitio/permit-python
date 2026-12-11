@@ -185,7 +185,7 @@ docs = [
     "zensical==0.1.4",
 ]
 # The `Coverage report` job in test.yml combines the test jobs' coverage data with this group
-# alone (`uv run --frozen --only-group coverage`), so it installs one package rather than the
+# alone (`uv run --locked --only-group coverage`), so it installs one package rather than the
 # project and the dev tools. Also in the dev group, at the same version: see there. The
 # dependency audit's dev-ceiling tree scans that version.
 coverage = ["coverage==7.18.0"]

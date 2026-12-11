@@ -498,12 +498,15 @@ The `Coverage report` job shows the SDK's line coverage, which is a different th
 [API coverage report](#api-coverage-report). The `pytest` jobs and both legs of
 `e2e-unpinned-pdp` run their tests under `coverage run`, with the settings in
 `[tool.coverage]` in `pyproject.toml`: the `permit` package is measured, without the
-generated `permit/api/models.py`. Each job uploads its data, and the job combines it and
-writes the total and a table of the files with lines no test ran to its job summary
-(`.github/scripts/coverage_summary.sh`). It never blocks a merge: `CI` does not need it, it
-sets `continue-on-error`, and when there is no data, or data it cannot read, it writes that
-to the summary instead of failing. It sets no threshold, and a release skips it. The same
-report for the offline tests, locally:
+generated `permit/api/models.py`. Each job uploads its data in a directory named after its
+artifact, and the job combines it and writes the artifacts the data came from, the total and
+a table of the files with lines no test ran to its job summary
+(`.github/scripts/coverage_summary.sh`). A lane that failed before its tests ran uploads no
+data, and a data file coverage cannot read is left out (the summary says how many, from
+which artifacts), so check the artifact list before reading a lower total as your change's.
+It never blocks a merge: `CI` does not need it, it sets `continue-on-error`, and when there
+is no data, or data it cannot read, it writes that to the summary instead of failing. It
+sets no threshold, and a release skips it. The same report for the offline tests, locally:
 
 ```sh
 uv run coverage run -m pytest -m "not e2e"
