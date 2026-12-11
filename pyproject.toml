@@ -182,7 +182,7 @@ docs = [
     "mkdocstrings-python==2.0.11",
     # The Markdown extensions mkdocs.yml enables come from this package.
     "pymdown-extensions==12.1",
-    "zensical==0.1.4",
+    "zensical==0.1.5",
 ]
 # The `Coverage report` job in test.yml combines the test jobs' coverage data with this group
 # alone (`uv run --locked --only-group coverage`), so it installs one package rather than the
