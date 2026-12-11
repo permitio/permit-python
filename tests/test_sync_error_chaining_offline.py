@@ -116,8 +116,10 @@ def test_an_api_error_has_neither_cause_nor_context(
 def test_an_api_error_with_an_unexpected_body_is_caused_by_its_validation_error(
     httpserver: HTTPServer, blocking: BlockingCalls, run: Runner
 ) -> None:
+    # A 404 whose `detail` is a string mostly raises PermitNotFoundError (PER-20732); a list
+    # never does.
     httpserver.expect_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        {"detail": "not found"}, status=404
+        {"detail": ["not found"]}, status=404
     )
 
     with pytest.raises(PermitApiError) as caught:

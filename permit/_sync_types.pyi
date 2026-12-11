@@ -1612,9 +1612,9 @@ class SyncEnvironmentsApi(BasePermitApi):
                 ``result``, or ``failure``, with the API's error details in ``error``.
 
         Raises:
-            PermitApiError: If the API returns an error HTTP status code, such as 404 when
-                no copy task with this id was started from this environment, or its record
-                has expired.
+            PermitNotFoundError: If no copy task with this id was started from this
+                environment, or its record has expired.
+            PermitApiError: If the API returns any other error HTTP status code.
             PermitContextError: If the API key is narrower than project level.
             ValueError: If ``wait`` is negative, infinite or NaN, or if ``project_key``,
                 ``environment_key`` or ``task_id`` is empty, ``"."`` or ``".."``, or has a ``/``,

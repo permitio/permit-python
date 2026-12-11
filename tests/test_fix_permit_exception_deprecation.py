@@ -307,6 +307,7 @@ NOT_EXPORTED = {
         "CIMultiDictProxy",
         "Callable",
         "Coroutine",
+        "ErrorCode",
         "HTTPStatus",
         "Mapping",
         "P",

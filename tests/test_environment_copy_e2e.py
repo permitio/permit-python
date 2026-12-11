@@ -22,7 +22,6 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
-from http import HTTPStatus
 from typing import Final
 
 import pytest
@@ -32,7 +31,7 @@ from permit.api.context import ApiKeyAccessLevel
 from permit.api.environments import EnvironmentsApi
 from permit.api.models import EnvironmentRead, TaskResultEnvironmentRead, TaskStatus
 from permit.config import LoggerConfig
-from permit.exceptions import PermitApiError
+from permit.exceptions import PermitNotFoundError
 from permit.sync import Permit as SyncPermit
 from tests.utils import delete_quietly, unique_key
 
@@ -105,10 +104,8 @@ async def wait_for_the_copy_to_end(
     """
     try:
         task = await environments.get_copy_result(project, source, task_id, wait=WAIT)
-    except PermitApiError as error:
-        if error.status_code == HTTPStatus.NOT_FOUND:
-            return
-        raise
+    except PermitNotFoundError:
+        return
     task = await poll_until_the_copy_ends(environments, project, source, task)
     if task.status is TaskStatus.processing:
         pytest.fail(
@@ -153,10 +150,10 @@ async def test_copy_async_copies_an_environment_into_a_new_one(
     assert (await environments.get(project, target)).id == task.result.id
 
     # The task is polled through the environment it was started from, and no other. The API
-    # answers this 404 with a plain {"detail": ...} body, so the SDK raises PermitApiError.
-    with pytest.raises(PermitApiError) as not_found:
+    # answers this 404 with a plain {"detail": ...} body, which raises PermitNotFoundError too.
+    with pytest.raises(PermitNotFoundError) as not_found:
         await environments.get_copy_result(project, target, task_id)
-    assert not_found.value.status_code == HTTPStatus.NOT_FOUND
+    assert not_found.value.code == "NOT_FOUND"
 
     with SyncPermit(project_config) as sync_permit:
         polled = sync_permit.api.environments.get_copy_result(project, source, task_id)

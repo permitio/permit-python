@@ -415,8 +415,10 @@ else:
   Keep it below `api_timeout`, if you set one.
 - Both need a project-level API key, or an organization-level one, as `copy()` does. The
   API checks the key's permissions on the target on every call, and answers 404 for a task
-  that was not started from the environment it is asked through. The blocking client has
-  the same methods.
+  that was not started from the environment it is asked through, which the SDK raises as a
+  `PermitNotFoundError`. A 404 whose body is FastAPI's default, `{"detail": "Not Found"}`,
+  which an unknown route gets, such as from a wrong `api_url`, stays a `PermitApiError`. The
+  blocking client has the same methods.
 
 ## User attributes
 
