@@ -755,7 +755,8 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 
 A future major release, permit 4.0, will remove the following. They still work in 3.x, and
 each one but the old model names issues a `DeprecationWarning` that says what to do instead.
-Once 4.0.0 is released, the last 3.x minor version gets security fixes for 12 months, as the
+Once 4.0.0 is released, the last 3.x minor version gets security fixes for 12 months after
+4.0.0's release date, as the
 [security policy](https://github.com/permitio/permit-python/blob/main/SECURITY.md#supported-versions)
 says.
 

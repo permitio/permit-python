@@ -959,12 +959,20 @@ directory behind.
 To release version `X.Y.Z`:
 
 1. In a pull request, run `uv version --no-sync X.Y.Z`, which changes the version in
-   `pyproject.toml` and `uv.lock` and nothing else. On a new minor version, also update the
-   supported-versions table in `SECURITY.md`. On 4.0.0, keep a row for the last 3.x minor
-   version there: it gets security fixes for 12 months after 4.0.0's release date. Merge it.
+   `pyproject.toml` and `uv.lock` and nothing else. On a new minor or major version, also
+   update the supported-versions table in `SECURITY.md`. From 4.0.0, keep a row there for the
+   last 3.x minor version, such as `| 3.2.x | Security fixes until YYYY-MM-DD |`, until 12
+   months after 4.0.0's release date. On 4.0.0, also put that date in the text above the
+   table. Merge it.
 2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
    `github-pages` environment accepts the API reference site's deploy from `v*` tags and
    `main` only (see [The API reference site](#the-api-reference-site)).
+
+These steps release from `main`. A 3.x security release after 4.0.0 needs a release process
+from a maintenance branch first, which does not exist yet (PER-20797): the publish workflow
+refuses a release whose tagged commit is not on `main`, and Deploy Docs deploys the site for
+every release that is not a prerelease, so a 3.x release would replace the 4.x API reference
+site.
 
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
 `published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z`,
