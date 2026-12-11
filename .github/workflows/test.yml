@@ -14,7 +14,8 @@ on:
   # builds, with PROJECT_API_KEY passed to it by name. There github.event_name is
   # `release`: the jobs that serve a pull request (docs, comment, dependency
   # review), the dependency audit, which the release's own Security Gate
-  # replaces, and the advisory e2e-unpinned-pdp skip, and CI lets them.
+  # replaces, and the advisory e2e-unpinned-pdp and coverage-report skip, and CI
+  # lets them.
   workflow_call:
     secrets:
       PROJECT_API_KEY:
@@ -245,6 +246,10 @@ jobs:
       # from it, for the operations exercised against the real API and PDP.
       # tests/test_environment_copy_e2e.py needs a project-level key, so it runs in a
       # step of its own below.
+      # Every pytest run in this job and in e2e-unpinned-pdp runs under `coverage run`,
+      # which measures the SDK's line coverage for the `Coverage report` job
+      # ([tool.coverage] in pyproject.toml) and exits with pytest's exit code. Each run
+      # writes a data file of its own, coverage_data.<host>.<pid>.<random>.
       - name: Test with pytest
         if: env.RUN_E2E == 'true'
         env:
@@ -256,8 +261,8 @@ jobs:
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-${{ matrix.dependency-group }}.jsonl
         run: >-
-          uv run --no-sync pytest -s --cache-clear --junitxml="${RUNNER_TEMP}/junit.xml"
-          --ignore=tests/test_environment_copy_e2e.py tests/
+          uv run --no-sync coverage run -m pytest -s --cache-clear
+          --junitxml="${RUNNER_TEMP}/junit.xml" --ignore=tests/test_environment_copy_e2e.py tests/
 
       # On a Dependabot pull request, in place of the step above (see RUN_E2E). The
       # e2e tests are deselected, not skipped, so the check below passes them.
@@ -270,7 +275,7 @@ jobs:
             echo "secrets, so PROJECT_API_KEY is empty. The offline tests ran; the e2e"
             echo "tests run on main once this merges."
           } >> "$GITHUB_STEP_SUMMARY"
-          uv run --no-sync pytest -s --cache-clear -m "not e2e" \
+          uv run --no-sync coverage run -m pytest -s --cache-clear -m "not e2e" \
             --junitxml="${RUNNER_TEMP}/junit.xml" tests/
 
       # A test skipped without a ticket passes unnoticed, so this fails the job on
@@ -304,7 +309,7 @@ jobs:
           set -euo pipefail
           echo "COPY_ENV_PREFIX=${COPY_ENV_PREFIX}" >> "$GITHUB_ENV"
           report="${RUNNER_TEMP}/junit-environment-copy.xml"
-          uv run --no-sync pytest --cache-clear --junitxml="${report}" \
+          uv run --no-sync coverage run -m pytest --cache-clear --junitxml="${report}" \
             tests/test_environment_copy_e2e.py
           uv run --no-sync python .github/scripts/check_skipped_tests.py "${report}" \
             --no-skips --summary "$GITHUB_STEP_SUMMARY"
@@ -318,6 +323,21 @@ jobs:
           path: ${{ runner.temp }}/api-coverage/
           retention-days: 7
           if-no-files-found: warn
+
+      # The line coverage data of this lane's pytest runs, for the `Coverage report` job,
+      # which reads it minutes later. No file when no run started (on a fork pull request,
+      # which has no secrets, the scratch environment step fails first). continue-on-error:
+      # the report is advisory, so a failed upload must not fail this job, which CI and a
+      # release need.
+      - name: Upload the coverage data
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-pytest-${{ matrix.dependency-group }}
+          path: coverage_data.*
+          retention-days: 3
+          if-no-files-found: ignore
 
       # The PDP's log from the moment it became healthy, which is when the tests
       # start, or all of it when it never did. The once-a-second GET /health lines
@@ -614,7 +634,7 @@ jobs:
           exit 1
 
       # tests/test_environment_copy_e2e.py runs in `pytest` only (see the step there that
-      # runs it).
+      # runs it). Under `coverage run`, as in `pytest`.
       - name: Test with pytest
         env:
           PDP_URL: ${{ matrix.pdp-url }}
@@ -624,7 +644,7 @@ jobs:
           PDP_API_KEY: ${{ env.ENV_API_KEY }}
           TESTS: ${{ matrix.tests }}
         run: >-
-          uv run --no-sync pytest -s --cache-clear
+          uv run --no-sync coverage run -m pytest -s --cache-clear
           --junitxml="${RUNNER_TEMP}/junit.xml"
           --ignore=tests/test_environment_copy_e2e.py "${TESTS}"
 
@@ -644,6 +664,18 @@ jobs:
           fi
           uv run --no-sync python .github/scripts/check_skipped_tests.py \
             "${RUNNER_TEMP}/junit.xml" "${args[@]}"
+
+      # As in `pytest`. continue-on-error: a failed upload must not turn this leg red, which
+      # reads as a problem with the PDP.
+      - name: Upload the coverage data
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-data-e2e-unpinned-pdp-${{ matrix.env-suffix }}
+          path: coverage_data.*
+          retention-days: 3
+          if-no-files-found: ignore
 
       # The same log as in `pytest`, uploaded as pdp-log-${{ matrix.env-suffix }}.
       - name: PDP logs
@@ -739,6 +771,62 @@ jobs:
             leaked="Deleting environment ${env_ref} got HTTP ${status}. Delete it by hand."
             echo "::warning title=Scratch env leaked::${leaked}"
           fi
+
+  # The SDK's line coverage (PER-20793), unrelated to the API Coverage job below: combines
+  # the coverage data the `pytest` lanes and the e2e-unpinned-pdp legs upload and writes the
+  # total and a per-file table to the job summary (.github/scripts/coverage_summary.sh).
+  # A report, not a check: CI does not need it (it is in ADVISORY_JOBS in the Workflow
+  # Hardening job), it sets continue-on-error, and no data or unreadable data is written to
+  # the summary as such rather than failing a step. It runs whatever the jobs it needs
+  # did, and covers what they uploaded: on a Dependabot pull request, the offline tests
+  # only. Skipped in a release: there a failed job could fail the release's Tests job,
+  # which a skipped one cannot.
+  coverage-report:
+    name: Coverage report
+    needs: [pytest, e2e-unpinned-pdp]
+    # !cancelled(), not always(): a cancelled run (a newer push to the pull request) has no
+    # report worth a runner, and always() would keep the job running after the cancel.
+    if: ${{ !cancelled() && github.event_name != 'release' }}
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    # Under a minute.
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: "uv.lock"
+          python-version: ${{ env.PYTHON_VERSION }}
+          # One wheel to install, so no cache.
+          enable-cache: false
+
+      # The coverage group alone: the version uv.lock pins, which wrote the data.
+      - name: Install coverage
+        run: uv sync --frozen --only-group coverage
+
+      # No data is not an error: the summary says so. NODE_OPTIONS: see the comment job's
+      # download step.
+      - name: Download the coverage data
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        env:
+          NODE_OPTIONS: --disable-warning=DEP0005
+        with:
+          pattern: coverage-data-*
+          path: coverage-artifacts
+          merge-multiple: true
+
+      - name: Write the coverage summary
+        run: >-
+          uv run --frozen --only-group coverage
+          .github/scripts/coverage_summary.sh coverage-artifacts
 
   # The API coverage report (PER-16337, .github/scripts/api_coverage.py): which
   # operations of the control-plane and PDP specs the offline tests send a request
@@ -1390,7 +1478,8 @@ jobs:
       # the release workflow's tag check, which read it with yq, the tests of
       # the wheel and sdist check, which read both workflows that run it, and
       # the tests of the scratch environments' steps and of the PDP log steps,
-      # which run their bash, and the tests of the skipped-test check.
+      # which run their bash, the tests of the skipped-test check, and the tests
+      # of the coverage summary script, which run the dev group's coverage.
       - name: Run CI script tests
         run: >-
           uv run --locked --only-dev
@@ -1401,7 +1490,7 @@ jobs:
           .github/scripts/test_check_release_version.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
           .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
-          .github/scripts/test_secret_scans.py
+          .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
 
       # Every tracked *.sh file, so a new script is checked with no change here.
       # .github/scripts/test_ci_checks.py runs this step.
@@ -1545,10 +1634,12 @@ jobs:
         env:
           WORKFLOW: .github/workflows/test.yml
           # Job ids, separated by spaces.
+          # - coverage-report: the SDK's line coverage, a report in the job summary
+          #   that never blocks a PR (it also sets continue-on-error).
           # - e2e-unpinned-pdp: the e2e tests against the latest PDP image and the
           #   cloud PDP, which this repository does not pin, so that a new PDP
           #   release shows up there without blocking a PR.
-          ADVISORY_JOBS: e2e-unpinned-pdp
+          ADVISORY_JOBS: coverage-report e2e-unpinned-pdp
         run: |
           export LC_ALL=C
           if ! jobs=$(yq '.jobs | keys | .[] | select(. != "ci")' "$WORKFLOW" | sort) ||
@@ -1617,7 +1708,8 @@ jobs:
   # review runs on pull requests only, so on a push its job is skipped and that
   # passes; and in a release (workflow_call) the audit, its comment, dependency
   # review and docs are skipped and that passes. CI does not need
-  # e2e-unpinned-pdp, which reports on PDPs this repository does not pin.
+  # e2e-unpinned-pdp, which reports on PDPs this repository does not pin, or
+  # coverage-report, which reports the SDK's line coverage.
   # Exits 1 when a job did not succeed, and 2 when the results of fewer or more than
   # EXPECTED_JOBS jobs arrive. Change EXPECTED_JOBS when you change needs. The
   # Workflow Hardening job fails when a job is in neither needs nor its

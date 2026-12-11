@@ -271,7 +271,8 @@ See [skills/tests/README.md](skills/tests/README.md).
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
 API coverage report, the docs build gate, the skipped-test check, the secret scans (see
-[Secret scanning](#secret-scanning)) and the release tag check (see
+[Secret scanning](#secret-scanning)), the coverage summary (see
+[Coverage report](#coverage-report)) and the release tag check (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
@@ -286,6 +287,8 @@ step, read with yq, and `test_check_release_version.py` runs the tag check step 
 `test_secret_scans.py` runs the secret scan scripts and steps against planted git
 repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
 and curl.
+`test_coverage_summary.py` runs `coverage_summary.sh` on data the `dev` group's coverage
+records in a planted project, and reads `test.yml` with yq.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -302,7 +305,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_check_release_version.py \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
-  .github/scripts/test_secret_scans.py
+  .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
 ```
 
 ### End-to-end tests
@@ -457,7 +460,8 @@ To add a job to `test.yml`, do one of these in the same change:
   the new number of jobs in `needs`;
 - or, if it must not block a pull request, add its id to `ADVISORY_JOBS` in the `Check that
   CI needs every job` step of the `Workflow Hardening` job, with a comment saying why.
-  `e2e-unpinned-pdp` (`e2e (latest PDP image)` and `e2e (cloud PDP)`) is the only one.
+  There are two: `e2e-unpinned-pdp` (`e2e (latest PDP image)` and `e2e (cloud PDP)`) and
+  `coverage-report` (`Coverage report`, see below).
 
 That step fails `Workflow Hardening` when a job is in neither list, when an `ADVISORY_JOBS`
 entry is not a job, is listed twice or is also in `needs`, when a job in `needs` sets
@@ -487,6 +491,25 @@ action, itself or through an action it uses, does not start. Install another too
 release, pinned by version and checksum, as the secret scans install gitleaks and TruffleHog
 with `.github/scripts/install-release-binary.sh`, or have a maintainer add the action to
 that list (Settings, Actions, General) before a pull request uses it.
+
+### Coverage report
+
+The `Coverage report` job shows the SDK's line coverage, which is a different thing from the
+[API coverage report](#api-coverage-report). The `pytest` jobs and both legs of
+`e2e-unpinned-pdp` run their tests under `coverage run`, with the settings in
+`[tool.coverage]` in `pyproject.toml`: the `permit` package is measured, without the
+generated `permit/api/models.py`. Each job uploads its data, and the job combines it and
+writes the total and a table of the files with lines no test ran to its job summary
+(`.github/scripts/coverage_summary.sh`). It never blocks a merge: `CI` does not need it, it
+sets `continue-on-error`, and when there is no data, or data it cannot read, it writes that
+to the summary instead of failing. It sets no threshold, and a release skips it. The same
+report for the offline tests, locally:
+
+```sh
+uv run coverage run -m pytest -m "not e2e"
+uv run coverage combine
+uv run coverage report --skip-covered
+```
 
 ### Secret scanning
 
@@ -977,7 +1000,8 @@ pass:
   environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
   release, `test.yml` skips the dependency audit and its pull request comment (the
   Security Gate below replaces them), dependency review, the docs build (`docs-deploy.yml`
-  builds the site on release) and `e2e-unpinned-pdp`, which is advisory.
+  builds the site on release), and `e2e-unpinned-pdp` and the coverage report, which are
+  advisory.
 
 Then three jobs, each of which runs only if the one before it passed:
 

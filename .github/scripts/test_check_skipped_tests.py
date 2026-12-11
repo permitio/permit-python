@@ -638,9 +638,11 @@ def test_only_one_step_runs_the_environment_copy_test_and_only_it_has_the_projec
     assert test_steps_with_the_project_key == [f"pytest: {COPY_STEP}"]
 
 
-# Stands in for uv in the copy step: `uv run --no-sync pytest ...` logs its arguments and
-# writes PLANTED_JUNIT to its --junitxml file, or exits PYTEST_EXIT; `uv run --no-sync
-# python ...` runs the real check_skipped_tests.py with this Python.
+# How the copy step starts pytest: under coverage, which exits with pytest's exit code.
+MEASURED_PYTEST = ["coverage", "run", "-m", "pytest"]
+# Stands in for uv in the copy step: `uv run --no-sync coverage run -m pytest ...` logs its
+# arguments and writes PLANTED_JUNIT to its --junitxml file, or exits PYTEST_EXIT;
+# `uv run --no-sync python ...` runs the real check_skipped_tests.py with this Python.
 STAND_IN_UV = """#!/usr/bin/env bash
 set -euo pipefail
 [ "$1 $2" = "run --no-sync" ] || { echo "unexpected uv call: $*" >&2; exit 2; }
@@ -709,7 +711,7 @@ def test_the_copy_step_runs_only_the_copy_module_and_checks_its_report(
     assert completed.returncode == 0, completed.stdout + completed.stderr
     junit = tmp_path / "junit-environment-copy.xml"
     assert calls == [
-        ["pytest", "--cache-clear", f"--junitxml={junit}", COPY_TEST],
+        [*MEASURED_PYTEST, "--cache-clear", f"--junitxml={junit}", COPY_TEST],
         [
             "python",
             ".github/scripts/check_skipped_tests.py",
@@ -734,7 +736,7 @@ def test_the_copy_step_fails_when_the_test_fails(workflow: dict[str, Any], tmp_p
     completed, calls = run_copy_step(workflow, tmp_path, report((*COPY_CASE, None)), 1)
 
     assert completed.returncode == 1
-    assert [call[0] for call in calls] == ["pytest"]
+    assert [call[: len(MEASURED_PYTEST)] for call in calls] == [MEASURED_PYTEST]
 
 
 def test_the_copy_step_records_its_prefix_before_the_test_runs(
