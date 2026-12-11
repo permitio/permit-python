@@ -753,12 +753,11 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 ## Deprecations
 
 A future major release, permit 4.0, will remove the following. They still work in 3.x, and
-each one but Python 3.11 to 3.13 support and the old model names issues a `DeprecationWarning`
-that says what to do instead.
+each one but the old model names issues a `DeprecationWarning` that says what to do instead.
+Once 4.0.0 is released, the last 3.x minor version gets security fixes for 12 months, as the
+[security policy](https://github.com/permitio/permit-python/blob/main/SECURITY.md#supported-versions)
+says.
 
-- **Python 3.11 to 3.13 support.** permit 3.1.0 requires Python 3.11 or later (on Python 3.10,
-  pip keeps installing 3.0.1), and permit 4.0 will require Python 3.14 or later. permit issues
-  no warning for it.
 - **pydantic 1 support.** On pydantic 1, `import permit` warns once. Upgrade to pydantic 2.
   The SDK's models then come from `pydantic.v1`, so their methods stay the same, but
   invalid input raises `pydantic.v1.ValidationError` rather than `pydantic.ValidationError`.

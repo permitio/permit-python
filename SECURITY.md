@@ -20,7 +20,9 @@ with the release that has the fix. Please keep the issue private until then.
 
 ## Supported versions
 
-Fixes are released for the latest minor version only.
+Fixes are released for the latest minor version. Once permit 4.0.0 is released, the last 3.x
+minor version also gets security fixes, for 12 months after 4.0.0's release date. Bug fixes and
+new features go to the latest version only.
 
 | Version | Supported |
 | ------- | --------- |

@@ -957,7 +957,8 @@ To release version `X.Y.Z`:
 
 1. In a pull request, run `uv version --no-sync X.Y.Z`, which changes the version in
    `pyproject.toml` and `uv.lock` and nothing else. On a new minor version, also update the
-   supported-versions table in `SECURITY.md`. Merge it.
+   supported-versions table in `SECURITY.md`. On 4.0.0, keep a row for the last 3.x minor
+   version there: it gets security fixes for 12 months after 4.0.0's release date. Merge it.
 2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
    `github-pages` environment accepts the API reference site's deploy from `v*` tags and
    `main` only (see [The API reference site](#the-api-reference-site)).
