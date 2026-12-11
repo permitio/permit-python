@@ -54,9 +54,16 @@ one of them, with each field's constraints.
         - GroupRead
         - GroupReadSchema
         - HTTPValidationError
+        - OperationApprovalApproved
+        - OperationApprovalCanceled
+        - OperationApprovalDenied
+        - OperationApprovalRead
+        - OperationApprovalReview
+        - OperationApprovalUserCreate
         - PaginatedResultAccessRequestList
         - PaginatedResultElementsUserInviteRead
         - PaginatedResultGroupReadSchema
+        - PaginatedResultOperationApprovalList
         - PaginatedResultRelationRead
         - PaginatedResultRelationshipTupleDetailedRead
         - PaginatedResultResourceInstanceDetailedRead

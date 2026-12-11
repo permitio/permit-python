@@ -28,15 +28,19 @@ Contract (the workflow depends on every line of this):
   entry accepts nothing, so every output shows its advisory as it would without
   the entry.
 
-Stdlib only: this runs on a bare actions/setup-python with nothing installed.
+Stdlib only: this runs on a bare actions/setup-python with nothing installed. To word the
+fix for an advisory in the lowest versions the ranges allow, it reads the repository's
+pyproject.toml, which tells a direct dependency from a transitive one.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import re
 import sys
+import tomllib
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +50,11 @@ MARKER = "<!-- permit-python:audit:deps -->"
 # Advisories the gate accepts, each for one package version on one Python, until a date
 # (CONTRIBUTING.md, "Dependencies").
 EXCEPTIONS_FILE = Path(__file__).with_name("audit_exceptions.json")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# How the gate names that file to a maintainer.
+EXCEPTIONS_PATH = EXCEPTIONS_FILE.resolve().relative_to(REPO_ROOT).as_posix()
+# The [project].dependencies the trees are resolved from.
+PYPROJECT = REPO_ROOT / "pyproject.toml"
 
 # The Python each tree audit-deps.sh writes is resolved on. An exception names one Python and
 # matches a finding only in a tree listed here at that Python; a report under any other label
@@ -54,10 +63,33 @@ TREE_PYTHONS = {
     "runtime-ceiling": "3.11",
     "runtime-floor": "3.11",
     "runtime-floor-pydantic-v2": "3.11",
+    "runtime-lowest": "3.11",
+    "runtime-lowest-pydantic-v2": "3.11",
     "dev-ceiling": "3.11",
     "runtime-ceiling-newest-python": "3.14",
+    "runtime-lowest-newest-python": "3.14",
+    "runtime-lowest-pydantic-v2-newest-python": "3.14",
     "docs-locked": "3.14",
 }
+
+# The trees audit-deps.sh resolves at the lowest versions the runtime ranges in pyproject.toml
+# allow (`--resolution lowest-direct` and `lowest`). Dependabot's uv updates move uv.lock but
+# never raise a `>=` floor (PER-20598), so an advisory found in one of these trees stays
+# reachable for users until someone raises or adds a floor by hand, and every output says which.
+FLOOR_TREES = frozenset(
+    {
+        "runtime-floor",
+        "runtime-floor-pydantic-v2",
+        "runtime-lowest",
+        "runtime-lowest-pydantic-v2",
+        "runtime-lowest-newest-python",
+        "runtime-lowest-pydantic-v2-newest-python",
+    }
+)
+# The trees audit-deps.sh resolves at the newest versions the runtime ranges allow. When one
+# of them has an advisory, its fix does not install within the ranges on that Python, so no
+# floor raised to the fix could be resolved there.
+RUNTIME_CEILINGS = frozenset({"runtime-ceiling", "runtime-ceiling-newest-python"})
 
 EXCEPTION_FIELDS = ("id", "package", "installed", "python", "reason", "ticket", "expires")
 _TICKET = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
@@ -67,6 +99,10 @@ BLOCKING_SEVERITIES = {"CRITICAL", "HIGH"}
 
 # Sentinel used wherever a scanner reports no fixed version.
 NO_FIX = "none available"
+
+_RELEASE = re.compile(r"\d+(?:\.\d+)*")
+# The name that starts a PEP 508 requirement.
+_REQUIREMENT_NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
 SEVERITY_EMOJI = {
     "CRITICAL": ":bangbang:",
@@ -130,6 +166,89 @@ class Finding:
         report; it just does not gate.
         """
         return self.severity in BLOCKING_SEVERITIES and self.fixed != NO_FIX
+
+    @property
+    def target(self) -> str | None:
+        """The release to move to: the lowest fixed version above the installed one.
+
+        A scanner lists one fixed version per release line, such as "2.4.0, 1.10.13" for
+        pydantic 1.10.12, so the highest is not always the one to take. None when no fix is
+        available.
+        """
+        if self.fixed == NO_FIX:
+            return None
+        listed = [version.strip() for version in self.fixed.split(",") if version.strip()]
+        versions = sorted(listed or [self.fixed], key=_version_key)
+        installed = _version_key(self.installed)
+        return next((v for v in versions if _version_key(v) > installed), versions[-1])
+
+    @property
+    def direct(self) -> bool:
+        """Whether pyproject.toml's [project].dependencies names this package."""
+        return _normalize_name(self.package) in _requirement_lines()
+
+    @property
+    def ceiling_pythons(self) -> list[str]:
+        """The Pythons whose runtime ceiling tree reported this advisory, oldest first."""
+        trees = RUNTIME_CEILINGS & {tree_of(source) for source in self.sources}
+        return sorted({TREE_PYTHONS[tree] for tree in trees}, key=_version_key)
+
+    @property
+    def floor_fix(self) -> str | None:
+        """The floor to raise or add in pyproject.toml, when that would fix this advisory.
+
+        None unless a tree of the lowest versions the ranges allow reported it. None too when a
+        runtime ceiling tree reported it: the fix then does not install within the ranges on
+        that Python, so a floor raised to it could not be resolved there.
+        """
+        floors = FLOOR_TREES & {tree_of(source) for source in self.sources}
+        if not floors or self.ceiling_pythons or self.target is None:
+            return None
+        if not self.direct:
+            return (
+                f"{self.package} is not a direct dependency: add {self.package}>={self.target} "
+                "to [project].dependencies in pyproject.toml."
+            )
+        where = "in pyproject.toml"
+        if _requirement_lines()[_normalize_name(self.package)] > 1:
+            pythons = sorted({TREE_PYTHONS[tree] for tree in floors}, key=_version_key)
+            where += f", on its line for Python {' and '.join(pythons)},"
+        return f"Raise {self.package}'s floor {where} to {self.target} or later."
+
+
+def _version_key(version: str) -> tuple[tuple[int, ...], bool]:
+    """Order versions by their numbers, so 3.10.11 sorts above 3.9.4 and 2.0 equals 2.0.0.
+
+    Only the leading release counts, and a version with anything after it (2.0rc1) sorts
+    below the bare release.
+    """
+    text = version.strip()
+    match = _RELEASE.match(text)
+    if match is None:
+        return ((), False)
+    release = [int(part) for part in match.group().split(".")]
+    while release and release[-1] == 0:
+        release.pop()
+    return (tuple(release), match.end() == len(text))
+
+
+@functools.cache
+def _requirement_lines() -> dict[str, int]:
+    """Count pyproject.toml's [project].dependencies lines per package, by normalized name.
+
+    A package with no line is not a direct dependency; pydantic has one line per Python range.
+    """
+    with PYPROJECT.open("rb") as file:
+        dependencies = tomllib.load(file)["project"]["dependencies"]
+    counts: dict[str, int] = {}
+    for requirement in dependencies:
+        match = _REQUIREMENT_NAME.match(requirement)
+        if match is None:
+            msg = f"{PYPROJECT}: {requirement!r} in [project].dependencies names no package"
+            raise ValueError(msg)
+        name = _normalize_name(match.group(1))
+        counts[name] = counts.get(name, 0) + 1
+    return counts
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -525,17 +644,32 @@ def _annotation_escape(text: str) -> str:
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+def _annotation_property(text: str) -> str:
+    """Escape a property value, such as `title=`, of a workflow command.
+
+    The runner splits the properties on `,` and ends them at the first `::`, so a raw comma
+    would cut the value short. It reads %2C and %3A back as `,` and `:`.
+    """
+    return _annotation_escape(text).replace(":", "%3A").replace(",", "%2C")
+
+
 def render_annotations(findings: list[Finding]) -> str:
     """Render one GitHub `::error` workflow command per blocking finding."""
     lines = []
     for finding in findings:
         if not finding.blocking:
             continue
-        title = _annotation_escape(f"{finding.severity}: {finding.id} in {finding.package}")
-        body = _annotation_escape(
-            f"{finding.package} {finding.installed} -- fixed in {finding.fixed}. {finding.title}"
+        title = f"{finding.severity}: {finding.id} in {finding.package}"
+        if finding.floor_fix:
+            title += ", at a version pyproject.toml allows"
+        # The versions and what to do come first, so the length limit cuts the advisory's text.
+        parts = (
+            f"{finding.package} {finding.installed} -- fixed in {finding.fixed}.",
+            finding.floor_fix,
+            finding.title,
         )
-        lines.append(f"::error title={title}::{body}")
+        body = " ".join(part for part in parts if part)
+        lines.append(f"::error title={_annotation_property(title)}::{_annotation_escape(body)}")
     return "\n".join(lines)
 
 
@@ -543,7 +677,7 @@ def render_exception_annotations(accepted: list[AuditException], problems: list[
     """Render a `::warning` per accepted advisory and an `::error` per exception problem."""
     lines = []
     for entry in accepted:
-        title = _annotation_escape(f"Accepted {entry.severity}: {entry.id} in {entry.package}")
+        title = _annotation_property(f"Accepted {entry.severity}: {entry.id} in {entry.package}")
         body = _annotation_escape(
             f"{entry.package} {entry.installed} on Python {entry.python}, accepted until "
             f"{entry.expires.isoformat()} ({entry.ticket}): {entry.reason}"
@@ -651,17 +785,11 @@ def _slack_body(
     for package in sorted(by_package):
         group = by_package[package]
         worst = min(group, key=lambda f: SEVERITY_ORDER.index(f.severity))
-        # Highest fix target across the group -- upgrading to anything lower
-        # would leave part of the group unresolved.
-        targets = sorted({f.fixed for f in group if f.fixed != NO_FIX})
-        target = (
-            f" — upgrade to `{_slack_escape(targets[-1])}`" if targets else " — no fix available"
-        )
         installed = _slack_escape(worst.installed)
         lines.append(
             f">• `{_slack_escape(package)}` {installed} — "
             f"{len(group)} {'advisory' if len(group) == 1 else 'advisories'} "
-            f"({worst.severity} worst){target}"
+            f"({worst.severity} worst) — {_slack_fix(package, group)}"
         )
 
     # Slack truncates long messages; keep it to something a human will read.
@@ -669,6 +797,20 @@ def _slack_body(
     if len(lines) > limit:
         lines = [*lines[:limit], f">…and {len(by_package) - _SLACK_MAX_PACKAGES} more packages."]
     return lines
+
+
+def _slack_fix(package: str, group: list[Finding]) -> str:
+    """Say what fixes every advisory of one package: the floor to raise or add, or the upgrade."""
+    targets = [target for finding in group if (target := finding.target) is not None]
+    if not targets:
+        return "no fix available"
+    # The highest target: anything lower would leave part of the group unresolved.
+    target = max(targets, key=_version_key)
+    if not any(finding.blocking and finding.floor_fix for finding in group):
+        return f"upgrade to `{_slack_escape(target)}`"
+    if group[0].direct:
+        return f"raise its floor in pyproject.toml to `{_slack_escape(target)}`"
+    return f"add `{_slack_escape(f'{package}>={target}')}` to [project].dependencies"
 
 
 def _advisory_link(finding: Finding) -> str:
@@ -741,6 +883,33 @@ def _render_accepted(accepted: list[AuditException]) -> list[str]:
         )
         out.append(f"  Reason: {_truncate(entry.reason, 600).replace('`', chr(39))}")
     out.append("")
+    return out
+
+
+def _render_floors(blockers: list[Finding]) -> list[str]:
+    """List the floors to raise for the blocking advisories in the lowest-version trees."""
+    floors = [finding for finding in blockers if finding.floor_fix]
+    if not floors:
+        return []
+    headline = (
+        "**Floors to raise.** The lowest versions `pyproject.toml` allows include these. "
+        "Dependabot's uv updates move `uv.lock` but never raise a `>=` floor, so only a "
+        "floor raised or added by hand keeps them from users:"
+    )
+    out = [headline, ""]
+    out.extend(
+        f"- `{_md_cell(finding.package)}` ({_md_cell(finding.id)}): "
+        f"{_truncate(str(finding.floor_fix), 600).replace('`', chr(39))}"
+        for finding in floors
+    )
+    out.append("")
+    if not all(finding.direct for finding in floors):
+        out.append(
+            "Raising the floor of the dependency that pulls in a transitive package (the "
+            "`# via` lines of the tree in the audit artifact name it) helps only when a newer "
+            "release of that dependency requires the fix; a floor of the package's own does."
+        )
+        out.append("")
     return out
 
 
@@ -865,6 +1034,7 @@ def render(  # noqa: C901, PLR0915 - one linear pass appending each report secti
         "resolved version does not close the hole."
     )
     out.append("")
+    out.extend(_render_floors(blockers))
     out.append(
         "This audit resolves without the 7-day publish-age cooldown (`exclude-newer`) in "
         "`[tool.uv]`, but `uv lock` applies it. If `uv lock` says the fixed version was "
@@ -925,6 +1095,20 @@ def gate(
             f"{finding.installed} -> {finding.fixed}",
             file=sys.stderr,
         )
+        if finding.floor_fix:
+            print(
+                f"  The lowest versions pyproject.toml allows include it. {finding.floor_fix}",
+                file=sys.stderr,
+            )
+        elif finding.ceiling_pythons:
+            print(
+                f"  The newest versions the ranges allow on Python "
+                f"{' and '.join(finding.ceiling_pythons)} include it too, so its fix does not "
+                "install within them there. Lift the cap that holds it back or, if no fixed "
+                f"version installs on that Python, accept it in {EXCEPTIONS_PATH} "
+                '(CONTRIBUTING.md, "Dependencies").',
+                file=sys.stderr,
+            )
     for entry in accepted:
         print(
             f"accepted: {entry.severity} {entry.describe()} until "

@@ -38,16 +38,13 @@ pip-log.txt
 pip-delete-this-directory.txt
 
 # Unit test / coverage reports
-htmlcov/
 .tox/
 .nox/
-.coverage
-.coverage.*
+# What `coverage run` and `coverage combine` write ([tool.coverage.run] in pyproject.toml).
+coverage_data
+coverage_data.*
 .cache
 nosetests.xml
-coverage.xml
-*.cover
-*.py,cover
 .hypothesis/
 .pytest_cache/
 

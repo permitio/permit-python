@@ -20,15 +20,19 @@ with the release that has the fix. Please keep the issue private until then.
 
 ## Supported versions
 
-Fixes are released for the latest minor version only.
+Bug fixes, security fixes and new features go to the latest minor version. Once permit 4.0.0 is
+released, the last 3.x minor version also gets security fixes, and only those, for 12 months
+after 4.0.0's release date. Security fixes include higher dependency minimums for HIGH and
+CRITICAL advisories.
 
 | Version | Supported |
 | ------- | --------- |
-| 3.1.x   | Yes       |
-| < 3.1   | No        |
+| 3.2.x   | Yes       |
+| < 3.2   | No        |
 
-permit 3.1 requires Python 3.11 or later. On Python 3.10, pip installs 3.0.1, which gets no
-fixes. To move from 2.x, see the [migration guide][migration]. Until you can, its
+permit 3.2 requires Python 3.11 or later. A release can raise the minimum Python version when a
+security fix needs it, as 3.1.0 did for Python 3.10. On Python 3.10, pip installs 3.0.1, which
+gets no fixes. To move from 2.x, see the [migration guide][migration]. Until you can, its
 [Staying on 2.x for now][staying-on-2x] section says how to clear the dependency advisories
 that 3.0.0 fixes.
 

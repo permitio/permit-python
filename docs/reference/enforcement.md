@@ -1,8 +1,8 @@
 # Enforcement types
 
-The types that `check()`, `check_url()`, `bulk_check()`, `authorized_users()`,
-`get_user_permissions()`, `get_user_tenants()` and `filter_objects()` take and return, on both
-clients. For how to model and enforce permissions, see
+The types that `check()`, `check_url()`, `check_all_tenants()`, `bulk_check()`,
+`authorized_users()`, `get_user_permissions()`, `get_user_tenants()` and `filter_objects()`
+take and return, on both clients. For how to model and enforce permissions, see
 [Check permissions on docs.permit.io](https://docs.permit.io/how-to/enforce-permissions/check/).
 
 ::: permit.enforcement.enforcer.User

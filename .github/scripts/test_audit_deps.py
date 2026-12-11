@@ -12,11 +12,12 @@ given, the check that Trivy read every pinned package, the docs tree, and the wo
 Trivy steps.
 
 Only the resolver is replaced: a stand-in `uv` writes a fixed tree for every `uv pip
-compile`, and another one, as uv.lock's docs group, for `uv export`. A compile with --no-deps
-writes the list of pins it was given, as uv does. It fails `uv tool run`, which audit-deps.sh
-reports as a pip-audit that did not run. Trivy and its vulnerability database are real, so
-these tests need trivy and jq on PATH, and network access whenever Trivy's database is
-missing or out of date. The workflow tests read the workflows with yq (mikefarah v4).
+compile`, or the one a test planted for the tree it compiles, and another one, as uv.lock's
+docs group, for `uv export`. A compile with --no-deps writes the list of pins it was given, as
+uv does. It fails `uv tool run`, which audit-deps.sh reports as a pip-audit that did not run.
+Trivy and its vulnerability database are real, so these tests need trivy and jq on PATH, and
+network access whenever Trivy's database is missing or out of date. The workflow tests read
+the workflows with yq (mikefarah v4).
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_audit_deps.py
@@ -43,9 +44,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(SCRIPTS))
 
-from format_audit import TREE_PYTHONS  # noqa: E402 - importable only once sys.path has SCRIPTS
+import format_audit  # noqa: E402 - importable only once sys.path has SCRIPTS
 
+TREE_PYTHONS = format_audit.TREE_PYTHONS
 TREES = list(TREE_PYTHONS)
+# The trees the release gate in python-sdk-publish.yml reads (test_format_audit.py).
+RUNTIME_TREES = [tree for tree in TREES if tree.startswith("runtime-")]
 
 # jinja2 2.10 has one HIGH advisory, fixed in 2.10.1, and some MEDIUM ones, which never gate.
 # The other pins have no HIGH or CRITICAL advisory. pytest and zensical are there because
@@ -68,8 +72,9 @@ IGNORE_POLICY = "package trivy\n\ndefault ignore := true\n"
 STAND_IN_UV = """#!/usr/bin/env bash
 # Stands in for uv, logging the arguments of each call to AUDIT_TEST_UV_LOG. `uv export` writes
 # the tree in AUDIT_TEST_DOCS_TREE to its -o file, as uv.lock's docs group, or fails when
-# AUDIT_TEST_EXPORT_FAILS is set. `uv pip compile` writes the tree in AUDIT_TEST_TREE to its
-# -o file, or with --no-deps the list of pins it compiles. `uv tool run` (pip-audit) fails.
+# AUDIT_TEST_EXPORT_FAILS is set. `uv pip compile` writes to its -o file, <tree>/requirements.txt,
+# the list of pins it compiles with --no-deps, or else AUDIT_TEST_TREES/<tree>.txt when a test
+# planted one, or else the tree in AUDIT_TEST_TREE. `uv tool run` (pip-audit) fails.
 set -euo pipefail
 case "$1" in
   tool) exit 1 ;;
@@ -77,6 +82,14 @@ case "$1" in
   *) echo "unexpected uv call: $*" >&2; exit 2 ;;
 esac
 printf '%s\\n' "--- call" "$@" >> "${AUDIT_TEST_UV_LOG}"
+arguments=("$@")
+output=""
+for index in "${!arguments[@]}"; do
+  if [ "${arguments[index]}" = -o ]; then
+    output="${arguments[index + 1]}"
+  fi
+done
+planted="${AUDIT_TEST_TREES}/$(basename "$(dirname "${output}")").txt"
 tree="${AUDIT_TEST_TREE}"
 if [ "$1" = export ]; then
   if [ -n "${AUDIT_TEST_EXPORT_FAILS:-}" ]; then
@@ -86,14 +99,9 @@ if [ "$1" = export ]; then
   tree="${AUDIT_TEST_DOCS_TREE}"
 elif [[ " $* " == *" --no-deps "* ]]; then
   tree="$3"
+elif [ -f "${planted}" ]; then
+  tree="${planted}"
 fi
-output=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o) output="$2" ;;
-  esac
-  shift
-done
 cat "${tree}" > "${output}"
 """
 
@@ -197,11 +205,13 @@ def run_audit_deps(
     *,
     bin_dir: Path | None = None,
     docs_pins: list[str] | None = None,
+    tree_pins: dict[str, list[str]] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run audit-deps.sh from a directory holding `plant`, every tree resolving to `pins`.
 
-    uv.lock's docs group holds `docs_pins` instead, when given. The stand-in uv logs the
-    arguments of each call to <tmp_path>/uv-calls.log.
+    uv.lock's docs group holds `docs_pins` instead, when given, and each tree `tree_pins`
+    names resolves to the pins it gives. The stand-in uv logs the arguments of each call to
+    <tmp_path>/uv-calls.log.
     """
     tool("trivy")
     tool("jq")
@@ -216,6 +226,11 @@ def run_audit_deps(
     docs_tree = write_tree(
         tmp_path / "planted-docs-tree.txt", pins if docs_pins is None else docs_pins
     )
+    planted = tmp_path / "planted-trees"
+    planted.mkdir(exist_ok=True)
+    for name, planted_pins in (tree_pins or {}).items():
+        assert name in TREES, f"audit-deps.sh writes no tree named {name}"
+        write_tree(planted / f"{name}.txt", planted_pins)
     out = tmp_path / "audit"
     path = os.pathsep.join(
         str(directory) for directory in (bin_dir, stand_in) if directory is not None
@@ -225,6 +240,7 @@ def run_audit_deps(
             **plant.env,
             "AUDIT_TEST_TREE": str(tree),
             "AUDIT_TEST_DOCS_TREE": str(docs_tree),
+            "AUDIT_TEST_TREES": str(planted),
             "AUDIT_TEST_UV_LOG": str(tmp_path / "uv-calls.log"),
             "PATH": f"{path}{os.pathsep}{os.environ['PATH']}",
         }
@@ -440,10 +456,112 @@ def test_a_high_only_the_docs_tree_has_blocks_the_gate_but_not_the_release_gate(
     assert gate.returncode == 1, gate.stderr
     assert BLOCKER in gate.stderr.splitlines()
 
-    # The trees the release gate in python-sdk-publish.yml reads (test_format_audit.py).
-    runtime = [tree for tree in TREES if tree.startswith("runtime-")]
-    release_gate = run_gate(tmp_path, out, runtime)
+    release_gate = run_gate(tmp_path, out, RUNTIME_TREES)
     assert release_gate.returncode == 0, release_gate.stderr
+
+
+FLOOR_LINE = "  The lowest versions pyproject.toml allows include it. "
+
+
+def resolution(arguments: list[str]) -> str | None:
+    """The --resolution a `uv pip compile` was given, or None for the default, the highest."""
+    return dict(itertools.pairwise(arguments)).get("--resolution")
+
+
+def test_every_runtime_tree_resolves_the_runtime_ranges_alone(tmp_path: Path) -> None:
+    completed, _ = run_audit_deps(tmp_path, CLEAN_PINS, Plant())
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    compiles = uv_compiles(tmp_path / "uv-calls.log")
+    for tree in RUNTIME_TREES:
+        # [project].dependencies alone: a dependency group could lift a version.
+        assert compiles[tree][2] == str(REPO_ROOT / "pyproject.toml"), tree
+        assert "--group" not in compiles[tree], tree
+        constraints = dict(itertools.pairwise(compiles[tree])).get("--constraints")
+        if constraints is None:
+            assert "pydantic-v2" not in tree, tree
+        else:
+            assert Path(constraints).read_text(encoding="utf-8") == "pydantic>=2\n", tree
+
+    lowest = {tree for tree, arguments in compiles.items() if resolution(arguments)}
+    assert lowest == format_audit.FLOOR_TREES
+    newest = {tree for tree in RUNTIME_TREES if resolution(compiles[tree]) is None}
+    assert newest == format_audit.RUNTIME_CEILINGS
+    assert {resolution(compiles[tree]) for tree in lowest} == {"lowest", "lowest-direct"}
+    # Every package at its lowest release, under each pydantic major, on the oldest and the
+    # newest Python: their pydantic floors differ, and with them what pydantic requires.
+    covered = {
+        (TREE_PYTHONS[tree], "--constraints" in compiles[tree])
+        for tree in lowest
+        if resolution(compiles[tree]) == "lowest"
+    }
+    pythons = {TREE_PYTHONS[tree] for tree in format_audit.RUNTIME_CEILINGS}
+    assert covered == {(python, v2) for python in pythons for v2 in (False, True)}
+
+
+def test_a_high_only_the_lowest_tree_has_fails_every_gate_and_names_the_floor(
+    tmp_path: Path,
+) -> None:
+    # Every other tree resolves the transitive dependencies at their newest releases, which
+    # are clean, while the ranges still allow an old, vulnerable one (PER-20598).
+    lowest = {"runtime-lowest": HIGH_PINS}
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), tree_pins=lowest)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    lines = gate.stderr.splitlines()
+    assert lines[lines.index(BLOCKER) + 1] == (
+        f"{FLOOR_LINE}jinja2 is not a direct dependency: add jinja2>=2.10.1 to "
+        "[project].dependencies in pyproject.toml."
+    )
+
+    assert run_gate(tmp_path, out, RUNTIME_TREES).returncode == 1
+
+
+def test_a_direct_dependency_in_a_floor_tree_gets_its_floor_raised(tmp_path: Path) -> None:
+    # aiohttp 3.14.3 has eleven HIGH advisories, all fixed in 3.14.4.
+    floor = {"runtime-floor": [*CLEAN_PINS, "aiohttp==3.14.3"]}
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), tree_pins=floor)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    lines = gate.stderr.splitlines()
+    blocker = lines.index("HIGH CVE-2026-111064 aiohttp 3.14.3 -> 3.14.4")
+    assert lines[blocker + 1] == (
+        f"{FLOOR_LINE}Raise aiohttp's floor in pyproject.toml to 3.14.4 or later."
+    )
+
+
+def test_a_high_the_ceiling_also_has_points_to_the_exception_list(tmp_path: Path) -> None:
+    # The ceiling resolves the newest releases the ranges allow, so it still has the advisory
+    # only when the fix does not install within them: no floor raised to it could resolve.
+    trees = {"runtime-floor": HIGH_PINS, "runtime-ceiling-newest-python": HIGH_PINS}
+    completed, out = run_audit_deps(tmp_path, CLEAN_PINS, Plant(), tree_pins=trees)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    lines = gate.stderr.splitlines()
+    assert lines[lines.index(BLOCKER) + 1] == (
+        "  The newest versions the ranges allow on Python 3.14 include it too, so its fix does "
+        "not install within them there. Lift the cap that holds it back or, if no fixed version "
+        "installs on that Python, accept it in .github/scripts/audit_exceptions.json "
+        '(CONTRIBUTING.md, "Dependencies").'
+    )
+    assert "floor" not in gate.stderr
+
+
+def test_a_high_only_the_resolved_trees_have_names_no_floor(tmp_path: Path) -> None:
+    clean_floors = dict.fromkeys(format_audit.FLOOR_TREES, CLEAN_PINS)
+    completed, out = run_audit_deps(tmp_path, HIGH_PINS, Plant(), tree_pins=clean_floors)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+    gate = run_gate(tmp_path, out)
+    assert gate.returncode == 1, gate.stderr
+    assert BLOCKER in gate.stderr.splitlines()
+    assert "floor" not in gate.stderr
 
 
 @pytest.mark.parametrize(

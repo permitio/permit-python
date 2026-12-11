@@ -22,7 +22,7 @@ elif PYDANTIC_VERSION < (2, 0):
 else:
     from pydantic.v1 import ValidationError
 
-from permit.api.models import ErrorDetails, HTTPValidationError
+from permit.api.models import ErrorCode, ErrorDetails, HTTPValidationError
 
 # What `from permit.exceptions import *` binds. PermitException is served by __getattr__ at
 # the end of this module, so a star import binds it with its warning.
@@ -284,17 +284,30 @@ class PermitApiDetailedError(PermitApiError):
         if self.content.message:
             split_message = self.content.message.replace(". ", ".\n")
             message += f"{split_message}\n"
-        message += f"For more information: {self.support_link} (Request ID: {self.id})"
+        message += f"For more information: {self.support_link}"
+        if self.id:
+            message += f" (Request ID: {self.id})"
         return message
 
     @property
     def content(self) -> ErrorDetails:
-        """The parsed error body."""
+        """The parsed error body.
+
+        For a 404 or 409 whose body is a plain ``{"detail": "<text>"}``, it is built from the
+        response instead (see ``handle_api_error``). ``details`` holds the body as sent, with
+        any registered API key replaced.
+        """
         return self._content
 
     @property
     def id(self) -> str:
-        """The request ID, for reference when contacting Permit support."""
+        """The request ID, for reference when contacting Permit support.
+
+        For a 404 or 409 whose body is a plain ``{"detail": "<text>"}``, it is the response's
+        ``X-Request-ID`` header, or an empty string when the response has none; the message
+        then leaves out the request ID. A 404 whose body is exactly FastAPI's default 404 body,
+        ``{"detail": "Not Found"}``, raises a ``PermitApiError``, which has no ``id``.
+        """
         return self.content.id
 
     @property
@@ -329,11 +342,22 @@ class PermitApiDetailedError(PermitApiError):
 
 
 class PermitAlreadyExistsError(PermitApiDetailedError):
-    """Object already exists response from the Permit API."""
+    """Object already exists response from the Permit API: a 409.
+
+    Raised for a 409 with a detailed error body, or with a plain ``{"detail": "<text>"}``
+    body (see ``handle_api_error``). A 409 with any other body raises a ``PermitApiError``.
+    """
 
 
 class PermitNotFoundError(PermitApiDetailedError):
-    """Object not found response from the Permit API."""
+    """Object not found response from the Permit API: a 404.
+
+    Raised for a 404 with a detailed error body, or with a plain ``{"detail": "<text>"}``
+    body (see ``handle_api_error``). A 404 with any other body, such as a proxy's HTML page,
+    raises a ``PermitApiError``, and so does one whose body is exactly
+    ``{"detail": "Not Found"}``: FastAPI's default 404 body, which an unknown route gets, and
+    so does a route that answers 404 without a message.
+    """
 
 
 _JsonT = TypeVar("_JsonT")
@@ -675,18 +699,78 @@ async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 
     raise error from cause
 
 
+# The response header that carries the API's request ID: the `id` of its detailed error bodies.
+_REQUEST_ID_HEADER = "X-Request-ID"
+
+# The error code of a 404 or 409 whose body is a plain {"detail": "<text>"}.
+_PLAIN_DETAIL_CODES: Mapping[int, ErrorCode] = {
+    HTTPStatus.NOT_FOUND: ErrorCode.NOT_FOUND,
+    HTTPStatus.CONFLICT: ErrorCode.DUPLICATE_ENTITY,
+}
+
+# FastAPI's default 404 body, which an unknown route gets, such as one a wrong URL reaches, and
+# so does a route that answers 404 without a message. It does not tell an object that does not
+# exist from a wrong URL, so it raises PermitApiError.
+_FASTAPI_DEFAULT_404_BODY = {"detail": "Not Found"}
+
+
+def _plain_detail_content(response: aiohttp.ClientResponse, body: object) -> ErrorDetails | None:
+    """The `ErrorDetails` for a 404 or 409 whose body is a plain ``{"detail": "<text>"}``.
+
+    Args:
+        response: The error response.
+        body: Its decoded JSON body, every registered API key already replaced.
+
+    Returns:
+        The error details built from the response, or None for any other status, for a body
+            that is not a JSON object whose ``detail`` is a string, and for a 404 whose body is
+            exactly FastAPI's default 404 body, ``{"detail": "Not Found"}``.
+    """
+    code = _PLAIN_DETAIL_CODES.get(response.status)
+    if code is None or not isinstance(body, dict):
+        return None
+    if response.status == HTTPStatus.NOT_FOUND and body == _FASTAPI_DEFAULT_404_BODY:
+        return None
+    detail = body.get("detail")
+    if not isinstance(detail, str):
+        return None
+    return ErrorDetails(
+        id=sdk_logger.scrub(response.headers.get(_REQUEST_ID_HEADER, "")),
+        title=HTTPStatus(response.status).phrase,
+        error_code=code,
+        message=detail,
+    )
+
+
 async def handle_api_error(response: aiohttp.ClientResponse) -> None:
     """Raise the matching SDK exception if `response` has a non-2xx status.
+
+    Some API routes answer 404 or 409 with a plain ``{"detail": "<text>"}`` body instead of a
+    detailed error body. For those, the error's ``content`` is built from the response: the
+    ``error_code`` is ``NOT_FOUND`` or ``DUPLICATE_ENTITY``, the ``title`` is the status's
+    reason phrase ("Not Found" or "Conflict"), the ``message`` is the ``detail`` text, and the
+    ``id`` is the response's ``X-Request-ID`` header, or an empty string without one. The
+    error's ``details`` hold the body as the API sent it, with any registered API key
+    replaced.
+
+    A 404 whose body is exactly ``{"detail": "Not Found"}`` raises a ``PermitApiError``: it is
+    FastAPI's default 404 body, which an unknown route gets, such as one a wrong URL reaches,
+    and so does a route that answers 404 without a message. Any other ``detail`` text, such as
+    ``"Not found"`` or ``"Task not found"``, or that body with another key, raises
+    ``PermitNotFoundError``.
 
     Args:
         response: The Permit REST API response to inspect.
 
     Raises:
         PermitValidationError: On 422 with a validation error body.
-        PermitAlreadyExistsError: On 409.
-        PermitNotFoundError: On 404.
+        PermitAlreadyExistsError: On 409 with a detailed error body or a plain
+            ``{"detail": "<text>"}`` body.
+        PermitNotFoundError: On 404 with a detailed error body or a plain
+            ``{"detail": "<text>"}`` body, other than ``{"detail": "Not Found"}``.
         PermitApiDetailedError: On any other error status with a detailed error body.
-        PermitApiError: When the error body is not JSON or has an unexpected shape.
+        PermitApiError: When the error body is not JSON or has an unexpected shape, and on
+            404 with exactly ``{"detail": "Not Found"}``, FastAPI's default 404 body.
     """
     if HTTPStatus.OK <= response.status < HTTPStatus.MULTIPLE_CHOICES:
         return
@@ -701,10 +785,13 @@ async def handle_api_error(response: aiohttp.ClientResponse) -> None:
         else:
             raise PermitValidationError(response, validation_content, json)
 
+    content: ErrorDetails | None
     try:
         content = ErrorDetails.parse_obj(json)
     except ValidationError as e:
-        raise PermitApiError(response, json) from e
+        content = _plain_detail_content(response, json)
+        if content is None:
+            raise PermitApiError(response, json) from e
 
     if response.status == HTTPStatus.CONFLICT:
         raise PermitAlreadyExistsError(response, content, json)

@@ -214,6 +214,12 @@ CASES = [
         "POST",
         "/allowed_url",
     ),
+    Case(
+        "check_all_tenants",
+        lambda p: p.check_all_tenants("user-1", "read", "document"),
+        "POST",
+        "/allowed/all-tenants",
+    ),
 ]
 # users.delete() reads no body from a 2xx answer, so a body that never comes cannot hold it up.
 STALLED_BODY_CASES = [case for case in CASES if case.id != "api-delete"]

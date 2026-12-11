@@ -311,6 +311,60 @@ class Permit(AsyncPermit):
         """
         return self._enforcer.check_url(user, http_method, url, tenant, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
 
+    def check_all_tenants(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
+        self,
+        user: User,
+        action: Action,
+        resource: Resource,
+        context: Context | None = None,
+    ) -> list[TenantDetails]:
+        """Lists the tenants in which a user is authorized to perform an action on a resource.
+
+        The PDP decides, as ``check()`` decides, whether the user may perform ``action`` on
+        ``resource`` in each tenant, and lists the tenants in which it may. It decides in
+        each tenant in turn, so it ignores the resource's tenant: a ``tenant`` in
+        ``resource``, or the default tenant that the ``multi_tenancy`` settings add to a
+        resource without one, changes nothing.
+
+        Container PDP only: the cloud PDP does not serve this query. It answers 404, which
+        this method raises as a ``PermitConnectionError`` that says so. On the cloud PDP,
+        ``get_user_permissions()`` with no ``tenants`` filter lists the user's permissions
+        in every tenant instead.
+
+        Args:
+            user: The user key, or a user dict with a ``key`` and optionally ``attributes``,
+                ``email``, ``first_name`` and ``last_name``, as ``check()`` takes it.
+            action: The action to be performed on the resource.
+            resource: The resource type, a ``"type:key"`` string, or a resource dict, as
+                ``check()`` takes it.
+            context: The query's context, merged over the context store's base context.
+                Defaults to None.
+
+        Returns:
+            The tenants in which the PDP answered that the user is authorized, each with its
+                key and attributes, in the order the PDP lists them. Empty when the user is
+                authorized in none. A PDP whose policy has not loaded yet, or that cannot read
+                its policy engine's answer, answers an empty list too, as ``check()`` answers
+                False then.
+
+        Raises:
+            PermitConnectionError: If the PDP answers 404 (as the cloud PDP does), answers any
+                other error status, answers with a body that is not a JSON object with an
+                ``allowed_tenants`` list of decisions, each with a boolean ``allow`` and a
+                tenant, or cannot be reached. No tenant of the call is returned then.
+
+        Examples:
+            ```python
+            # in which tenants may alice read documents?
+            tenants = permit.check_all_tenants("alice", "read", "document")
+            keys = [tenant.key for tenant in tenants]
+
+            # in which tenants may alice read the document whose key is "readme"?
+            permit.check_all_tenants("alice", "read", "document:readme")
+            ```
+        """
+        return self._enforcer.check_all_tenants(user, action, resource, context)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
+
     def authorized_users(  # type: ignore[override]  # ty: ignore[incompatible-method-override]
         self,
         action: Action,

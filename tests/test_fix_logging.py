@@ -6,6 +6,7 @@ loguru's default format, read through capsys, and a serialized (JSON) sink. Ever
 served by a local pytest_httpserver.
 """
 
+import asyncio
 import dataclasses
 import inspect
 import json
@@ -343,7 +344,14 @@ async def test_an_api_key_the_pdp_echoes_back_is_redacted(
 async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
     httpserver: HTTPServer,
 ) -> None:
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants", "/allowed_url"):
+    for path in (
+        "/allowed",
+        "/allowed/bulk",
+        "/authorized_users",
+        "/user-tenants",
+        "/allowed_url",
+        "/allowed/all-tenants",
+    ):
         httpserver.expect_request(path, method="POST").respond_with_handler(echo_the_key)
     permit = Permit(make_config(httpserver))
     sync_permit = SyncPermit(make_config(httpserver))
@@ -355,6 +363,7 @@ async def test_errors_raised_for_a_pdp_that_echoes_the_key_do_not_hold_it(
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_tenants("user-1"),
         lambda: permit.check_url("user-1", "GET", "https://app.example.com/d-1", "default"),
+        lambda: permit.check_all_tenants("user-1", "read", "document"),
     ):
         with pytest.raises(PermitConnectionError) as error:
             await call()
@@ -1136,6 +1145,7 @@ def calls_and_settings(permit: Permit) -> list[tuple[Callable[[], object], str]]
             "pdp",
         ),
         (lambda: permit.check_url("user-1", "GET", "https://app.example/doc-1", "default"), "pdp"),
+        (lambda: permit.check_all_tenants("user-1", "read", "document"), "pdp"),
         (lambda: permit.get_user_permissions("user-1"), "pdp"),
         (lambda: permit.get_user_tenants("user-1"), "pdp"),
         (lambda: permit.filter_objects("user-1", "read", {}, [resource]), "pdp"),
@@ -1431,6 +1441,114 @@ def test_a_key_of_12_characters_is_redacted_and_one_of_11_is_not() -> None:
     assert redactor.scrub(f"{'a' * 11} {'b' * 12}") == f"{'a' * 11} {REDACTED}"
 
 
+# SdkLogger.redacting() (PER-16801): a secret replaced while a block runs, then dropped. The
+# Elements-route methods of permit.elements register the end user's Elements token with it for
+# one call, so the SDK's log records and exceptions show [REDACTED] in its place during the
+# call, and the registered secrets don't grow with every call. Each test uses an SdkLogger of
+# its own, so the process-wide one is untouched.
+ELEMENTS_TOKEN = "permit_elements_permit_login_4d1e8b2c6a0f"
+
+
+def test_a_secret_is_replaced_in_the_block_only() -> None:
+    redactor = SdkLogger()
+
+    with redactor.redacting(ELEMENTS_TOKEN):
+        assert redactor.scrub(f"Bearer {ELEMENTS_TOKEN}") == f"Bearer {REDACTED}"
+        assert redactor.scrub_bytes(ELEMENTS_TOKEN.encode()) == REDACTED.encode()
+
+    assert redactor.scrub(f"Bearer {ELEMENTS_TOKEN}") == f"Bearer {ELEMENTS_TOKEN}"
+
+
+def test_the_forms_redact_replaces_are_replaced() -> None:
+    """Without surrounding whitespace, and in lower case, as for the API key."""
+    redactor = SdkLogger()
+    secret = f" {ELEMENTS_TOKEN.upper()} "
+
+    with redactor.redacting(secret):
+        assert redactor.scrub(ELEMENTS_TOKEN.upper()) == REDACTED
+        assert redactor.scrub(ELEMENTS_TOKEN) == REDACTED
+
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_a_secret_stays_until_the_last_block_that_holds_it_ends() -> None:
+    redactor = SdkLogger()
+
+    with redactor.redacting(ELEMENTS_TOKEN):
+        with redactor.redacting(ELEMENTS_TOKEN):
+            pass
+        assert redactor.scrub(ELEMENTS_TOKEN) == REDACTED
+
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_concurrent_calls_with_one_token_keep_it_redacted() -> None:
+    """Two tasks at once: the first to end does not drop the other's secret."""
+    redactor = SdkLogger()
+    seen: list[str] = []
+
+    async def call(first: asyncio.Event, second: asyncio.Event) -> None:
+        with redactor.redacting(ELEMENTS_TOKEN):
+            first.set()
+            await second.wait()
+            seen.append(redactor.scrub(ELEMENTS_TOKEN))
+
+    async def both() -> None:
+        started, ended = asyncio.Event(), asyncio.Event()
+        late = asyncio.create_task(call(started, ended))
+        await started.wait()
+        with redactor.redacting(ELEMENTS_TOKEN):
+            pass
+        ended.set()
+        await late
+
+    asyncio.run(both())
+
+    assert seen == [REDACTED]
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_a_secret_is_dropped_when_the_block_raises() -> None:
+    redactor = SdkLogger()
+
+    with pytest.raises(RuntimeError), redactor.redacting(ELEMENTS_TOKEN):
+        raise RuntimeError(redactor.scrub(ELEMENTS_TOKEN))
+
+    assert redactor.scrub(ELEMENTS_TOKEN) == ELEMENTS_TOKEN
+
+
+def test_a_secret_redact_registered_stays_after_a_block_of_it() -> None:
+    redactor = SdkLogger()
+    redactor.redact(SENTINEL)
+
+    with redactor.redacting(SENTINEL), redactor.redacting(ELEMENTS_TOKEN):
+        assert redactor.scrub(f"{SENTINEL} {ELEMENTS_TOKEN}") == f"{REDACTED} {REDACTED}"
+
+    assert redactor.scrub(f"{SENTINEL} {ELEMENTS_TOKEN}") == f"{REDACTED} {ELEMENTS_TOKEN}"
+
+
+def test_a_short_secret_is_ignored() -> None:
+    """Replacing a short value everywhere would mangle the SDK's own text."""
+    redactor = SdkLogger()
+
+    with redactor.redacting("Bearer"):
+        assert redactor.scrub("Bearer abc") == "Bearer abc"
+
+
+def test_a_copy_of_the_state_taken_before_a_secret_is_registered_restores_it() -> None:
+    """Tests save ``vars()`` of the process-wide logger and put it back after them."""
+    redactor = SdkLogger()
+    saved = vars(redactor).copy()
+
+    redactor.redact(SENTINEL)
+    with redactor.redacting(ELEMENTS_TOKEN):
+        vars(redactor).update(saved)
+    vars(redactor).update(saved)
+    redactor.redact(SENTINEL)
+
+    assert redactor.scrub(f"{SENTINEL} {ELEMENTS_TOKEN}") == f"{REDACTED} {ELEMENTS_TOKEN}"
+
+
 @pytest.mark.parametrize("level", ["10", " debug ", "DEBUG"])
 def test_a_numeric_or_padded_level_is_read(
     httpserver: HTTPServer, app_sinks: AppSinks, level: str
@@ -1572,6 +1690,7 @@ async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
         "/user-permissions",
         "/user-tenants",
         "/allowed_url",
+        "/allowed/all-tenants",
     ):
         httpserver.expect_request(path, method="POST").respond_with_handler(
             answer_with_the_key_in_the_content_type
@@ -1586,6 +1705,7 @@ async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
         lambda: permit.get_user_permissions("user-1"),
         lambda: permit.get_user_tenants("user-1"),
         lambda: permit.check_url("user-1", "GET", CHECKED_URL, "t1"),
+        lambda: permit.check_all_tenants("user-1", "read", "document"),
     ]
     raised: list[PermitConnectionError] = []
     for call in calls:
@@ -1596,7 +1716,7 @@ async def test_a_pdp_answer_that_is_not_json_raises_an_error_that_holds_no_key(
         sync_permit.check("user-1", "read", "document")
     raised.append(caught.value)
 
-    assert len(raised) == 7
+    assert len(raised) == 8
     for error in raised:
         assert "the answer is labelled text/html, not JSON" in str(error)
         assert "Response body: not json" in str(error)
@@ -1668,6 +1788,10 @@ LAZY_DEBUG_CALLS: list[Any] = [
     pytest.param(
         lambda permit: permit.check_url("user-1", "GET", CHECKED_URL, "t1"), id="check_url"
     ),
+    pytest.param(
+        lambda permit: permit.check_all_tenants("user-1", "read", "document"),
+        id="check_all_tenants",
+    ),
 ]
 
 
@@ -1695,6 +1819,9 @@ def test_a_record_loguru_drops_is_not_built_or_scrubbed(
     httpserver.expect_request("/user-permissions", method="POST").respond_with_json({})
     httpserver.expect_request("/user-tenants", method="POST").respond_with_json([])
     httpserver.expect_request("/allowed_url", method="POST").respond_with_json({"allow": True})
+    httpserver.expect_request("/allowed/all-tenants", method="POST").respond_with_json(
+        {"allowed_tenants": []}
+    )
     calls: list[str] = []
     real_scrub = sdk_logger.scrub
 
@@ -1743,7 +1870,14 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         body = b"\xff rejected key: " + request.headers["Authorization"].encode()
         return Response(body, status=403, content_type="text/plain; charset=utf-8")
 
-    for path in ("/allowed", "/allowed/bulk", "/authorized_users", "/user-tenants", "/allowed_url"):
+    for path in (
+        "/allowed",
+        "/allowed/bulk",
+        "/authorized_users",
+        "/user-tenants",
+        "/allowed_url",
+        "/allowed/all-tenants",
+    ):
         httpserver.expect_request(path, method="POST").respond_with_handler(handler)
     permit = client_class(make_config(httpserver))
 
@@ -1753,6 +1887,7 @@ async def test_a_pdp_error_body_that_is_not_utf_8_raises_a_permit_connection_err
         lambda: permit.authorized_users("read", "document"),
         lambda: permit.get_user_tenants("user-1"),
         lambda: permit.check_url("user-1", "GET", CHECKED_URL, "t1"),
+        lambda: permit.check_all_tenants("user-1", "read", "document"),
     ):
         with pytest.raises(PermitConnectionError) as caught:
             await resolved(call())

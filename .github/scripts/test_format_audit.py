@@ -30,6 +30,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import format_audit  # noqa: E402 - importable only once sys.path has its directory
 from format_audit import (  # noqa: E402 - importable only once sys.path has its directory
     EXCEPTIONS_FILE,
     MARKER,
@@ -394,6 +395,172 @@ def test_fix_instructions_cover_a_fix_uv_lock_still_filters_out() -> None:
     assert "exclude-newer-package = { <package> = false }" in out
 
 
+# --- advisories in the lowest versions the ranges allow (PER-20598) -----------
+
+
+def floor_finding(
+    source: str = "trivy:runtime-lowest",
+    *,
+    package: str = "multidict",
+    installed: str = "6.7.0",
+    fixed: str = "7.2.1",
+) -> Finding:
+    return Finding("CVE-1", package, installed, "HIGH", fixed, "t", "", source)
+
+
+FLOOR_FIX = "Raise multidict's floor in pyproject.toml to 7.2.1 or later."
+
+
+def unescape(text: str, *, prop: bool = False) -> str:
+    """Undo a workflow command's escaping as the Actions runner does (ActionCommand.cs)."""
+    text = text.replace("%0D", "\r").replace("%0A", "\n")
+    if prop:
+        text = text.replace("%3A", ":").replace("%2C", ",")
+    return text.replace("%25", "%")
+
+
+def read_command(line: str) -> tuple[str, dict[str, str], str]:
+    """Read a workflow command line as the Actions runner does: (name, properties, message).
+
+    The command ends at the first `::` after its name, its properties are split on `,`, and a
+    property without `=` and a value is dropped.
+    """
+    head, _, message = line.removeprefix("::").partition("::")
+    name, _, listed = head.partition(" ")
+    properties = {}
+    for pair in filter(None, listed.split(",")):
+        key, _, value = pair.partition("=")
+        if key and value:
+            properties[key] = unescape(value, prop=True)
+    return name, properties, unescape(message)
+
+
+def test_a_direct_dependency_in_a_floor_tree_gets_its_floor_raised() -> None:
+    assert floor_finding().floor_fix == FLOOR_FIX
+
+
+@pytest.mark.parametrize("source", ["trivy:runtime-ceiling", "trivy"])
+def test_a_finding_outside_the_floor_trees_names_no_floor(source: str) -> None:
+    assert floor_finding(source).floor_fix is None
+
+
+def test_a_floor_finding_the_ceiling_on_another_python_has_names_no_floor() -> None:
+    # A floor applies on every Python, and on this one the fix does not install.
+    ceiling = floor_finding("trivy:runtime-ceiling-newest-python", installed="7.0.0")
+
+    (merged,) = merge([[ceiling], [floor_finding("trivy:runtime-floor")]])
+
+    assert merged.floor_fix is None
+
+
+def test_pydantic_gets_the_floor_of_its_line_for_each_python_with_the_advisory() -> None:
+    v2 = {"package": "pydantic", "installed": "2.4.2", "fixed": "2.13.1"}
+    oldest = floor_finding("trivy:runtime-lowest-pydantic-v2", **v2)
+    newest = floor_finding("trivy:runtime-lowest-pydantic-v2-newest-python", **v2)
+
+    assert oldest.floor_fix == (
+        "Raise pydantic's floor in pyproject.toml, on its line for Python 3.11, to 2.13.1 or later."
+    )
+    (merged,) = merge([[newest], [oldest]])
+    assert merged.floor_fix == (
+        "Raise pydantic's floor in pyproject.toml, on its line for Python 3.11 and 3.14, to "
+        "2.13.1 or later."
+    )
+
+
+def test_the_floor_is_the_lowest_fixed_version_above_the_installed_one() -> None:
+    # Trivy lists one fixed version per release line, in no particular order.
+    finding = floor_finding(package="pydantic", installed="1.10.12", fixed="2.4.0, 1.10.13")
+
+    assert finding.target == "1.10.13"
+    assert finding.floor_fix is not None
+    assert finding.floor_fix.endswith(" to 1.10.13 or later.")
+
+
+def test_a_requirement_that_names_no_package_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[project]\ndependencies = [">=1"]\n')
+    monkeypatch.setattr(format_audit, "PYPROJECT", pyproject)
+    format_audit._requirement_lines.cache_clear()  # noqa: SLF001 - drop the real pyproject.toml
+
+    try:
+        with pytest.raises(ValueError, match=r"'>=1' in \[project\]\.dependencies names no"):
+            assert floor_finding().direct
+    finally:
+        format_audit._requirement_lines.cache_clear()  # noqa: SLF001 - read the real one again
+
+
+def test_the_annotation_title_reaches_github_whole() -> None:
+    (line,) = render_annotations([floor_finding()]).splitlines()
+
+    name, properties, _ = read_command(line)
+
+    assert name == "error"
+    assert properties == {"title": "HIGH: CVE-1 in multidict, at a version pyproject.toml allows"}
+
+
+def test_the_annotation_puts_the_versions_and_the_floor_before_the_advisory_text() -> None:
+    package = "a-transitive-package-with-a-forty-four-chars"
+    finding = floor_finding(package=package)
+    finding.title = "x" * 300
+
+    (line,) = render_annotations([finding]).splitlines()
+
+    _, _, message = read_command(line)
+    assert message.startswith(
+        f"{package} 6.7.0 -- fixed in 7.2.1. {package} is not a direct dependency: add "
+    )
+    assert len(message) == 200
+    assert message.endswith("…")
+
+
+def test_the_report_and_slack_list_the_floors_to_raise() -> None:
+    findings = [
+        floor_finding(),
+        floor_finding(package="attrs", installed="17.3.0", fixed="22.2.0"),
+        Finding("CVE-2", "jinja2", "2.10", "HIGH", "2.10.1", "t", "", "trivy:dev-ceiling"),
+    ]
+
+    report = render(findings, [], "", blocking=True)
+    slack = render_slack(findings, [], "", "permit-python")
+
+    assert "**Floors to raise.**" in report
+    floors = [line for line in report.splitlines() if line.startswith("- `")]
+    attrs = (
+        "- `attrs` (CVE-1): attrs is not a direct dependency: add attrs>=22.2.0 to "
+        "[project].dependencies in pyproject.toml."
+    )
+    assert floors == [f"- `multidict` (CVE-1): {FLOOR_FIX}", attrs]
+    assert "the `# via` lines of the tree in the audit artifact name it" in report
+    # Slack reads &gt; as >.
+    assert (
+        ">• `attrs` 17.3.0 — 1 advisory (HIGH worst) — add `attrs&gt;=22.2.0` to "
+        "[project].dependencies"
+    ) in slack.splitlines()
+    multidict = ">• `multidict` 6.7.0 — 1 advisory (HIGH worst) — "
+    assert f"{multidict}raise its floor in pyproject.toml to `7.2.1`" in slack.splitlines()
+    assert ">• `jinja2` 2.10 — 1 advisory (HIGH worst) — upgrade to `2.10.1`" in slack
+
+
+def test_a_report_without_floor_findings_lists_no_floors() -> None:
+    finding = Finding("CVE-2", "jinja2", "2.10", "HIGH", "2.10.1", "t", "", "trivy:runtime-ceiling")
+    unfixable = floor_finding()
+    unfixable.fixed = "none available"
+
+    assert "Floors to raise" not in render([finding, unfixable], [], "", blocking=True)
+
+
+def test_slack_names_the_highest_fixed_version_by_number() -> None:
+    findings = [
+        Finding("CVE-1", "aiohttp", "3.9.0", "HIGH", "3.9.4", "t", "", "trivy"),
+        Finding("CVE-2", "aiohttp", "3.9.0", "HIGH", "3.10.11", "t", "", "trivy"),
+    ]
+
+    assert "upgrade to `3.10.11`" in render_slack(findings, [], "", "repo")
+
+
 def test_gate_exits_1_on_fixable_high(tmp_path: Path) -> None:
     report = tmp_path / "trivy.json"
     report.write_text(json.dumps(trivy_report(vuln())))
@@ -755,7 +922,9 @@ def test_an_accepted_finding_does_not_block_and_is_listed(tmp_path: Path) -> Non
     )
 
     annotations = run(*specs, "--annotations", exceptions=entries())
-    assert annotations.stdout.startswith("::warning title=Accepted HIGH: CVE-2026-114605")
+    name, properties, _ = read_command(annotations.stdout.splitlines()[0])
+    assert name == "warning"
+    assert properties["title"] == "Accepted HIGH: CVE-2026-114605 in dnspython"
     assert "::error" not in annotations.stdout
 
 
@@ -860,7 +1029,8 @@ def test_an_expired_entry_accepts_nothing_and_fails_the_gate(tmp_path: Path) -> 
     assert "### Accepted advisories" not in report.stdout
 
     annotations = run(*specs, "--annotations", exceptions=expired)
-    assert "::error title=HIGH: CVE-2026-114605 in dnspython::" in annotations.stdout
+    # Every tree on the entry's Python has it, the ceiling included, so no floor can fix it.
+    assert "::error title=HIGH%3A CVE-2026-114605 in dnspython::" in annotations.stdout
     assert "::error title=Audit exception list::" in annotations.stdout
     assert "::warning" not in annotations.stdout
 

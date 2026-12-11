@@ -106,14 +106,38 @@ uv run --group pydantic-v1 ty check
   `--exclude-newer-package` to `uv lock` on the command line is not enough: `uv.lock`
   records the options it was locked with, so `uv lock --check` and `uv sync --locked` then
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
-- The dependency audit (`.github/scripts/audit-deps.sh`) resolves six trees: the runtime
-  dependencies at their current resolution and at their floors under each pydantic major, and
-  the runtime plus `dev` dependencies, all on Python 3.11, the runtime dependencies on
-  Python 3.14, and the runtime plus `docs` dependencies on Python 3.14 at the versions
-  `uv.lock` pins, which build the API reference site. A fixable HIGH or CRITICAL advisory
-  in any tree fails the pull request and weekly audits; the release gate reads the runtime
-  trees only, so an advisory in a tool of the `dev` or `docs` group does not hold up a
-  release. When the fixed version of an advisory cannot be installed on a supported Python,
+- The dependency audit (`.github/scripts/audit-deps.sh`) resolves ten trees. On Python 3.11
+  it resolves the runtime dependencies alone at their current resolution and, under each
+  pydantic major, with `--resolution lowest-direct` (each runtime dependency at its floor) and
+  with `--resolution lowest` (every package, transitive ones included, at the lowest release
+  the ranges allow). On Python 3.14 it resolves them at their current resolution and with
+  `--resolution lowest` under each pydantic major. The other two trees are the runtime plus
+  `dev` dependencies on Python 3.11, and the runtime plus `docs` dependencies on Python 3.14
+  at the versions `uv.lock` pins, which build the API reference site. A fixable HIGH or
+  CRITICAL advisory in any tree fails the pull request and weekly audits; the release gate
+  reads the runtime trees only, so an advisory in a tool of the `dev` or `docs` group does
+  not hold up a release.
+- The six lowest-version trees are the ones `uv lock` and Dependabot never reach:
+  Dependabot's uv updates move `uv.lock` without raising a floor, and the minimum of a
+  transitive dependency is set by the package that requires it, not by `pyproject.toml`.
+  When one of them has a blocking advisory, the gate's log, its annotation, the report's
+  "Floors to raise" list and the weekly Slack message say which floor fixes it: the
+  package's floor in `pyproject.toml`, raised to the fixed version (for pydantic, on its line
+  for the Python of the tree), or, for a package that is not a direct dependency, a floor of
+  its own added to `[project].dependencies`, as `dnspython>=2.9.2` was (PER-20598). They
+  name no floor when a tree at the current resolution has the advisory too: its fix does not
+  install within the ranges there, so no floor raised to it would resolve. The gate's log then
+  says to lift the cap that holds the fix back or, when no fixed version installs on that
+  Python, to accept the advisory in `.github/scripts/audit_exceptions.json` (below).
+  `FLOOR_TREES` and `RUNTIME_CEILINGS` in `.github/scripts/format_audit.py` list those trees;
+  `test_audit_deps.py` keeps them equal to the trees `audit-deps.sh` resolves each way.
+- The audit scans the lowest and the newest versions the ranges allow, not the releases
+  between them (PER-20598). An advisory confined to a range in the middle, such as
+  CVE-2026-104874 in multidict 6.7.0 to 6.9.0 while the floor was 4.5, reaches none of the
+  trees, and neither does the pydantic 2 floor on Python 3.13 (2.8.0), which lies between
+  the 3.11 and 3.14 floors. Raise the floor past such a range by hand when its advisory is
+  published, with a test like the multidict one in `tests/test_offline_regressions.py`.
+- When the fixed version of an advisory cannot be installed on a supported Python,
   `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
   (as Trivy prints it, such as `CVE-2026-114605`), `package`, `installed` (the exact
   version), `python` (the Python of the trees it applies to: `3.11` or `3.14`),
@@ -164,8 +188,10 @@ name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
 `.github/scripts/skipped_tests_allowlist.json` must name the test, the reason and a
 ticket: the ticket that explains the skip, or that the test waits for. Entries are for
 tests that skip by design in some runs, such as the pydantic 1 tests on pydantic 2, and
-for tests CI cannot run yet. `e2e (cloud PDP)` fails on any skipped test. The check runs
-only in those jobs; to run it on a local run:
+for tests CI cannot run yet. `e2e (cloud PDP)`, and the step of `pytest (Pydantic
+pydantic>=2.0.0)` that runs `tests/test_environment_copy_e2e.py` (see [End-to-end
+tests](#end-to-end-tests)), fail on any skipped test. The check runs only in those jobs; to
+run it on a local run:
 
 ```sh
 uv run pytest -m "not e2e" --junitxml=junit.xml
@@ -245,7 +271,8 @@ See [skills/tests/README.md](skills/tests/README.md).
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
 API coverage report, the docs build gate, the skipped-test check, the secret scans (see
-[Secret scanning](#secret-scanning)) and the release tag check (see
+[Secret scanning](#secret-scanning)), the coverage summary (see
+[Coverage report](#coverage-report)) and the release tag check (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
@@ -260,6 +287,8 @@ step, read with yq, and `test_check_release_version.py` runs the tag check step 
 `test_secret_scans.py` runs the secret scan scripts and steps against planted git
 repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
 and curl.
+`test_coverage_summary.py` runs `coverage_summary.sh` on data the `dev` group's coverage
+records in a planted project, and reads `test.yml` with yq.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -276,7 +305,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_check_release_version.py \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
-  .github/scripts/test_secret_scans.py
+  .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
 ```
 
 ### End-to-end tests
@@ -301,10 +330,10 @@ passed or not:
   PDP, `https://cloudpdp.api.permit.io`, with no container. Its tests create a small RBAC
   policy in the scratch environment, wait for the cloud PDP to apply it, and check the exact
   answers of `check`, `bulk_check`, `get_user_permissions`, `get_user_tenants` and
-  `filter_objects`. Three more check that `check_url`, `permit.pdp_api` and the facts methods
-  with `proxy_facts_via_pdp` on, whose routes the cloud PDP does not serve, raise the SDK's
-  error for its 404. The module runs only against the cloud PDP and skips anywhere else, so this
-  job fails if any of its tests is skipped.
+  `filter_objects`. Four more check that `check_url`, `check_all_tenants`, `permit.pdp_api`
+  and the facts methods with `proxy_facts_via_pdp` on, whose routes the cloud PDP does not
+  serve, raise the SDK's error for its 404. The module runs only against the cloud PDP and
+  skips anywhere else, so this job fails if any of its tests is skipped.
 
 A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
 no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
@@ -319,21 +348,45 @@ The jobs set:
 - `PDP_URL`: `http://localhost:7766`, the PDP container, or `https://cloudpdp.api.permit.io`
   in `e2e (cloud PDP)`. When it is unset, `tests/test_cloud_pdp_e2e.py` uses the cloud PDP
   and every other test `http://localhost:7766`, or the cloud PDP with `CLOUD_PDP=true`. The
-  tests of what only a container PDP serves (`check_url`, `permit.pdp_api`, and facts written
-  with `proxy_facts_via_pdp`) need a PDP container, because the cloud PDP answers 404 for
-  those routes. So does `tests/test_abac_e2e.py`, because the cloud PDP does not evaluate
-  ABAC policies, and so do the `get_user_tenants` tests of
-  `tests/test_tenant_membership_e2e.py`, which pin the container PDP's answer. They use the
-  `container_pdp` fixture of `tests/conftest.py`, so they skip, with the reason, when the PDP
-  they would call is the cloud PDP.
+  tests of what only a container PDP serves (`check_url`, `check_all_tenants`,
+  `permit.pdp_api`, and facts written with `proxy_facts_via_pdp`) need a PDP container,
+  because the cloud PDP answers 404 for those routes. So does `tests/test_abac_e2e.py`,
+  because the cloud PDP does not evaluate ABAC policies, and so do the `get_user_tenants`
+  tests of `tests/test_tenant_membership_e2e.py`, which pin the container PDP's answer. They
+  use the `container_pdp` fixture of `tests/conftest.py`, so they skip, with the reason, when
+  the PDP they would call is the cloud PDP.
 - `API_TIER=prod`: sends the SDK's API calls to `https://api.permit.io`.
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
-  `tests/endpoints/test_envs.py`. `tests/test_environment_copy_e2e.py` reads
-  `PROJECT_PDP_API_KEY` too, and skips, with the reason, unless it is a project-level key, so
-  it does not run in these jobs.
+  `tests/endpoints/test_envs.py`. Its two tests need an organization-level and a
+  project-level key, so they skip in CI, each with an allowlist entry.
 - `PERMIT_API_COVERAGE_RECORD`, in the `pytest` jobs only: where the request recorder writes
   the requests the tests send. The `API Coverage` job reads the e2e tests' requests from
   it (see "API coverage report").
+
+`tests/test_environment_copy_e2e.py`, the e2e test of `environments.copy_async()` and
+`get_copy_result()`, needs a project-level key, which the scratch environment's key is not.
+So the jobs above leave it out (`--ignore`), and the `Environment copy test (project-level
+key)` step of `pytest (Pydantic pydantic>=2.0.0)` runs it on its own, with
+`PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
+that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
+fixed keys in the CI project, which concurrent runs share. The test makes two environments
+and deletes both when it ends, passed or failed. In CI their keys are
+`<COPY_ENV_PREFIX>-source` and `<COPY_ENV_PREFIX>-target`, where the step sets
+`COPY_ENV_PREFIX` to `python-sdk-ci-<run id>-<attempt>-copy` and records it in
+`$GITHUB_ENV` before the test starts; without it, each key is unique. A cancelled run (a
+newer push to the pull request) or the job's timeout kills pytest before its teardown, so
+the last step of the job, `Delete the environment-copy test's environments`, deletes both by
+key whatever happened before it. A 404 there means the test already deleted the
+environment or never made it; any other failure is a `Scratch env leaked` warning. The
+test's teardown also waits for the copy to end before it deletes the target, so a copy
+still running when the test gave up cannot make the target after its delete. The test
+skips, with the reason, unless the key is project-level, and the step runs the skipped-test
+check with `--no-skips`, so a skip fails it. With a project-level key of a throwaway
+project:
+
+```sh
+PROJECT_PDP_API_KEY="$PROJECT_API_KEY" uv run pytest tests/test_environment_copy_e2e.py
+```
 
 Without `API_TIER=prod` (or an explicit `PDP_CONTROL_PLANE`), `tests/conftest.py` sends API
 calls to `http://localhost:8000`. To reproduce the `pytest` jobs locally with an
@@ -344,7 +397,7 @@ PDP_IMAGE=$(grep -Eo 'permitio/pdp-v2:[0-9.]+@sha256:[0-9a-f]{64}' .github/workf
 docker run -d --name permit-pdp -p 7766:7000 -e PDP_API_KEY="$PDP_API_KEY" "$PDP_IMAGE"
 PDP_URL=http://localhost:7766 API_TIER=prod \
   ORG_PDP_API_KEY="$PDP_API_KEY" PROJECT_PDP_API_KEY="$PDP_API_KEY" \
-  uv run pytest -s --cache-clear tests/
+  uv run pytest -s --cache-clear --ignore=tests/test_environment_copy_e2e.py tests/
 ```
 
 Set `PDP_IMAGE=permitio/pdp-v2:latest` instead to reproduce `e2e (latest PDP image)`. The
@@ -407,7 +460,8 @@ To add a job to `test.yml`, do one of these in the same change:
   the new number of jobs in `needs`;
 - or, if it must not block a pull request, add its id to `ADVISORY_JOBS` in the `Check that
   CI needs every job` step of the `Workflow Hardening` job, with a comment saying why.
-  `e2e-unpinned-pdp` (`e2e (latest PDP image)` and `e2e (cloud PDP)`) is the only one.
+  There are two: `e2e-unpinned-pdp` (`e2e (latest PDP image)` and `e2e (cloud PDP)`) and
+  `coverage-report` (`Coverage report`, see below).
 
 That step fails `Workflow Hardening` when a job is in neither list, when an `ADVISORY_JOBS`
 entry is not a job, is listed twice or is also in `needs`, when a job in `needs` sets
@@ -437,6 +491,28 @@ action, itself or through an action it uses, does not start. Install another too
 release, pinned by version and checksum, as the secret scans install gitleaks and TruffleHog
 with `.github/scripts/install-release-binary.sh`, or have a maintainer add the action to
 that list (Settings, Actions, General) before a pull request uses it.
+
+### Coverage report
+
+The `Coverage report` job shows the SDK's line coverage, which is a different thing from the
+[API coverage report](#api-coverage-report). The `pytest` jobs and both legs of
+`e2e-unpinned-pdp` run their tests under `coverage run`, with the settings in
+`[tool.coverage]` in `pyproject.toml`: the `permit` package is measured, without the
+generated `permit/api/models.py`. Each job uploads its data in a directory named after its
+artifact, and the job combines it and writes the artifacts the data came from, the total and
+a table of the files with lines no test ran to its job summary
+(`.github/scripts/coverage_summary.sh`). A lane that failed before its tests ran uploads no
+data, and a data file coverage cannot read is left out (the summary says how many, from
+which artifacts), so check the artifact list before reading a lower total as your change's.
+It never blocks a merge: `CI` does not need it, it sets `continue-on-error`, and when there
+is no data, or data it cannot read, it writes that to the summary instead of failing. It
+sets no threshold, and a release skips it. The same report for the offline tests, locally:
+
+```sh
+uv run coverage run -m pytest -m "not e2e"
+uv run coverage combine
+uv run coverage report --skip-covered
+```
 
 ### Secret scanning
 
@@ -485,10 +561,25 @@ The workflows read two repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
-  scratch environment with it, read that
-  environment's API key, and delete the environment when they end. The runs GitHub starts
-  for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
-  skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
+  scratch environment with it, read that environment's API key, and delete the environment
+  when they end. The pydantic 2 `pytest` job also gives it to
+  `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
+  key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
+  get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
+  tests (see [End-to-end tests](#end-to-end-tests)).
+
+  The key is project-level (the environment-copy step fails unless it is). It can create,
+  change and delete every environment of the CI project, read each one's API key, and
+  change their policies and data. Most steps that read it run only `curl`. The
+  environment-copy step is the exception: `copy_async()` and `get_copy_result()` accept
+  only a project-level or organization-level key, so the step runs a pytest process with
+  the key in its environment, and every package installed from `uv.lock` can run code in
+  that process. A compromised dependency that reaches `main`, for example through a
+  Dependabot update, would get the key on the next run there. A Dependabot pull request's
+  own run has no `PROJECT_API_KEY`. The alternative is a throwaway project with nothing
+  else in it, and a second secret holding that project's key for this one step, so that a
+  leaked key reaches only that project. The repository keeps the one key for now
+  (PER-20664). If it leaks, revoke it in the CI project and store a new one.
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
   `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
   secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
@@ -868,11 +959,20 @@ directory behind.
 To release version `X.Y.Z`:
 
 1. In a pull request, run `uv version --no-sync X.Y.Z`, which changes the version in
-   `pyproject.toml` and `uv.lock` and nothing else. On a new minor version, also update the
-   supported-versions table in `SECURITY.md`. Merge it.
+   `pyproject.toml` and `uv.lock` and nothing else. On a new minor or major version, also
+   update the supported-versions table in `SECURITY.md`. From 4.0.0, keep a row there for the
+   last 3.x minor version, such as `| 3.2.x | Security fixes until YYYY-MM-DD |`, until 12
+   months after 4.0.0's release date. On 4.0.0, also put that date in the text above the
+   table. Merge it.
 2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
    `github-pages` environment accepts the API reference site's deploy from `v*` tags and
    `main` only (see [The API reference site](#the-api-reference-site)).
+
+These steps release from `main`. A 3.x security release after 4.0.0 needs a release process
+from a maintenance branch first, which does not exist yet (PER-20797): the publish workflow
+refuses a release whose tagged commit is not on `main`, and Deploy Docs deploys the site for
+every release that is not a prerelease, so a 3.x release would replace the 4.x API reference
+site.
 
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
 `published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z`,
@@ -912,7 +1012,8 @@ pass:
   environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
   release, `test.yml` skips the dependency audit and its pull request comment (the
   Security Gate below replaces them), dependency review, the docs build (`docs-deploy.yml`
-  builds the site on release) and `e2e-unpinned-pdp`, which is advisory.
+  builds the site on release), and `e2e-unpinned-pdp` and the coverage report, which are
+  advisory.
 
 Then three jobs, each of which runs only if the one before it passed:
 

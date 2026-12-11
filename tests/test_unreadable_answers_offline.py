@@ -128,6 +128,9 @@ PDP_ROUTES = {
         "POST",
         "/allowed_url",
     ),
+    "check_all_tenants": Route(
+        call("check_all_tenants", "alice", "read", "document"), "POST", "/allowed/all-tenants"
+    ),
 }
 
 
@@ -371,5 +374,5 @@ def test_every_case_table_holds_the_cases_the_ticket_names() -> None:
     assert {"not-json", "truncated-json", "invalid-utf-8"} <= set(UNDECODABLE)
     assert {"get", "post", "put", "patch", "delete", "pdp-api", "facts-via-pdp"} <= set(API_ROUTES)
     assert {"check", "bulk_check", "authorized_users", "get_user_permissions"} <= set(PDP_ROUTES)
-    assert {"get_user_tenants", "check_url"} <= set(PDP_ROUTES)
+    assert {"get_user_tenants", "check_url", "check_all_tenants"} <= set(PDP_ROUTES)
     assert all(SECRET.encode() in answer.body for answer in UNDECODABLE.values())

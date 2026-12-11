@@ -42,7 +42,10 @@ CI_STEP = ("ci", "Check the needed jobs")
 NEEDS_CHECK_STEP = ("workflow-hardening", "Check that CI needs every job")
 SHELLCHECK_STEP = ("workflow-hardening", "Shellcheck the local actions")
 SHELL_SCRIPTS_STEP = ("audit-scripts-test", "Shellcheck the shell scripts")
-ADVISORY_JOB = "e2e-unpinned-pdp"
+UNPINNED_PDP_JOB = "e2e-unpinned-pdp"
+COVERAGE_JOB = "coverage-report"
+# The jobs CI does not need, sorted, as the job-list check sorts them.
+ADVISORY_JOBS = (COVERAGE_JOB, UNPINNED_PDP_JOB)
 
 
 def tool(name: str) -> str:
@@ -124,8 +127,8 @@ def test_ci_is_named_ci_and_runs_whatever_happened_to_its_needs(workflow: dict[s
     assert ci["if"] == "always()"
 
 
-def test_ci_does_not_need_the_advisory_job(needed: list[str]) -> None:
-    assert ADVISORY_JOB not in needed
+def test_ci_does_not_need_the_advisory_jobs(needed: list[str]) -> None:
+    assert not set(ADVISORY_JOBS) & set(needed)
 
 
 def test_a_failed_audit_comment_post_warns_and_does_not_fail_ci(
@@ -310,7 +313,8 @@ def test_needs_check_passes_on_the_committed_workflow(
 ) -> None:
     completed = run_step(find_step(workflow, NEEDS_CHECK_STEP), tmp_path, {})
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert f"({ADVISORY_JOB}): {', '.join(sorted(needed))}." in completed.stdout
+    advisory = ", ".join(ADVISORY_JOBS)
+    assert f"({advisory}): {', '.join(sorted(needed))}." in completed.stdout
 
 
 def test_expected_jobs_is_the_number_of_needed_jobs(
@@ -319,8 +323,11 @@ def test_expected_jobs_is_the_number_of_needed_jobs(
     assert int(find_step(workflow, CI_STEP)["env"]["EXPECTED_JOBS"]) == len(needed)
 
 
-def test_the_advisory_list_holds_the_e2e_job_only(workflow: dict[str, Any]) -> None:
-    assert find_step(workflow, NEEDS_CHECK_STEP)["env"]["ADVISORY_JOBS"] == ADVISORY_JOB
+def test_the_advisory_list_holds_the_e2e_and_coverage_report_jobs_only(
+    workflow: dict[str, Any],
+) -> None:
+    advisory = find_step(workflow, NEEDS_CHECK_STEP)["env"]["ADVISORY_JOBS"]
+    assert advisory == " ".join(ADVISORY_JOBS)
 
 
 def test_needs_check_fails_when_ci_does_not_need_a_job(
@@ -373,29 +380,30 @@ def test_needs_check_fails_when_an_advisory_job_is_not_a_job(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
     planted = copy.deepcopy(workflow)
-    del planted["jobs"][ADVISORY_JOB]
+    del planted["jobs"][UNPINNED_PDP_JOB]
     completed = run_needs_check(workflow, tmp_path, planted)
     assert completed.returncode == 1
-    assert f"ADVISORY_JOBS lists {ADVISORY_JOB}, which is not a job" in completed.stdout
+    assert f"ADVISORY_JOBS lists {UNPINNED_PDP_JOB}, which is not a job" in completed.stdout
     assert "CI's needs must list" not in completed.stdout
 
 
 def test_needs_check_fails_on_a_stale_advisory_entry(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
-    advisory = f"{ADVISORY_JOB} gone-job"
+    advisory = f"{' '.join(ADVISORY_JOBS)} gone-job"
     completed = run_needs_check(workflow, tmp_path, copy.deepcopy(workflow), advisory)
     assert completed.returncode == 1
     assert "ADVISORY_JOBS lists gone-job, which is not a job" in completed.stdout
+    assert "CI's needs must list" not in completed.stdout
 
 
 def test_needs_check_fails_on_an_advisory_entry_listed_twice(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
-    advisory = f"{ADVISORY_JOB} {ADVISORY_JOB}"
+    advisory = f"{' '.join(ADVISORY_JOBS)} {UNPINNED_PDP_JOB}"
     completed = run_needs_check(workflow, tmp_path, copy.deepcopy(workflow), advisory)
     assert completed.returncode == 1
-    assert f"ADVISORY_JOBS lists {ADVISORY_JOB} twice" in completed.stdout
+    assert f"ADVISORY_JOBS lists {UNPINNED_PDP_JOB} twice" in completed.stdout
     assert "CI's needs must list" not in completed.stdout
 
 
@@ -403,11 +411,11 @@ def test_needs_check_fails_when_ci_needs_an_advisory_job(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
     planted = copy.deepcopy(workflow)
-    planted["jobs"]["ci"]["needs"].append(ADVISORY_JOB)
+    planted["jobs"]["ci"]["needs"].append(UNPINNED_PDP_JOB)
     set_expected_jobs(planted, len(planted["jobs"]["ci"]["needs"]))
     completed = run_needs_check(workflow, tmp_path, planted)
     assert completed.returncode == 1
-    assert f"CI needs {ADVISORY_JOB}, which ADVISORY_JOBS" in completed.stdout
+    assert f"CI needs {UNPINNED_PDP_JOB}, which ADVISORY_JOBS" in completed.stdout
 
 
 def test_needs_check_fails_when_a_job_is_neither_needed_nor_advisory(
@@ -415,7 +423,8 @@ def test_needs_check_fails_when_a_job_is_neither_needed_nor_advisory(
 ) -> None:
     completed = run_needs_check(workflow, tmp_path, copy.deepcopy(workflow), "")
     assert completed.returncode == 1
-    assert f"< {ADVISORY_JOB}" in completed.stdout
+    for job in ADVISORY_JOBS:
+        assert f"< {job}" in completed.stdout
 
 
 @pytest.mark.parametrize("delta", [-1, 1])
@@ -468,7 +477,7 @@ def test_needs_check_names_every_needed_job_that_sets_continue_on_error(
     assert "continue-on-error is set on pytest, workflow-hardening, which CI" in completed.stdout
 
 
-@pytest.mark.parametrize(("job", "value"), [("pytest", False), (ADVISORY_JOB, True)])
+@pytest.mark.parametrize(("job", "value"), [("pytest", False), (UNPINNED_PDP_JOB, True)])
 def test_needs_check_passes_on_a_continue_on_error_that_cannot_hide_a_failure(
     workflow: dict[str, Any], tmp_path: Path, job: str, value: object
 ) -> None:
@@ -811,6 +820,7 @@ RUN_AFTER_A_CANCEL = {
     "test.yml: jobs.ci",
     "test.yml: jobs.pytest: Stop the PDP",
     "test.yml: jobs.pytest: Delete env ${{ env.ENV_KEY }}",
+    "test.yml: jobs.pytest: Delete the environment-copy test's environments",
     "test.yml: jobs.e2e-unpinned-pdp: Stop the PDP",
     "test.yml: jobs.e2e-unpinned-pdp: Delete the scratch environment",
 }
@@ -901,6 +911,7 @@ DEPENDABOT_PR = (
     "github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'"
 )
 WITH_E2E = "env.RUN_E2E == 'true'"
+NOT_CANCELLED = "${{ !cancelled() }}"
 OFFLINE_STEP = "Offline tests (Dependabot pull request)"
 # What a step needs a key, the PDP container or the e2e run for.
 E2E_PART = re.compile(r"PROJECT_API_KEY|ENV_API_KEY|permit-pdp|localhost:7766|api-coverage|pdp-log")
@@ -908,7 +919,7 @@ E2E_PART = re.compile(r"PROJECT_API_KEY|ENV_API_KEY|permit-pdp|localhost:7766|ap
 
 def test_the_e2e_parts_skip_on_a_dependabot_pull_request_only(workflow: dict[str, Any]) -> None:
     assert workflow["jobs"]["pytest"]["env"] == {"RUN_E2E": f"${{{{ !({DEPENDABOT_PR}) }}}}"}
-    assert workflow["jobs"][ADVISORY_JOB]["if"] == (
+    assert workflow["jobs"][UNPINNED_PDP_JOB]["if"] == (
         f"${{{{ github.event_name != 'release' && !({DEPENDABOT_PR}) }}}}"
     )
 
@@ -922,15 +933,16 @@ def test_each_pytest_step_that_needs_a_key_or_the_pdp_runs_only_with_the_e2e_tes
         if step.get("name") == OFFLINE_STEP:
             assert condition == "env.RUN_E2E != 'true'"
         elif not E2E_PART.search(json.dumps(step)):
-            # Runs on every pull request, the skipped-test check included.
-            assert "if" not in step, step["name"]
+            # Runs on every pull request, the skipped-test check included; the coverage
+            # data upload runs after a failed step too.
+            assert condition in {"", NOT_CANCELLED}, step["name"]
         elif ALWAYS.search(condition):
             # Cleanup: it finds nothing to remove when nothing was made.
             assert "RUN_E2E" not in condition, step["name"]
         else:
             assert WITH_E2E in condition, step["name"]
             gated.append(step["name"])
-    assert len(gated) == 8, gated
+    assert len(gated) == 9, gated
 
 
 def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
@@ -968,6 +980,9 @@ def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
     assert args.read_text(encoding="utf-8").splitlines() == [
         "run",
         "--no-sync",
+        "coverage",
+        "run",
+        "-m",
         "pytest",
         "-s",
         "--cache-clear",
@@ -1047,7 +1062,7 @@ def test_permissions_asked_takes_the_highest_level_of_each() -> None:
     assert permissions_asked(planted) == {"contents": 2, "issues": 1}
 
 
-def test_in_a_release_only_the_pull_request_jobs_the_audit_and_the_advisory_job_skip(
+def test_in_a_release_only_the_pull_request_jobs_the_audit_and_the_advisory_jobs_skip(
     workflow: dict[str, Any],
 ) -> None:
     skipped = {
@@ -1055,7 +1070,8 @@ def test_in_a_release_only_the_pull_request_jobs_the_audit_and_the_advisory_job_
         for job_id, job in workflow["jobs"].items()
         if NOT_IN_A_RELEASE in str(job.get("if", ""))
     }
-    assert skipped == {"audit", "comment", "docs", ADVISORY_JOB}
+    # A skipped job cannot fail the release's Tests job; a failed advisory job might.
+    assert skipped == {"audit", "comment", "docs", *ADVISORY_JOBS}
     assert workflow["jobs"]["dependency-review"]["if"] == "github.event_name == 'pull_request'"
     # CI must run in a release whatever happened, as on any other event.
     assert workflow["jobs"]["ci"]["if"] == "always()"

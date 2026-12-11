@@ -102,7 +102,9 @@ class ConditionSetRulesApi(BasePermitApi):
             rule: The condition set rule to delete.
 
         Raises:
-            PermitApiError: If the API returns an error HTTP status code.
+            PermitApiError: If the API returns an error HTTP status code, such as 404 when no
+                condition set rule matches ``rule``. That 404 is a ``PermitApiError``, not a
+                ``PermitNotFoundError``: its body is FastAPI's default 404 body.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """

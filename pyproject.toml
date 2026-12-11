@@ -9,7 +9,7 @@ build-backend = "uv_build"
 name = "permit"
 # Set with `uv version --no-sync X.Y.Z` before a release: the release tag must name this
 # version, or python-sdk-publish.yml fails before it builds (CONTRIBUTING.md, Releasing).
-version = "3.1.0"
+version = "3.2.0"
 description = "Permit.io python sdk"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -28,7 +28,8 @@ classifiers = [
 ]
 # Open ranges on purpose: this is a library, and consumers resolve these
 # against their own tree. The floors are the real exposure, which is why
-# .github/scripts/audit-deps.sh scans them with --resolution lowest-direct.
+# .github/scripts/audit-deps.sh scans them, and the lowest versions of what they
+# install, with --resolution lowest-direct and lowest.
 # Every floor but pydantic's is the release uv.lock pins, which CI tests, raised
 # by hand with each update (CONTRIBUTING.md, "Dependencies");
 # tests/test_offline_regressions.py fails while one is lower. The comments say
@@ -81,6 +82,17 @@ dependencies = [
     'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1; python_version < "3.13"',
     'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*; python_version == "3.13"',
     'pydantic[email]>=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*; python_version >= "3.14"',
+    # Not imported: pydantic[email] installs email-validator, which installs dnspython and
+    # allows releases back to 2.0.0 (1.15.0 under pydantic 1). Below 2.9.2 dnspython has
+    # CVE-2026-128089, and below 2.9.0 also CVE-2026-114605, both HIGH, so this floor keeps
+    # them out of every install (PER-20598). 2.9.0 and later require Python 3.11. The SDK
+    # makes no DNS query through it (tests/test_email_fields_skip_dns.py).
+    "dnspython>=2.9.2,<3",
+    # Not imported: yarl and email-validator install it, and allow releases back to 2.0.
+    # Below 3.7 idna has CVE-2024-3651, and below 3.15 CVE-2026-45409, both MEDIUM, so this
+    # floor keeps them out of every install (PER-20598). The floor is 3.19, the release
+    # uv.lock pins.
+    "idna>=3.19,<4",
     # Releases before 4.6 break `import permit` on 3.12+, before 4.12 on 3.13+, and
     # 4.12-4.13 lose TypedDict keys on 3.14.
     "typing-extensions>=4.16.0,<5",
@@ -111,6 +123,10 @@ Repository = "https://github.com/permitio/permit-python"
 # argument: 'stream_writer'". Offline HTTP tests use pytest-httpserver, which
 # asserts on real request bodies.
 dev = [
+    # test.yml's `pytest` and e2e-unpinned-pdp jobs run the SDK's tests under it
+    # ([tool.coverage] below). Pinned in the coverage group too, at the same version, which
+    # uv lock enforces, so the report job reads the data with the coverage that wrote it.
+    "coverage==7.18.0",
     # Also what tests/test_typing_surface.py runs on tests/type_check/consumer.py;
     # the pinned version passes it on Python 3.11-3.14 with either pydantic major.
     "mypy==2.4.1",
@@ -168,6 +184,11 @@ docs = [
     "pymdown-extensions==12.1",
     "zensical==0.1.4",
 ]
+# The `Coverage report` job in test.yml combines the test jobs' coverage data with this group
+# alone (`uv run --locked --only-group coverage`), so it installs one package rather than the
+# project and the dev tools. Also in the dev group, at the same version: see there. The
+# dependency audit's dev-ceiling tree scans that version.
+coverage = ["coverage==7.18.0"]
 # The SDK supports both pydantic majors (permit/utils/pydantic_version.py), and
 # CI runs the suite once per major. Each lane is a group so both resolutions
 # live in uv.lock: `uv sync --group pydantic-v1` / `--group pydantic-v2`.
@@ -227,6 +248,29 @@ filterwarnings = [
     "error",
     "ignore:Support for pydantic 1 is deprecated:DeprecationWarning",
 ]
+
+# test.yml's `pytest` and e2e-unpinned-pdp jobs run the SDK's tests under `coverage run`, and
+# its `Coverage report` job combines their data into the job summary
+# (.github/scripts/coverage_summary.sh).
+[tool.coverage.run]
+# The package alone: the tests are left out, and a module no test imports counts as uncovered.
+source = ["permit"]
+# Generated (see [tool.ruff]). Importing it runs nearly all of its ~2,700 statements, 40% of
+# the package's, so it would count as covered without a test and lift the total.
+omit = ["permit/api/models.py"]
+# Paths relative to the repository root, so data written on one runner reports on another.
+relative_files = true
+# One data file per process, with a unique suffix, so the pytest runs of one job and the
+# jobs' artifacts never overwrite each other's data.
+parallel = true
+# Not .coverage: actions/upload-artifact leaves hidden files out.
+data_file = "coverage_data"
+
+[tool.coverage.report]
+# A point is about 40 statements of the package, so a whole percentage hides most changes.
+precision = 1
+# The per-file table in the job summary names the lines no test ran.
+show_missing = true
 
 [tool.ruff]
 line-length = 100

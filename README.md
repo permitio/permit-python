@@ -100,13 +100,13 @@ with Permit(token="<YOUR_API_KEY>") as permit:
 - A server, or a proxy in between, that closes idle connections sooner, or closes one for
   another reason such as a restart, may close a connection just as a request goes out on it.
   The PDP's decision queries (`check()`, `bulk_check()`, `filter_objects()`, `check_url()`,
-  `authorized_users()`, `get_user_permissions()` and `get_user_tenants()`) are then sent
-  again, once, within what is left of their timeout, and so are GET, PUT and DELETE
-  requests, which aiohttp sends again itself. A POST or PATCH of `permit.api` or
-  `permit.elements`, such as a create, or a facts write sent through the PDP, is not sent
-  again: it raises `PermitConnectionError`, and the server may have applied it, as with any
-  connection that breaks during a request. Read the object back before you send the request
-  again.
+  `check_all_tenants()`, `authorized_users()`, `get_user_permissions()` and
+  `get_user_tenants()`) are then sent again, once, within what is left of their timeout,
+  and so are GET, PUT and DELETE requests, which aiohttp sends again itself. A POST or PATCH
+  of `permit.api` or `permit.elements`, such as a create, or a facts write sent through the
+  PDP, is not sent again: it raises `PermitConnectionError`, and the server may have
+  applied it, as with any connection that breaks during a request. Read the object back
+  before you send the request again.
 - Under steady traffic, a client keeps sending its requests over the connections it has
   open, to the server instances it first reached. A PDP scaled out behind a Kubernetes
   Service, or another load balancer that places connections rather than requests, gets
@@ -254,6 +254,24 @@ matches, the answer is False. Only the container PDP serves this query: the clou
 404, which the SDK raises as a `PermitConnectionError` that says so. The blocking client has
 the same method.
 
+`check_all_tenants()` takes what `check()` takes, and returns the tenants in which the user
+may perform the action on the resource, as `TenantDetails` objects with a `key` and
+`attributes`:
+
+```py
+tenants = await permit.check_all_tenants("alice", "read", "document")
+```
+
+The PDP makes the `check()` decision in each tenant in turn, so a tenant in the resource is
+ignored. It reads each decision as `check()` does: an entry whose `allow` is false is left
+out, and an answer it cannot read raises `PermitConnectionError` rather than returning part of
+the list, or an empty one. A PDP whose policy has not loaded yet, or that cannot read its
+policy engine's answer, answers an empty list itself, as `check()` returns False then. Only the
+container PDP serves this query: the cloud PDP answers 404, which the SDK raises as a
+`PermitConnectionError` that says so. On the cloud PDP, `get_user_permissions()` with no
+`tenants` filter lists the user's permissions in every tenant instead. The blocking client has
+the same method.
+
 ## Keys and ids
 
 Pass keys and ids unencoded: the SDK percent-encodes each one it puts in a request's URL path.
@@ -397,8 +415,11 @@ else:
   Keep it below `api_timeout`, if you set one.
 - Both need a project-level API key, or an organization-level one, as `copy()` does. The
   API checks the key's permissions on the target on every call, and answers 404 for a task
-  that was not started from the environment it is asked through. The blocking client has
-  the same methods.
+  that was not started from the environment it is asked through, which the SDK raises as a
+  `PermitNotFoundError`. A 404 whose body is exactly `{"detail": "Not Found"}` stays a
+  `PermitApiError`: it is FastAPI's default 404 body, which an unknown route gets, such as
+  from a wrong `api_url`, and so does a route that answers 404 without a message. The
+  blocking client has the same methods.
 
 ## User attributes
 
@@ -523,6 +544,54 @@ await access_requests.approve(
   the environment, and always go to the Permit REST API, even with `proxy_facts_via_pdp`.
   The blocking client has the same methods.
 
+## Access requests and operation approvals as an Elements login (early access)
+
+`permit.elements` also acts as the user of an Elements login, through the routes an element's
+own interface calls. Each method takes the user's Elements token, the `element_bearer_token`
+of the ticket `login_as()` returns, and sends it in place of the API key, so the API decides
+what the call may do from that user's roles in the tenant of the login. Operation approvals
+have no other route: a user asks to perform an operation on a resource instance, and a user
+who holds the resource's reviewer role there approves or denies it.
+
+```py
+alice = await permit.elements.login_as("alice", "acme")
+filed = await permit.elements.create_access_request(
+    {"access_request_details": {"tenant": "acme", "role": "auditor"}},
+    elements_config_key="approvals",
+    elements_token=alice.element_bearer_token,
+)
+bob = await permit.elements.login_as("bob", "acme")
+await permit.elements.approve_access_request(
+    filed.id,
+    {"reviewer_comment": "Welcome"},
+    elements_config_key="approvals",
+    elements_token=bob.element_bearer_token,
+)
+```
+
+- Access requests: `list_access_requests()`, `get_access_request()`,
+  `create_access_request()`, `approve_access_request()`, `deny_access_request()`,
+  `cancel_access_request()` and `update_access_request_reviewer()`.
+- Operation approvals: `list_operation_approvals()`, `get_operation_approval()`,
+  `create_operation_approval()`, `approve_operation_approval()`,
+  `deny_operation_approval()`, `cancel_operation_approval()` and
+  `update_operation_approval_reviewer()`.
+- Neither list is limited to the requests filed through the element: `list_access_requests()`
+  takes `tenant`, `status`, `role`, `resource` and `resource_instance` filters, and
+  `list_operation_approvals()` lists the approvals that the user may review. A filter is sent
+  only when you give one.
+- The client does not keep the token. It goes in the `Authorization` header, and while a call
+  runs, the SDK's log records and the exceptions it raises show `[REDACTED]` in its place, as
+  for the API key. A token shorter than 12 characters, or with a space, a control character
+  or a character outside ASCII, raises pydantic's `ValidationError`, which does not show it,
+  before anything is sent. A traceback that shows each frame's values (loguru's
+  `diagnose=True`, error trackers that record local variables) still shows it, as the
+  method's argument.
+- `elements_config_key` takes the same keys and ids as above. The SDK's API context must be
+  the environment of the login; the API key is used only to look that environment up. The
+  requests go to the Permit REST API, even with `proxy_facts_via_pdp`. The blocking client has
+  the same methods.
+
 ## Read-your-writes through the PDP
 
 With `proxy_facts_via_pdp=True`, the facts methods of `permit.api`, those of its `users`,
@@ -591,7 +660,8 @@ calls into the SDK against its type annotations. No pydantic mypy plugin is need
 
 - The SDK's models are pydantic v1 models under both pydantic majors (with pydantic 2
   installed they come from `pydantic.v1`), and type checkers see them that way: use
-  `.dict()` and `.json()` on them, not `.model_dump()`.
+  `.dict()` and `.json()` on them, not `.model_dump()`. permit 4.0 makes them pydantic 2
+  models (see [Deprecations](#deprecations)).
 - Methods that take a model also accept an equivalent dict, such as
   `permit.api.users.create({"key": "user"})`, and bulk methods take a list of either.
   The dict is still validated at runtime.
@@ -685,17 +755,19 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 ## Deprecations
 
 A future major release, permit 4.0, will remove the following. They still work in 3.x, and
-each one but Python 3.11 to 3.13 support and the old model names issues a `DeprecationWarning`
+each one but the old model names and the pydantic v1 models issues a `DeprecationWarning`
 that says what to do instead.
+Once 4.0.0 is released, the last 3.x minor version gets security fixes for 12 months after
+4.0.0's release date, as the
+[security policy](https://github.com/permitio/permit-python/blob/main/SECURITY.md#supported-versions)
+says.
 
-- **Python 3.11 to 3.13 support.** permit 3.1.0 requires Python 3.11 or later (on Python 3.10,
-  pip keeps installing 3.0.1), and permit 4.0 will require Python 3.14 or later. permit issues
-  no warning for it.
 - **pydantic 1 support.** On pydantic 1, `import permit` warns once. Upgrade to pydantic 2.
   The SDK's models then come from `pydantic.v1`, so their methods stay the same, but
   invalid input raises `pydantic.v1.ValidationError` rather than `pydantic.ValidationError`.
-  Catching `pydantic.v1.ValidationError` works under both majors. Until you upgrade, the
-  warning filter `ignore:Support for pydantic 1:DeprecationWarning` silences the import warning.
+  Catching `pydantic.v1.ValidationError` works under both majors in 3.x, but not in 4.0 (see
+  the pydantic v1 models below). Until you upgrade, the warning filter
+  `ignore:Support for pydantic 1:DeprecationWarning` silences the import warning.
 - **The flat methods on `permit.api`**, such as `permit.api.get_user()`. Use the grouped
   APIs instead, such as `permit.api.users.get()`. Each flat method's warning names its
   replacement.
@@ -737,6 +809,12 @@ that says what to do instead.
   it was; the schema replaced it with `PaginatedResultAccessRequestList`, whose items are
   `AccessRequestList`. Import the new names instead. permit issues no warning for the old
   names.
+- **pydantic v1 models.** permit 4.0 makes the SDK's models pydantic 2 models, and 3.x cannot
+  warn about it. Invalid input then raises `pydantic.ValidationError`, which
+  `except pydantic.v1.ValidationError` does not catch, and the v1 method names such as
+  `.dict()` warn: use `.model_dump()` there. With pydantic 2 installed, catching
+  `(pydantic.ValidationError, pydantic.v1.ValidationError)` works in 3.x and in 4.0. See D3 in
+  [MIGRATION.md](https://github.com/permitio/permit-python/blob/main/MIGRATION.md#d3-in-40-the-sdks-models-become-pydantic-2-models).
 
 By default, Python shows these warnings only when the code that triggers them is in
 `__main__`, such as the script you run. pytest shows them in its warnings summary. To see

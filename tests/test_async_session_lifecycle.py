@@ -428,6 +428,7 @@ DECISION_ANSWERS = {
     "/allowed": {"allow": True},
     "/allowed/bulk": {"allow": [{"allow": True}]},
     "/allowed_url": {"allow": True},
+    "/allowed/all-tenants": {"allowed_tenants": []},
     "/authorized_users": {"resource": "document:*", "tenant": "default", "users": {}},
     "/user-permissions": {},
     "/user-tenants": [],
@@ -439,10 +440,15 @@ async def call_check_url(client: Permit) -> object:
     return await client.check_url("user-1", "GET", "https://app.test/documents/1", "default")
 
 
+async def call_check_all_tenants(client: Permit) -> object:
+    return await client.check_all_tenants("user-1", "read", "document")
+
+
 DECISION_QUERIES = [
     pytest.param(call_check, id="check"),
     pytest.param(call_bulk_check, id="bulk_check"),
     pytest.param(call_check_url, id="check_url"),
+    pytest.param(call_check_all_tenants, id="check_all_tenants"),
     pytest.param(call_authorized_users, id="authorized_users"),
     pytest.param(call_get_user_permissions, id="get_user_permissions"),
     pytest.param(call_get_user_tenants, id="get_user_tenants"),

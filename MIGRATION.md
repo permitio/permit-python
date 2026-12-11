@@ -18,7 +18,7 @@ which can do the upgrade for you with an AI agent: see
 - [API](#api): A1-A7
 - [Wire behaviour](#wire-behaviour): W1-W6
 - [Typing](#typing): T1-T3
-- [Deprecations (to be removed in 4.0)](#deprecations-to-be-removed-in-40): D1-D2
+- [Deprecations (to be removed in 4.0)](#deprecations-to-be-removed-in-40): D1-D3
 - [Other fixes you may notice](#other-fixes-you-may-notice)
 - [Staying on 2.x for now](#staying-on-2x-for-now)
 - [Migrate with an AI agent](#migrate-with-an-ai-agent)
@@ -44,8 +44,8 @@ Everyone who upgrades needs:
     permit 3.1.0 raises three of these floors again, to `aiohttp>=3.14.5,<4`,
     `typing-extensions>=4.16.0,<5` and `loguru>=0.8.0,<1`, and raises multidict, which permit
     3.0.x allowed from 4.5, to `multidict>=6.9.1,<7`. It also adds `yarl>=1.25.1,<2`, which that
-    aiohttp floor already requires. Releases after 3.1.0 raise multidict again, to
-    `multidict>=7.2.1,<8` (C3).
+    aiohttp floor already requires. permit 3.2.0 raises multidict again, to
+    `multidict>=7.2.1,<8`, and adds `dnspython>=2.9.2,<3` and `idna>=3.19,<4` (C3).
 
 Code changes are needed only if you:
 
@@ -70,8 +70,8 @@ The deprecations (D1, D2) keep working in 3.x and warn.
       CI matrices, `.python-version` (C1).
 - [ ] If your code imports `httpx`, `certifi`, `anyio` or another package C2 lists, it declares
       it itself (C2).
-- [ ] No pin holds `aiohttp`, `pydantic`, `typing-extensions`, `loguru`, `multidict` or `yarl`
-      below the new floors (C3).
+- [ ] No pin holds `aiohttp`, `pydantic`, `typing-extensions`, `loguru`, `multidict`, `yarl`,
+      `dnspython` or `idna` below the new floors (C3).
 - [ ] You know whether you're on pydantic 1 or 2 (D1).
 - [ ] Optional: list what the upgrade touches with the scanner. It is read-only, needs only the
       standard library and runs on Python 3.8+, so it works before you move. It ships with the
@@ -170,15 +170,25 @@ it, so declare the ones your code imports first (C2).
     - permit 3.1.0 also raises the multidict floor, to `multidict>=6.9.1,<7`, from the 4.5 that
       permit 3.0.x allowed: multidict 6.7.0 to 6.9.0 are affected by CVE-2026-104874, a
       reference leak in the items-view union and subtraction. A project whose multidict pin
-      allows nothing from 6.9.1 up does not get permit 3.1.0. Releases after 3.1.0 require
-      `multidict>=7.2.1,<8`, the release they are tested on, so a project whose multidict pin
-      allows nothing from 7.2.1 up, a `<7` cap included, does not get them. multidict 7 is a
-      new major: it makes `istr` final, and `keys()` and iteration over a multidict yield each
-      key once, while `items()` and `len()` still count every pair. A project that imports
-      multidict itself checks those uses when it raises the pin.
+      allows nothing from 6.9.1 up does not get permit 3.1.0. permit 3.2.0 requires
+      `multidict>=7.2.1,<8`, the release it is tested on, so a project whose multidict pin
+      allows nothing from 7.2.1 up, a `<7` cap included, does not get permit 3.2.0. multidict
+      7 is a new major: it makes `istr` final, and `keys()` and iteration over a multidict
+      yield each key once, while `items()` and `len()` still count every pair. A project that
+      imports multidict itself checks those uses when it raises the pin.
     - permit 3.1.0 also declares yarl, which it imports directly, as `yarl>=1.25.1,<2`. aiohttp
       3.14.4 and later already require yarl 1.25.1, so this adds no limit beyond the aiohttp
       floor. A project whose yarl pin allows nothing from 1.25.1 up does not get permit 3.1.0.
+    - permit 3.2.0 also declares dnspython, as `dnspython>=2.9.2,<3`. permit does not import
+      it: email-validator, which pydantic uses for email fields, installs it and allows
+      releases back to 1.15.0. Releases before 2.9.2 have CVE-2026-128089, and releases before
+      2.9.0 also CVE-2026-114605, both HIGH. Without the floor, a project that already had one
+      of them kept it when it installed permit. A project whose dnspython pin allows nothing
+      from 2.9.2 up does not get permit 3.2.0.
+    - permit 3.2.0 also declares idna, as `idna>=3.19,<4`, the release it is tested on. permit
+      does not import it: yarl and email-validator install it and allow releases back to 2.0.
+      Releases before 3.7 have CVE-2024-3651, and releases before 3.15 CVE-2026-45409, both
+      MEDIUM. A project whose idna pin allows nothing from 3.19 up does not get permit 3.2.0.
 - **Who is affected:** projects that pin one of these packages below its floor. loguru 0.8.0's
   new default format also reaches every project that had an older loguru, pinned or not.
 - **What to do:** raise the pin. To keep loguru 0.7's log line, pass loguru 0.7's default
@@ -487,8 +497,9 @@ plugins = pydantic.mypy, pydantic.v1.mypy
 
 ## Deprecations (to be removed in 4.0)
 
-permit 4.0 is a future major release, and it will remove both of these. Both still work in 3.x
-and warn with a `DeprecationWarning` that says what to use instead.
+permit 4.0 is a future major release. It removes D1 and D2, which still work in 3.x and warn
+with a `DeprecationWarning` that says what to use instead. D3 is a change 4.0 makes that 3.x
+cannot warn about.
 
 ### D1. pydantic 1 support is deprecated
 
@@ -498,9 +509,9 @@ and warn with a `DeprecationWarning` that says what to use instead.
   errors fails on `import permit` until it adds a filter.
 - **What to do:** upgrade to pydantic 2. The SDK's models then come from `pydantic.v1`, so their
   methods stay the same, but invalid input raises `pydantic.v1.ValidationError` rather than
-  `pydantic.ValidationError`. Catching `pydantic.v1.ValidationError` works under both majors.
-  Until you upgrade, the filter `ignore:Support for pydantic 1:DeprecationWarning` silences the
-  warning.
+  `pydantic.ValidationError`. Catching `pydantic.v1.ValidationError` works under both majors in
+  3.x, but not in 4.0 (see D3). Until you upgrade, the filter
+  `ignore:Support for pydantic 1:DeprecationWarning` silences the warning.
 
 ### D2. The flat permit.api methods are deprecated
 
@@ -542,6 +553,26 @@ and warn with a `DeprecationWarning` that says what to use instead.
 + user = await permit.api.users.get("user-1")
 + await permit.api.users.assign_role({"user": "user-1", "role": "editor", "tenant": "default"})
 ```
+
+### D3. In 4.0, the SDK's models become pydantic 2 models
+
+- **What changes:** in 3.x the SDK's models are pydantic v1 models: with pydantic 2 installed,
+  they come from `pydantic.v1`. permit 4.0 requires pydantic 2 and makes them pydantic 2
+  models. 3.x cannot warn about this, because the models it returns are still v1 models.
+- **Who is affected:** code that catches `pydantic.v1.ValidationError` around SDK calls, calls
+  the v1 model methods (`.dict()`, `.json()`, `.parse_obj()`, `.copy()`), checks
+  `isinstance(obj, pydantic.v1.BaseModel)`, or subclasses an SDK model.
+- **What 4.0 changes for that code:**
+  - Invalid input raises `pydantic.ValidationError`, which `except pydantic.v1.ValidationError`
+    does not catch.
+  - The v1 method names still work, but pydantic warns with `PydanticDeprecatedSince20`, a
+    `DeprecationWarning`. The pydantic 2 names are `.model_dump()`, `.model_dump_json()`,
+    `.model_validate()` and `.model_copy()`.
+  - SDK models are not instances of `pydantic.v1.BaseModel`, and subclasses need pydantic 2
+    syntax, such as `model_config` instead of `class Config`.
+- **What to do now:** with pydantic 2 installed, catch
+  `(pydantic.ValidationError, pydantic.v1.ValidationError)`, which works in 3.x and in 4.0.
+  Keep calling `.dict()` and `.json()` in 3.x: v1 models don't have the pydantic 2 names.
 
 ### Surfacing and silencing the warnings
 
@@ -620,6 +651,16 @@ messages can differ from 2.x:
   `PermitConnectionError` for a misconfigured `pdp` or `api_url`, catch `ValueError` too, or
   fix the setting (see
   [Server URLs](https://github.com/permitio/permit-python#server-urls) in the README).
+- From 3.2.0, a 404 or 409 whose body is a plain `{"detail": "<text>"}` raises
+  `PermitNotFoundError` or `PermitAlreadyExistsError`, not the base `PermitApiError`.
+  Examples: `environments.get_copy_result()` for a task this environment did not start,
+  `tenants.delete_tenant_user()` for a user with no role or membership in the tenant, and
+  `pdps.refresh()` for an environment with no PDP configuration. `code` is `NOT_FOUND` or
+  `DUPLICATE_ENTITY`, and `id` is the `X-Request-ID` header. A 404 whose body is exactly
+  `{"detail": "Not Found"}` still raises `PermitApiError`. Check two kinds of code: an
+  `except PermitNotFoundError` or `except PermitAlreadyExistsError` block now catches these,
+  and an `except PermitApiError` block that checks `status_code == 404` or `409` no longer
+  runs for them when an `except` for the typed error comes before it.
 
 ## Staying on 2.x for now
 

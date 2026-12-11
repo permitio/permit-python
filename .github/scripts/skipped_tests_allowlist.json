@@ -6,9 +6,14 @@
       "reason": "Runs against the cloud PDP only, and skips wherever PDP_URL names a PDP container, as it does in the pytest lanes and the latest-PDP leg. The e2e (cloud PDP) leg runs the module and fails when any of its tests is skipped."
     },
     {
-      "test": "tests.test_environment_copy_e2e::test_copy_async_copies_an_environment_into_a_new_one",
+      "test": "tests.endpoints.test_envs::test_environment_creation_with_org_level_api_key",
       "ticket": "PER-20664",
-      "reason": "copy_async() needs a project-level API key. The CI jobs hold the scratch environment's key, which is environment-level."
+      "reason": "Needs an organization-level key. Every CI run gives ORG_PDP_API_KEY the scratch environment's key, which is environment-level, so it skips there by design."
+    },
+    {
+      "test": "tests.endpoints.test_envs::test_environment_creation_with_project_level_api_key",
+      "ticket": "PER-20664",
+      "reason": "Needs a project-level key. Every CI run gives PROJECT_PDP_API_KEY the scratch environment's key, which is environment-level, as the CI project's key would make and delete fixed-key environments that concurrent runs share. It skips there by design."
     },
     {
       "test": "tests.test_fix_pydantic1_deprecation::test_importing_permit_on_pydantic_1_warns_once_at_the_import",

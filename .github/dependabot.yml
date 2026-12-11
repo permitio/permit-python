@@ -60,7 +60,8 @@ updates:
       # PR of their own, and the dev pins in minor-and-patch do not wait for
       # it. A major update still gets a PR of its own.
       runtime:
-        patterns: ["aiohttp", "multidict", "yarl", "typing-extensions", "loguru"]
+        patterns:
+          ["aiohttp", "multidict", "yarl", "typing-extensions", "loguru", "dnspython", "idna"]
         update-types: ["minor", "patch"]
       minor-and-patch:
         update-types: ["minor", "patch"]

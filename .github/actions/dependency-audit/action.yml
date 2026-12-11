@@ -78,16 +78,24 @@ runs:
           "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
           "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
           "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
+          "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
+          "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
           "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
           "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+          "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
+          "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
           "docs-locked=/tmp/audit/trivy-docs-locked.json" \
           --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
           --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
           --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
+          --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
+          --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
           --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
           --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
+          --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
+          --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
           --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
-          --context "pyproject.toml dependencies + dev group, resolved at Python 3.11 (the current resolution, and the lowest versions the published specs permit under each pydantic major), the dependencies alone at Python 3.14, and the dependencies + docs group as uv.lock pins them at Python 3.14" \
+          --context "pyproject.toml dependencies at Python 3.11 and 3.14, at the current resolution and at the lowest versions the published specs permit under each pydantic major, transitive dependencies included; plus the dev group at Python 3.11 and the docs group as uv.lock pins it at Python 3.14" \
           --blocking \
           > /tmp/audit/comment.md 2>/tmp/audit/format.err
         render_exit=$?
@@ -111,8 +119,12 @@ runs:
           "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
           "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
           "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
+          "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
+          "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
           "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
           "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+          "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
+          "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
           "docs-locked=/tmp/audit/trivy-docs-locked.json" \
           --annotations
 
@@ -136,20 +148,28 @@ runs:
           "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
           "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
           "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
+          "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
+          "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
           "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
           "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+          "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
+          "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
           "docs-locked=/tmp/audit/trivy-docs-locked.json" \
           --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
           --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
           --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
+          --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
+          --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
           --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
           --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
+          --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
+          --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
           --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
           --gate
         gate_exit=$?
         set -e
         if [ "${gate_exit}" -eq 1 ]; then
-          echo "::error title=Dependency audit failed::A fixable HIGH/CRITICAL advisory, a scanner report that could not be read, or an expired or stale entry in .github/scripts/audit_exceptions.json. This step's log names which; the job summary has the full report and the version bumps."
+          echo "::error title=Dependency audit failed::A fixable HIGH/CRITICAL advisory, a scanner report that could not be read, or an expired or stale entry in .github/scripts/audit_exceptions.json. This step's log names which, and the pyproject.toml floor to raise for one in the lowest versions the ranges allow; the job summary has the full report and the version bumps."
         elif [ "${gate_exit}" -eq 2 ]; then
           echo "::error title=Dependency audit failed::.github/scripts/audit_exceptions.json cannot be used, so it accepted no advisory. This step's log says why."
         elif [ "${gate_exit}" -ne 0 ]; then

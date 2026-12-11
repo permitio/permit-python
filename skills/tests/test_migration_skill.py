@@ -939,6 +939,18 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
             id="below-the-multidict-or-yarl-floor",
         ),
         pytest.param(
+            "requirements.txt",
+            """
+            permit>=3.0.0,<4
+            dnspython==2.9.1
+            dnspython>=2.9.2,<3
+            idna<3.19
+            idna>=3.19,<4
+            """,
+            [(2, "C3", SAFE), (4, "C3", SAFE)],
+            id="below-the-dnspython-or-idna-floor",
+        ),
+        pytest.param(
             "pyproject.toml",
             """
             [project]
