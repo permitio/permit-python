@@ -23,7 +23,8 @@ the site to the user with the recommendation, and apply what they choose).
   [W3](#w3-elementslogin_as-sends-hyphenated-uuids) · [W4](#w4-a-3xx-response-raises) ·
   [W5](#w5-authorization-bearer) · [W6](#w6-the-deprecated-assign_role-and-unassign_role-use-the-users-route)
 - Deprecations, to be removed in 4.0: [D1. pydantic 1 support](#d1-pydantic-1-support-is-deprecated) ·
-  [D2. The flat permit.api methods](#d2-the-flat-permitapi-methods-are-deprecated)
+  [D2. The flat permit.api methods](#d2-the-flat-permitapi-methods-are-deprecated) ·
+  [D3. pydantic 2 models in 4.0](#d3-in-40-the-sdks-models-become-pydantic-2-models)
 - [Bug fixes that change results](#bug-fixes-that-change-results) (usually no edit)
 - [What the scan cannot see](#what-the-scan-cannot-see)
 
@@ -376,7 +377,7 @@ that expect `/role_assignments`. Not reported separately.
 
 ## Deprecations, to be removed in 4.0
 
-permit 4.0 is a future major release, and it will remove both. Both still work in 3.x and warn with a `DeprecationWarning` that says what to use instead.
+permit 4.0 is a future major release. It removes D1 and D2, which still work in 3.x and warn with a `DeprecationWarning` that says what to use instead. D3 is a change 4.0 makes that 3.x cannot warn about.
 
 ### D1. pydantic 1 support is deprecated
 
@@ -388,7 +389,8 @@ removed in permit 4.0. Upgrade to pydantic 2."
 - Edit: plan the move to pydantic 2. Until then, add the filter
   `ignore:Support for pydantic 1:DeprecationWarning`. Under pydantic 2 the SDK's models come from
   `pydantic.v1`, so invalid input raises `pydantic.v1.ValidationError`; catching
-  `pydantic.v1.ValidationError` works under both majors. **NEEDS-REVIEW.**
+  `pydantic.v1.ValidationError` works under both majors in 3.x, but not in 4.0 (D3).
+  **NEEDS-REVIEW.**
 
 ### D2. The flat permit.api methods are deprecated
 
@@ -436,6 +438,20 @@ returned.
   whose message starts `use permit.api`) no longer matches anything. Detect those too: delete
   them once the calls are migrated, or match `permit\.api\.\w+\(\) is deprecated` instead.
   **NEEDS-REVIEW.**
+
+### D3. In 4.0, the SDK's models become pydantic 2 models
+
+No warning in 3.x: the models stay pydantic v1 models until 4.0, which makes them pydantic 2
+models. Then invalid input raises `pydantic.ValidationError`, which
+`except pydantic.v1.ValidationError` does not catch, and the v1 method names (`.dict()`,
+`.json()`, `.parse_obj()`, `.copy()`) warn.
+
+- Detect: `except pydantic.v1.ValidationError`, or `ValidationError` imported from `pydantic.v1`,
+  around SDK calls; `isinstance(..., pydantic.v1.BaseModel)` on SDK objects; subclasses of SDK
+  models.
+- Edit: with pydantic 2 installed, catch `(pydantic.ValidationError, pydantic.v1.ValidationError)`,
+  which works in 3.x and in 4.0. Keep `.dict()` and `.json()` in 3.x, and leave the rest for the
+  4.0 upgrade. The scan does not report D3: check these by hand.
 
 ## Bug fixes that change results
 

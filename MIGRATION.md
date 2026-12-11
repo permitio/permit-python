@@ -18,7 +18,7 @@ which can do the upgrade for you with an AI agent: see
 - [API](#api): A1-A7
 - [Wire behaviour](#wire-behaviour): W1-W6
 - [Typing](#typing): T1-T3
-- [Deprecations (to be removed in 4.0)](#deprecations-to-be-removed-in-40): D1-D2
+- [Deprecations (to be removed in 4.0)](#deprecations-to-be-removed-in-40): D1-D3
 - [Other fixes you may notice](#other-fixes-you-may-notice)
 - [Staying on 2.x for now](#staying-on-2x-for-now)
 - [Migrate with an AI agent](#migrate-with-an-ai-agent)
@@ -497,8 +497,9 @@ plugins = pydantic.mypy, pydantic.v1.mypy
 
 ## Deprecations (to be removed in 4.0)
 
-permit 4.0 is a future major release, and it will remove both of these. Both still work in 3.x
-and warn with a `DeprecationWarning` that says what to use instead.
+permit 4.0 is a future major release. It removes D1 and D2, which still work in 3.x and warn
+with a `DeprecationWarning` that says what to use instead. D3 is a change 4.0 makes that 3.x
+cannot warn about.
 
 ### D1. pydantic 1 support is deprecated
 
@@ -508,9 +509,9 @@ and warn with a `DeprecationWarning` that says what to use instead.
   errors fails on `import permit` until it adds a filter.
 - **What to do:** upgrade to pydantic 2. The SDK's models then come from `pydantic.v1`, so their
   methods stay the same, but invalid input raises `pydantic.v1.ValidationError` rather than
-  `pydantic.ValidationError`. Catching `pydantic.v1.ValidationError` works under both majors.
-  Until you upgrade, the filter `ignore:Support for pydantic 1:DeprecationWarning` silences the
-  warning.
+  `pydantic.ValidationError`. Catching `pydantic.v1.ValidationError` works under both majors in
+  3.x, but not in 4.0 (see D3). Until you upgrade, the filter
+  `ignore:Support for pydantic 1:DeprecationWarning` silences the warning.
 
 ### D2. The flat permit.api methods are deprecated
 
@@ -552,6 +553,26 @@ and warn with a `DeprecationWarning` that says what to use instead.
 + user = await permit.api.users.get("user-1")
 + await permit.api.users.assign_role({"user": "user-1", "role": "editor", "tenant": "default"})
 ```
+
+### D3. In 4.0, the SDK's models become pydantic 2 models
+
+- **What changes:** in 3.x the SDK's models are pydantic v1 models: with pydantic 2 installed,
+  they come from `pydantic.v1`. permit 4.0 requires pydantic 2 and makes them pydantic 2
+  models. 3.x cannot warn about this, because the models it returns are still v1 models.
+- **Who is affected:** code that catches `pydantic.v1.ValidationError` around SDK calls, calls
+  the v1 model methods (`.dict()`, `.json()`, `.parse_obj()`, `.copy()`), checks
+  `isinstance(obj, pydantic.v1.BaseModel)`, or subclasses an SDK model.
+- **What 4.0 changes for that code:**
+  - Invalid input raises `pydantic.ValidationError`, which `except pydantic.v1.ValidationError`
+    does not catch.
+  - The v1 method names still work, but pydantic warns with `PydanticDeprecatedSince20`, a
+    `DeprecationWarning`. The pydantic 2 names are `.model_dump()`, `.model_dump_json()`,
+    `.model_validate()` and `.model_copy()`.
+  - SDK models are not instances of `pydantic.v1.BaseModel`, and subclasses need pydantic 2
+    syntax, such as `model_config` instead of `class Config`.
+- **What to do now:** with pydantic 2 installed, catch
+  `(pydantic.ValidationError, pydantic.v1.ValidationError)`, which works in 3.x and in 4.0.
+  Keep calling `.dict()` and `.json()` in 3.x: v1 models don't have the pydantic 2 names.
 
 ### Surfacing and silencing the warnings
 

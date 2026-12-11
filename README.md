@@ -660,7 +660,8 @@ calls into the SDK against its type annotations. No pydantic mypy plugin is need
 
 - The SDK's models are pydantic v1 models under both pydantic majors (with pydantic 2
   installed they come from `pydantic.v1`), and type checkers see them that way: use
-  `.dict()` and `.json()` on them, not `.model_dump()`.
+  `.dict()` and `.json()` on them, not `.model_dump()`. permit 4.0 makes them pydantic 2
+  models (see [Deprecations](#deprecations)).
 - Methods that take a model also accept an equivalent dict, such as
   `permit.api.users.create({"key": "user"})`, and bulk methods take a list of either.
   The dict is still validated at runtime.
@@ -754,7 +755,8 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 ## Deprecations
 
 A future major release, permit 4.0, will remove the following. They still work in 3.x, and
-each one but the old model names issues a `DeprecationWarning` that says what to do instead.
+each one but the old model names and the pydantic v1 models issues a `DeprecationWarning`
+that says what to do instead.
 Once 4.0.0 is released, the last 3.x minor version gets security fixes for 12 months after
 4.0.0's release date, as the
 [security policy](https://github.com/permitio/permit-python/blob/main/SECURITY.md#supported-versions)
@@ -763,8 +765,9 @@ says.
 - **pydantic 1 support.** On pydantic 1, `import permit` warns once. Upgrade to pydantic 2.
   The SDK's models then come from `pydantic.v1`, so their methods stay the same, but
   invalid input raises `pydantic.v1.ValidationError` rather than `pydantic.ValidationError`.
-  Catching `pydantic.v1.ValidationError` works under both majors. Until you upgrade, the
-  warning filter `ignore:Support for pydantic 1:DeprecationWarning` silences the import warning.
+  Catching `pydantic.v1.ValidationError` works under both majors in 3.x, but not in 4.0 (see
+  the pydantic v1 models below). Until you upgrade, the warning filter
+  `ignore:Support for pydantic 1:DeprecationWarning` silences the import warning.
 - **The flat methods on `permit.api`**, such as `permit.api.get_user()`. Use the grouped
   APIs instead, such as `permit.api.users.get()`. Each flat method's warning names its
   replacement.
@@ -806,6 +809,12 @@ says.
   it was; the schema replaced it with `PaginatedResultAccessRequestList`, whose items are
   `AccessRequestList`. Import the new names instead. permit issues no warning for the old
   names.
+- **pydantic v1 models.** permit 4.0 makes the SDK's models pydantic 2 models, and 3.x cannot
+  warn about it. Invalid input then raises `pydantic.ValidationError`, which
+  `except pydantic.v1.ValidationError` does not catch, and the v1 method names such as
+  `.dict()` warn: use `.model_dump()` there. With pydantic 2 installed, catching
+  `(pydantic.ValidationError, pydantic.v1.ValidationError)` works in 3.x and in 4.0. See D3 in
+  [MIGRATION.md](https://github.com/permitio/permit-python/blob/main/MIGRATION.md#d3-in-40-the-sdks-models-become-pydantic-2-models).
 
 By default, Python shows these warnings only when the code that triggers them is in
 `__main__`, such as the script you run. pytest shows them in its warnings summary. To see
