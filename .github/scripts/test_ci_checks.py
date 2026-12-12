@@ -12,7 +12,8 @@ The CI job, the job-list check and the local actions' shellcheck are bash in a w
 block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` step,
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
-On a Dependabot pull request the `pytest` job runs the offline tests only. A push to a PR
+On a Dependabot pull request the `pytest` job runs the offline tests only, and a test that
+hangs gets its stack printed before any job that runs the SDK's tests times out. A push to a PR
 cancels its older runs, and only the CI job and the cleanup steps call always(). The last
 tests read every workflow: each Slack post must fail its job when Slack rejects it, and the
 workflows, the local actions and dependabot.yml must read no secret but those
@@ -30,6 +31,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -944,6 +946,35 @@ def test_each_pytest_step_that_needs_a_key_or_the_pdp_runs_only_with_the_e2e_tes
             assert WITH_E2E in condition, step["name"]
             gated.append(step["name"])
     assert len(gated) == 9, gated
+
+
+def sdk_suite_jobs(workflow: dict[str, Any]) -> dict[str, int]:
+    """Each job with a step that runs pytest with pyproject.toml's config, and its timeout.
+
+    The skills' and the CI scripts' tests name their own pytest.ini.
+    """
+    timeouts: dict[str, int] = {}
+    for name, job in workflow["jobs"].items():
+        runs = [str(step.get("run", "")) for step in job.get("steps", [])]
+        if any("pytest" in run and "pytest.ini" not in run for run in runs):
+            timeouts[name] = job["timeout-minutes"]
+    return timeouts
+
+
+def test_a_test_that_hangs_is_named_before_its_job_times_out(workflow: dict[str, Any]) -> None:
+    """Once a test has run for faulthandler_timeout, pytest prints every thread's stack.
+
+    That has to come before the job's timeout cancels the run, which names no test.
+    """
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        settings: dict[str, Any] = tomllib.load(file)["tool"]["pytest"]
+    timeout = settings.get("faulthandler_timeout")
+    jobs = sdk_suite_jobs(workflow)
+
+    assert set(jobs) == {"pytest", UNPINNED_PDP_JOB, "api-coverage", "compatibility"}
+    assert isinstance(timeout, int | float), "set faulthandler_timeout in [tool.pytest]"
+    for job, minutes in jobs.items():
+        assert 0 < timeout < minutes * 60, job
 
 
 def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(

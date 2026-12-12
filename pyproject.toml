@@ -228,6 +228,9 @@ markers = [
 strict = true
 # Any warning fails the test that raised it.
 filterwarnings = ["error"]
+# A test that runs longer than this, in seconds, gets the stack of every thread printed, so
+# that a test that hangs is named in the log before the job's timeout cancels the run.
+faulthandler_timeout = 120
 
 # test.yml's `pytest` and e2e-unpinned-pdp jobs run the SDK's tests under `coverage run`, and
 # its `Coverage report` job combines their data into the job summary

@@ -16,6 +16,7 @@ from functools import wraps
 from types import FrameType, FunctionType
 from typing import (
     Any,
+    Generic,
     NamedTuple,
     TypeGuard,
     TypeVar,
@@ -193,13 +194,65 @@ background loop.
 class _Raised(NamedTuple):
     """The exception a blocking call's coroutine raised, carried to the caller as a result.
 
-    `asyncio.run_coroutine_threadsafe` copies an exception into the caller's future through
-    asyncio's own conversion, which on Python 3.11 and 3.12 replaces a `TimeoutError` with a
-    new one that has neither its traceback nor its cause. As a result it is not converted, so
-    the caller raises the exception the coroutine raised.
+    The caller raises it once it has dropped its own references to it, outside any `except`
+    block: the exception's traceback then holds no reference cycle, and it gets no other
+    exception as its context.
     """
 
     error: Exception
+
+
+class _Call(Generic[T]):
+    """A blocking call: its coroutine, on its way to the loop's thread, and its future.
+
+    The coroutine belongs to whichever thread claims it first. The loop's thread claims it to
+    start it. The calling thread claims it when it gives up on the call, which a
+    KeyboardInterrupt can make it do at any point, even while it queues the call. So the
+    calling thread closes the coroutine only when the loop has not started it and never will;
+    otherwise it cancels the coroutine's task, and the coroutine gets a CancelledError on the
+    loop's thread, where it runs.
+    """
+
+    def __init__(self, coroutine: Coroutine[Any, Any, T]) -> None:
+        self.coroutine = coroutine
+        self.future: concurrent.futures.Future[T | _Raised] = concurrent.futures.Future()
+        self._claimed = threading.Lock()
+
+    def claim(self) -> bool:
+        """Claim the coroutine; True for the first thread that asks, False for the other."""
+        return self._claimed.acquire(blocking=False)
+
+    def follow(self, task: "asyncio.Task[T | _Raised]") -> None:
+        """Link the future to `task`, which runs the coroutine. Called on the loop's thread.
+
+        The task's outcome becomes the future's, as it is. Cancelling the future cancels the
+        task, on the loop's thread.
+        """
+        loop = task.get_loop()
+
+        def cancel_task(future: concurrent.futures.Future[T | _Raised]) -> None:
+            if future.cancelled():
+                loop.call_soon_threadsafe(task.cancel)
+
+        task.add_done_callback(self._finish)
+        self.future.add_done_callback(cancel_task)
+
+    def _finish(self, task: "asyncio.Task[T | _Raised]") -> None:
+        if task.cancelled():
+            self.future.cancel()
+        elif self.future.set_running_or_notify_cancel():
+            error = task.exception()
+            if error is None:
+                self.future.set_result(task.result())
+            else:
+                self.future.set_exception(error)
+
+    def give_up(self) -> None:
+        """Stop the call, for a caller that no longer waits for it; a no-op once it is done."""
+        if self.claim():
+            self.coroutine.close()
+        else:
+            self.future.cancel()
 
 
 class _LoopThread:
@@ -265,26 +318,20 @@ class _LoopThread:
             # coroutine's objects until the cyclic garbage collector runs.
             del task
 
-    def submit(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T | _Raised]:
-        """Start `coroutine` on the loop, for a blocking call.
+    def submit(self, call: _Call[Any]) -> None:
+        """Queue `call` to start on the loop as a tracked task, unless its caller gives up first.
 
         Args:
-            coroutine: The coroutine to run.
-
-        Returns:
-            The future of the coroutine's result, or of the exception it raised, as a
-                `_Raised`.
+            call: The blocking call to start.
 
         Raises:
-            RuntimeError: If the loop is closed. `coroutine` is closed, never started.
+            RuntimeError: If the loop is closed.
         """
-        tracked = self._track(coroutine)
-        try:
-            return asyncio.run_coroutine_threadsafe(tracked, self.loop)
-        except BaseException:
-            tracked.close()
-            coroutine.close()
-            raise
+        self.loop.call_soon_threadsafe(self._start, call)
+
+    def _start(self, call: _Call[T]) -> None:
+        if call.claim():
+            call.follow(self.loop.create_task(self._track(call.coroutine)))
 
     async def drain(self, *, cancel: bool) -> None:
         """Wait until no tracked task is left, cancelling each one first when `cancel` is True."""
@@ -298,9 +345,6 @@ class _LoopThread:
     async def _drain_and_close(
         self, close_sessions: CloseSessions | None, *, cancel_calls: bool
     ) -> None:
-        # The sessions' close() may await the client's own converted methods, which must hand
-        # back their coroutines rather than block, as they do in any blocking call's coroutine.
-        _in_blocking_call.set(True)
         await self.drain(cancel=cancel_calls)
         if close_sessions is not None:
             await close_sessions()
@@ -402,31 +446,30 @@ class _BackgroundLoop:
             PermitConnectionError: If the client was closed as the interpreter exits, which
                 cancels the calls still in flight.
         """
-        future: concurrent.futures.Future[T | _Raised] | None = None
+        call: _Call[T] | None = None
         loop_thread: _LoopThread | None = None
         try:
+            call = _Call(coroutine)
             with self._lock:
                 loop_thread = self._thread_for_call()
-                future = loop_thread.submit(coroutine)
-            outcome = future.result()
+                loop_thread.submit(call)
+            outcome = call.future.result()
         except concurrent.futures.CancelledError:
             if loop_thread is None or not loop_thread.calls_cancelled:
                 raise
             outcome = _Raised(_cancelled_at_exit())
-        except BaseException:
-            if future is None:
-                coroutine.close()
-            raise
         finally:
-            if future is not None:
-                # A no-op once the call is done. When waiting was interrupted, such as by
-                # KeyboardInterrupt, it cancels the call, as asyncio.run() would.
-                future.cancel()
+            # When queuing or waiting was interrupted, such as by KeyboardInterrupt, this stops
+            # the call, as asyncio.run() would. A no-op once the call is done.
+            if call is None:
+                coroutine.close()
+            else:
+                call.give_up()
         if not isinstance(outcome, _Raised):
             return outcome
         error = outcome.error
         # The error's traceback will hold this frame: drop what would lead back to the error.
-        del outcome, future
+        del outcome, call
         try:
             raise error
         finally:

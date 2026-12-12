@@ -174,6 +174,11 @@ uv run pytest -m "not e2e"
 Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`). The
 migration skill's and the CI scripts' tests do the same with their own configs.
 
+A test that runs longer than 120 seconds gets the stack of every thread printed
+(`faulthandler_timeout` in `[tool.pytest]`); the test goes on running. A test that hangs is
+then named in the log before the CI job's timeout cancels the run. `test_ci_checks.py` keeps
+the setting below the timeout of every job that runs these tests.
+
 ### Skipped tests
 
 A skipped test is a test that did not run, so CI fails a run that skipped one without a

@@ -11,6 +11,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import gc
+import inspect
 import os
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from uuid import uuid4
 
 import pytest
@@ -665,9 +666,11 @@ def test_an_api_object_outliving_its_client_keeps_working() -> None:
 def test_a_client_never_closed_stops_its_thread_and_closes_its_connection_without_a_warning(
     server: KeepAliveServer, *, in_a_cycle: bool
 ) -> None:
-    """A client in a reference cycle, as an exception it raised can hold it, is freed by gc.
+    """A client never closed stops its thread and closes its connection once it is freed.
 
-    The client's sessions must not be collected with it while they are open, or aiohttp
+    That holds whether the client is simply unreferenced or left in a reference cycle, as an
+    exception it raised can hold it, which only gc frees. Either way no warning is issued:
+    the client's sessions must not be collected with it while they are open, or aiohttp
     reports them unclosed.
     """
     with warnings.catch_warnings(record=True) as caught:
@@ -846,15 +849,22 @@ def waits_for_the_result(frame) -> bool:
     return False
 
 
+def give_up(reason: str) -> None:
+    # Ends the process now, so the test fails with the reason rather than at its timeout.
+    print("interrupt() gave up:", reason, file=sys.stderr, flush=True)
+    os._exit(1)
+
+
 def interrupt() -> None:
-    started.wait(10)
+    if not started.wait(10):
+        give_up("the call's coroutine did not start within 10 s")
     # The loop thread can start the coroutine while the main thread is still submitting it,
     # before it waits.
     main_thread = threading.main_thread().ident
     deadline = time.monotonic() + 10
     while not waits_for_the_result(sys._current_frames().get(main_thread)):
         if time.monotonic() > deadline:
-            return
+            give_up("the main thread did not wait in Future.result() within 10 s")
         time.sleep(0.001)
     # Python acts on a SIGINT in the main thread's bytecode, or when it interrupts a blocking
     # wait. One that arrives after the main thread's last check, but before it blocks, is
@@ -863,6 +873,7 @@ def interrupt() -> None:
         os.kill(os.getpid(), signal.SIGINT)
         if interrupted.wait(1):
             return
+    give_up("the main thread handled none of 10 SIGINTs, sent 1 s apart")
 
 
 def on_sigint(signum, frame) -> None:
@@ -1069,6 +1080,169 @@ def test_a_call_whose_coroutine_raises_cancelled_error_raises_it_as_it_is(probe:
 
     with pytest.raises(concurrent.futures.CancelledError):
         blocking(canceller.cancel_itself)
+
+
+# --- Ctrl+C as a blocking call is queued, before the caller waits for it ------------------
+
+
+async def running_loop() -> asyncio.AbstractEventLoop:
+    return asyncio.get_running_loop()
+
+
+class CallRecord:
+    """The coroutine of a blocking call, and what it went through on which thread."""
+
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.suspended = threading.Event()
+        self.release = threading.Event()
+        self.finished = threading.Event()
+        self.raised: list[str] = []
+        self.cleanup_thread = ""
+
+    async def wait(self, *, hold_the_loop: bool) -> None:
+        """Wait a minute, holding the loop thread until `release` first if `hold_the_loop`."""
+        self.started.set()
+        try:
+            if hold_the_loop:
+                self.release.wait(5)
+            # Runs once this step has ended, with the coroutine waiting in the sleep.
+            asyncio.get_running_loop().call_soon(self.suspended.set)
+            await asyncio.sleep(60)
+        except BaseException as error:
+            self.raised.append(type(error).__name__)
+            raise
+        finally:
+            self.cleanup_thread = threading.current_thread().name
+            self.finished.set()
+
+
+def interrupt_the_queuing(
+    monkeypatch: pytest.MonkeyPatch,
+    loop: asyncio.AbstractEventLoop,
+    *,
+    queued: bool,
+    then: Callable[[], object] = lambda: None,
+) -> None:
+    """Make the next ``call_soon_threadsafe()`` on `loop` raise KeyboardInterrupt.
+
+    With `queued`, it raises once it has queued the callback and `then()` has returned, as when
+    Ctrl+C runs the signal handler during its write to the loop's self-pipe. Without, it raises
+    before it queues anything.
+    """
+    queue = loop.call_soon_threadsafe
+
+    def queue_then_interrupt(
+        callback: Callable[..., object], *args: object, context: contextvars.Context | None = None
+    ) -> asyncio.Handle:
+        monkeypatch.undo()
+        if queued:
+            queue(callback, *args, context=context)
+            then()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", queue_then_interrupt)
+
+
+@pytest.mark.parametrize("hold_the_loop", [False, True], ids=["suspended", "executing"])
+def test_ctrl_c_after_the_loop_started_the_call_cancels_it_on_the_loop_thread(
+    monkeypatch: pytest.MonkeyPatch, *, hold_the_loop: bool
+) -> None:
+    """The coroutine gets CancelledError where it runs, not GeneratorExit from the caller.
+
+    The caller is interrupted while the coroutine waits in an await (`suspended`), or while
+    the loop thread runs it (`executing`).
+    """
+    background_loop = _BackgroundLoop()
+    loop = background_loop.run(running_loop())
+    record = CallRecord()
+    coroutine = record.wait(hold_the_loop=hold_the_loop)
+    started = record.started if hold_the_loop else record.suspended
+    interrupt_the_queuing(monkeypatch, loop, queued=True, then=lambda: started.wait(5))
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            background_loop.run(coroutine)
+    finally:
+        record.release.set()
+
+    assert record.finished.wait(5)
+    background_loop.close()
+    assert record.raised == ["CancelledError"]
+    assert record.cleanup_thread == LOOP_THREAD_NAME
+    assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
+
+
+def interrupt_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next wait for a future's result raise KeyboardInterrupt, as Ctrl+C can."""
+
+    def interrupt(*_args: object, **_kwargs: object) -> NoReturn:
+        monkeypatch.undo()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Future, "result", interrupt)
+
+
+def interrupt_the_making_of_a_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the next blocking call raise KeyboardInterrupt as it is made, as Ctrl+C can.
+
+    It comes before anything but the caller refers to the call's coroutine.
+    """
+
+    def interrupt(*_args: object) -> NoReturn:
+        monkeypatch.undo()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("permit.utils.sync._Call.__init__", interrupt)
+
+
+def test_ctrl_c_as_the_call_is_made_closes_its_coroutine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The coroutine never runs: it is closed, so it is not reported as never awaited."""
+    background_loop = _BackgroundLoop()
+    loop = background_loop.run(running_loop())
+    coroutine = running_loop()
+    interrupt_the_making_of_a_call(monkeypatch)
+
+    with pytest.raises(KeyboardInterrupt):
+        background_loop.run(coroutine)
+
+    assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
+    assert background_loop.run(running_loop()) is loop
+    background_loop.close()
+
+
+@pytest.mark.parametrize("when", ["before-queued", "queued", "waiting"])
+def test_ctrl_c_before_the_loop_starts_the_call_closes_its_coroutine_unstarted(
+    monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """The coroutine never runs: it is closed, so it is not reported as never awaited.
+
+    The caller is interrupted as it queues the call (before or after the call is in the
+    loop's queue), or as it starts waiting for it.
+    """
+    background_loop = _BackgroundLoop()
+    loop = background_loop.run(running_loop())
+    # Keeps the loop from starting the call until the caller has been interrupted.
+    busy = threading.Event()
+    loop.call_soon_threadsafe(busy.wait, 5)
+    record = CallRecord()
+    coroutine = record.wait(hold_the_loop=False)
+    if when == "waiting":
+        interrupt_the_wait(monkeypatch)
+    else:
+        interrupt_the_queuing(monkeypatch, loop, queued=when == "queued")
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            background_loop.run(coroutine)
+    finally:
+        busy.set()
+
+    # Queued after the interrupted call, so it returns once the loop has dealt with that one.
+    assert background_loop.run(running_loop()) is loop
+    background_loop.close()
+    assert not record.started.is_set()
+    assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
 
 
 def test_a_session_close_handed_to_the_loop_as_it_stops_still_closes_the_session(
