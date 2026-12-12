@@ -30,6 +30,8 @@ from permit.utils.pydantic_version import PYDANTIC_VERSION
 
 if TYPE_CHECKING:
     # The v1 API is what runs under either pydantic major, so type-check against it.
+    from pydantic.types import SecretBytes as Pydantic2SecretBytes
+    from pydantic.types import SecretStr as Pydantic2SecretStr
     from pydantic.v1 import BaseModel
     from pydantic.v1.color import Color
     from pydantic.v1.networks import AnyUrl, NameEmail
@@ -40,6 +42,9 @@ elif PYDANTIC_VERSION < (2, 0):
     from pydantic.networks import AnyUrl, NameEmail
     from pydantic.types import SecretBytes, SecretStr
 else:
+    # A caller's own secrets are pydantic 2's classes, not the v1 ones the SDK's models use.
+    from pydantic.types import SecretBytes as Pydantic2SecretBytes
+    from pydantic.types import SecretStr as Pydantic2SecretStr
     from pydantic.v1 import BaseModel
     from pydantic.v1.color import Color
     from pydantic.v1.networks import AnyUrl, NameEmail
@@ -98,6 +103,14 @@ def decimal_encoder(dec_value: Decimal) -> int | float:
     return float(dec_value)
 
 
+def _masked_secret(secret: "Pydantic2SecretBytes | Pydantic2SecretStr") -> str:
+    """A pydantic 2 secret as str() gives a pydantic.v1 one: ten asterisks, or "" when empty.
+
+    pydantic 2's own str() gives "b'**********'" for a SecretBytes.
+    """
+    return "**********" if secret.get_secret_value() else ""
+
+
 # Public alias; runtime object kept identical (a `typing` generic, not a builtin one).
 IncEx = Union[Set[int], Set[str], Dict[int, Any], Dict[str, Any]]  # noqa: UP006, UP007
 ENCODERS_BY_TYPE: dict[type[Any], Callable[[Any], Any]] = {
@@ -127,6 +140,10 @@ ENCODERS_BY_TYPE: dict[type[Any], Callable[[Any], Any]] = {
     UUID: str,
     AnyUrl: str,
 }
+# Without these, the encoder would send a pydantic 2 secret's fields, its value among them.
+if PYDANTIC_VERSION >= (2, 0):
+    ENCODERS_BY_TYPE[Pydantic2SecretBytes] = _masked_secret
+    ENCODERS_BY_TYPE[Pydantic2SecretStr] = _masked_secret
 
 
 def generate_encoders_by_class_tuples(
