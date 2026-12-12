@@ -13,11 +13,13 @@ import contextvars
 import gc
 import inspect
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import types
 import warnings
 import weakref
 from collections.abc import Callable, Iterator
@@ -25,22 +27,32 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, TypeVar
 from uuid import uuid4
 
 import pytest
+from loguru import logger
 from pytest_httpserver import HTTPServer
 
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError, PermitConnectionError
 from permit.sync import Permit as SyncPermit
 from permit.utils.http_sessions import LoopSessions
-from permit.utils.sync import SyncClass, _background_loop_of, _BackgroundLoop, _LoopThread
+from permit.utils.sdk_logger import sdk_logger
+from permit.utils.sync import (
+    _FAST_RESTARTS,
+    _RESTART_DELAY,
+    SyncClass,
+    _background_loop_of,
+    _BackgroundLoop,
+    _LoopThread,
+)
 from tests.keepalive_server import KeepAliveServer
-from tests.utils import FACTS, offline_config
+from tests.utils import FACTS, SdkRecord, offline_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LOOP_THREAD_NAME = "permit-sync-loop"
+E = TypeVar("E", bound=BaseException)
 
 
 @pytest.fixture
@@ -1065,6 +1077,47 @@ def test_a_call_the_exit_hook_cancels_raises_permit_connection_error() -> None:
     assert (error.__cause__, error.__context__) == (None, None)
 
 
+class StartedMeanwhile(weakref.WeakSet[_BackgroundLoop]):
+    """The running loops, one more of which is started as the exit hook goes through them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.start: Callable[[], object] = lambda: None
+
+    def __iter__(self) -> Iterator[_BackgroundLoop]:
+        start, self.start = self.start, lambda: None
+        for running in super().__iter__():
+            yield running
+            # As another thread can, such as a daemon thread making a call meanwhile.
+            start()
+
+
+def test_the_exit_hook_closes_the_running_clients_when_another_thread_starts_one_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before Python 3.14, going through a WeakSet raises if another thread adds to it.
+
+    The exit hook then closed no client, and Python printed the RuntimeError at exit. The
+    client started meanwhile may be closed too, or not, as its thread is a daemon one.
+    """
+    running = StartedMeanwhile()
+    monkeypatch.setattr("permit.utils.sync._running_loops", running)
+    clients = [_BackgroundLoop(), _BackgroundLoop()]
+    probes = [Probe(), Probe()]
+    for client, probe in zip(clients, probes, strict=True):
+        client.bind(probe)
+    thread = call_within(probes[0].thread)
+    started_meanwhile: list[object] = []
+    running.start = lambda: started_meanwhile.append(call_within(probes[1].thread))
+
+    sys.modules["permit.utils.sync"]._close_running_loops()
+
+    assert len(started_meanwhile) == 1
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    call_within(clients[1].close)
+
+
 def test_a_call_whose_coroutine_raises_cancelled_error_raises_it_as_it_is(probe: Probe) -> None:
     """Only a cancellation by a close that cancels the calls becomes a PermitConnectionError."""
 
@@ -1123,12 +1176,13 @@ def interrupt_the_queuing(
     *,
     queued: bool,
     then: Callable[[], object] = lambda: None,
+    error: type[BaseException] = KeyboardInterrupt,
 ) -> None:
-    """Make the next ``call_soon_threadsafe()`` on `loop` raise KeyboardInterrupt.
+    """Make the next ``call_soon_threadsafe()`` on `loop` raise `error`.
 
     With `queued`, it raises once it has queued the callback and `then()` has returned, as when
     Ctrl+C runs the signal handler during its write to the loop's self-pipe. Without, it raises
-    before it queues anything.
+    before it queues anything, as Ctrl+C, or a closed loop, can.
     """
     queue = loop.call_soon_threadsafe
 
@@ -1139,7 +1193,7 @@ def interrupt_the_queuing(
         if queued:
             queue(callback, *args, context=context)
             then()
-        raise KeyboardInterrupt
+        raise error
 
     monkeypatch.setattr(loop, "call_soon_threadsafe", queue_then_interrupt)
 
@@ -1167,7 +1221,7 @@ def test_ctrl_c_after_the_loop_started_the_call_cancels_it_on_the_loop_thread(
         record.release.set()
 
     assert record.finished.wait(5)
-    background_loop.close()
+    call_within(background_loop.close)
     assert record.raised == ["CancelledError"]
     assert record.cleanup_thread == LOOP_THREAD_NAME
     assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
@@ -1239,10 +1293,1262 @@ def test_ctrl_c_before_the_loop_starts_the_call_closes_its_coroutine_unstarted(
         busy.set()
 
     # Queued after the interrupted call, so it returns once the loop has dealt with that one.
-    assert background_loop.run(running_loop()) is loop
-    background_loop.close()
+    assert call_within(lambda: background_loop.run(running_loop())) is loop
+    call_within(background_loop.close)
     assert not record.started.is_set()
     assert inspect.getcoroutinestate(coroutine) == inspect.CORO_CLOSED
+
+
+def test_the_loop_keeps_no_call_it_has_finished_or_that_its_caller_gave_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It keeps the calls it has not finished, to fail them if it fails; it lets go of the rest.
+
+    One call's caller gives up on it, by Ctrl+C, before the loop starts it; another completes.
+    """
+    background_loop = _BackgroundLoop()
+    loop = background_loop.run(running_loop())
+    loop_thread = background_loop._thread
+    assert loop_thread is not None
+    busy = threading.Event()
+    loop.call_soon_threadsafe(busy.wait, 5)
+    interrupt_the_wait(monkeypatch)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            background_loop.run(running_loop())
+    finally:
+        busy.set()
+
+    assert background_loop.run(running_loop()) is loop
+    assert loop_thread._calls == set()
+    background_loop.close()
+
+
+# --- a blocking call whose coroutine raises SystemExit or KeyboardInterrupt ---------------
+
+
+def errors(records: list[SdkRecord]) -> list[str]:
+    """The messages of the ERROR records in `records`."""
+    return [record.message for record in records if record.level == "ERROR"]
+
+
+class Exiter(metaclass=SyncClass):
+    async def exit(self) -> None:
+        await asyncio.sleep(0)
+        sys.exit(3)
+
+    async def interrupt(self) -> None:
+        await asyncio.sleep(0)
+        raise KeyboardInterrupt
+
+
+EXIT_LOGGED = "A task or callback left running on the event loop of a Permit sync client raised"
+
+
+def in_another_thread(function: Callable[[], object]) -> Future[object]:
+    """Make a blocking call in a daemon thread; the future gets what it returns or raises."""
+    outcome: Future[object] = Future()
+
+    def call() -> None:
+        try:
+            outcome.set_result(function())
+        except BaseException as error:
+            outcome.set_exception(error)
+
+    threading.Thread(target=call, daemon=True).start()
+    return outcome
+
+
+def result_of(outcome: Future[object], timeout: float = 5.0) -> object:
+    """What the call behind `outcome` returns, failing the test if it raises or hangs.
+
+    What the call raises is not raised here: pytest takes a KeyboardInterrupt for Ctrl+C and
+    ends the session, instead of failing the test.
+    """
+    error = outcome.exception(timeout)
+    if error is None:
+        return outcome.result()
+    message = f"the call raised {error!r}"
+    raise AssertionError(message) from error
+
+
+def exception_of(outcome: Future[object], expected: type[E], timeout: float = 5.0) -> E:
+    """What the call behind `outcome` raises, failing the test unless it is an `expected`.
+
+    The test also fails if the call hangs. As in `result_of`, nothing the call raises is
+    raised here.
+    """
+    error = outcome.exception(timeout)
+    if isinstance(error, expected):
+        return error
+    message = f"the call did not raise {expected.__name__}: {error!r}"
+    raise AssertionError(message) from error
+
+
+def call_within(function: Callable[[], object], timeout: float = 5.0) -> object:
+    """Make a blocking call in another thread, failing instead of waiting forever if it hangs.
+
+    Returns:
+        What the call returns. If it raises, the test fails.
+    """
+    return result_of(in_another_thread(function), timeout)
+
+
+def exception_within(function: Callable[[], object], expected: type[E], timeout: float = 5.0) -> E:
+    """Make a blocking call in another thread that must raise an `expected` within `timeout`.
+
+    Returns:
+        What the call raises.
+    """
+    return exception_of(in_another_thread(function), expected, timeout)
+
+
+@pytest.mark.parametrize(
+    ("method", "raised"),
+    [("exit", SystemExit), ("interrupt", KeyboardInterrupt)],
+    ids=["SystemExit", "KeyboardInterrupt"],
+)
+def test_a_call_whose_coroutine_exits_raises_it_and_keeps_the_client_usable(
+    sdk_records: list[SdkRecord], method: str, raised: type[BaseException]
+) -> None:
+    """The caller gets what the coroutine raised, and the loop thread goes on serving calls.
+
+    asyncio raises SystemExit and KeyboardInterrupt out of the event loop. Before, that ended
+    the loop thread, so the call waited forever and every later call, and close(), raised
+    RuntimeError('Event loop is closed'). The exit does not stop the loop, so another call in
+    flight carries on, and nothing is logged.
+    """
+    background_loop = _BackgroundLoop()
+    exiter, probe, stray = Exiter(), Probe(), Stray()
+    background_loop.bind(exiter, probe, stray)
+    release = threading.Event()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        thread = call_within(probe.thread)
+        in_flight = in_another_thread(lambda: blocking(lambda: stray.wait_until(release)))
+        assert stray.waiting.wait(5)
+        try:
+            error = exception_within(getattr(exiter, method), raised)
+        finally:
+            release.set()
+        assert result_of(in_flight) == "released"
+        assert call_within(probe.thread) is thread
+        call_within(background_loop.close)
+        gc.collect()
+
+    if raised is SystemExit:
+        assert error.args == (3,)
+    assert isinstance(thread, threading.Thread)
+    assert thread.name == LOOP_THREAD_NAME
+    assert not thread.is_alive()
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+    assert sdk_records == []
+
+
+class Stray(metaclass=SyncClass):
+    """Blocking calls that wait, or that leave a task running on the loop, which raises."""
+
+    def __init__(self) -> None:
+        self.waiting = threading.Event()
+        self.seen: list[str] = []
+        self.left: list[asyncio.Task[None]] = []
+
+    async def wait(self) -> None:
+        self.waiting.set()
+        try:
+            await asyncio.sleep(60)
+        except BaseException as error:
+            self.seen.append(f"{type(error).__name__} on {threading.current_thread().name}")
+            raise
+
+    async def wait_until(self, release: threading.Event) -> str:
+        self.waiting.set()
+        await asyncio.to_thread(release.wait, 5)
+        return "released"
+
+    async def leave_a_task_raising(self, error: BaseException) -> None:
+        async def raise_soon() -> None:
+            await asyncio.sleep(0)
+            raise error
+
+        self.left.append(asyncio.get_running_loop().create_task(raise_soon()))
+
+
+@pytest.mark.parametrize(
+    "error", [SystemExit(4), KeyboardInterrupt()], ids=lambda e: type(e).__name__
+)
+def test_a_task_left_running_that_exits_makes_the_calls_in_flight_raise_it_too(
+    sdk_records: list[SdkRecord], error: BaseException
+) -> None:
+    """SystemExit or KeyboardInterrupt from any task on the loop makes asyncio stop it.
+
+    Each call in flight raises at once an exception of the same type, of its own, caused by
+    it, as asyncio.run() would raise it: `except Exception` does not catch it, and a SystemExit
+    keeps its exit code. The loop runs on. Before, that ended the loop thread: the calls in
+    flight waited forever, and every later call, and close(), raised
+    RuntimeError('Event loop is closed').
+    """
+    background_loop = _BackgroundLoop()
+    strays, probe = [Stray(), Stray()], Probe()
+    background_loop.bind(*strays, probe)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        thread = call_within(probe.thread)
+        in_flight = [in_another_thread(stray.wait) for stray in strays]
+        assert all(stray.waiting.wait(5) for stray in strays)
+
+        call_within(lambda: blocking(lambda: strays[0].leave_a_task_raising(error)))
+
+        raised = [exception_of(call, type(error)) for call in in_flight]
+        assert call_within(probe.thread) is thread
+        call_within(background_loop.close)
+        gc.collect()
+
+    first, second = raised
+    assert first is not second
+    for each in raised:
+        assert each is not error
+        assert each.args == error.args
+        assert each.__cause__ is error
+        assert "left running on the event loop of a Permit sync client" in each.__notes__[0]
+    assert [stray.seen for stray in strays] == [[f"CancelledError on {LOOP_THREAD_NAME}"]] * 2
+    assert strays[0].left[0].exception() is error
+    [message] = errors(sdk_records)
+    assert message.startswith(
+        f"{EXIT_LOGGED} {error!r}, which stopped the loop. Each blocking call in flight raises "
+        "it too. The loop restarts.\nTraceback (most recent call last):\n"
+    )
+    assert ", in raise_soon\n" in message
+    assert message.endswith("".join(traceback.format_exception_only(error)))
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+
+
+def test_a_stop_in_the_loop_iteration_in_which_a_task_exits_still_stops_the_loop(
+    monkeypatch: pytest.MonkeyPatch, sdk_records: list[SdkRecord]
+) -> None:
+    """close() stops the loop even when SystemExit comes right after the stop it asked for.
+
+    The loop forgets a stop once SystemExit leaves it, so restarting it then would run it on
+    forever, and close() would wait for its thread forever.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    stop = loop.stop
+
+    def stop_then_exit() -> None:
+        monkeypatch.undo()
+        stop()
+        raise SystemExit(5)
+
+    monkeypatch.setattr(loop, "stop", stop_then_exit)
+
+    call_within(background_loop.close)
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    [message] = errors(sdk_records)
+    assert message.startswith(
+        f"{EXIT_LOGGED} SystemExit(5), which stopped the loop. No blocking call was in flight. "
+        "The loop was asked to stop, and stops.\nTraceback (most recent call last):\n"
+    )
+
+
+LOGGING_ERROR = "--- Logging error in the Permit SDK ---\n"
+END_OF_LOGGING_ERROR = "--- End of logging error ---\n"
+
+
+def raised_in_flight(stray_exit: SystemExit) -> SystemExit:
+    """What a call in flight raises when a task left running on its loop raises `stray_exit`.
+
+    Also checks that the loop then serves the next call on the same thread, and closes.
+    """
+    background_loop = _BackgroundLoop()
+    stray, probe = Stray(), Probe()
+    background_loop.bind(stray, probe)
+    thread = call_within(probe.thread)
+    in_flight = in_another_thread(stray.wait)
+    assert stray.waiting.wait(5)
+    call_within(lambda: blocking(lambda: stray.leave_a_task_raising(stray_exit)))
+    raised = exception_of(in_flight, SystemExit)
+    assert call_within(probe.thread) is thread
+    call_within(background_loop.close)
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert stray.left[0].exception() is stray_exit
+    return raised
+
+
+def exit_on_errors(_message: object) -> NoReturn:
+    sys.exit(2)
+
+
+def fail_on_errors(_message: object) -> NoReturn:
+    failure = "the sink failed"
+    raise ValueError(failure)
+
+
+@pytest.mark.parametrize(
+    ("sink", "sink_raised"),
+    [(exit_on_errors, "SystemExit: 2"), (fail_on_errors, "ValueError: the sink failed")],
+    ids=["SystemExit", "ValueError"],
+)
+def test_a_log_sink_that_raises_on_the_line_about_an_exit_leaves_the_loop_running(
+    capsys: pytest.CaptureFixture[str],
+    sdk_records: list[SdkRecord],
+    sink: Callable[[object], NoReturn],
+    sink_raised: str,
+) -> None:
+    """A sink that raises as the loop logs an exit, such as one that exits on ERROR records.
+
+    The loop logs on its own thread, outside any call, so no caller can raise what the sink
+    raised: stderr gets it, as loguru reports an error of a sink. The call in flight raises
+    the exit, and the loop runs on. Before, what the sink raised ended the loop thread: the
+    call in flight waited forever, and every later call, and close(), raised
+    RuntimeError('Event loop is closed').
+    """
+    stray_exit = SystemExit(4)
+    sink_id = logger.add(sink, level="ERROR", filter="permit", catch=False)
+    try:
+        raised = raised_in_flight(stray_exit)
+    finally:
+        logger.remove(sink_id)
+
+    assert raised.args == (4,)
+    assert raised.__cause__ is stray_exit
+    [message] = errors(sdk_records)
+    assert message.startswith(f"{EXIT_LOGGED} SystemExit(4), which stopped the loop.")
+    report = capsys.readouterr().err
+    assert report.startswith(f"{LOGGING_ERROR}Traceback (most recent call last):\n")
+    assert "\nSystemExit: 4\n\nDuring handling of the above exception" in report
+    assert report.endswith(f"\n{sink_raised}\n{END_OF_LOGGING_ERROR}")
+
+
+def test_a_line_about_an_exit_that_fails_to_log_is_redacted_on_stderr(
+    capsys: pytest.CaptureFixture[str], sdk_records: list[SdkRecord]
+) -> None:
+    """What logging raised goes to stderr redacted, as a log line is: the exit may hold one."""
+    secret = f"permit_key_{uuid4().hex}"
+    sink_id = logger.add(exit_on_errors, level="ERROR", filter="permit")
+    try:
+        with sdk_logger.redacting(secret):
+            raised = raised_in_flight(SystemExit(f"bad key {secret} for https://user:pw@host/x"))
+    finally:
+        logger.remove(sink_id)
+
+    assert raised.code == f"bad key {secret} for https://user:pw@host/x"
+    [message] = errors(sdk_records)
+    report = capsys.readouterr().err
+    assert "SystemExit: bad key [REDACTED] for https://[REDACTED]@host/x\n" in report
+    assert secret not in report + message
+    assert "user:pw@" not in report + message
+
+
+class Unprintable:
+    """An exit code whose repr() raises, as does its str(), which falls back on repr()."""
+
+    def __repr__(self) -> str:
+        failure = "no repr"
+        raise ValueError(failure)
+
+
+def test_an_exit_with_a_code_repr_cannot_show_still_reaches_the_calls_in_flight(
+    capsys: pytest.CaptureFixture[str], sdk_records: list[SdkRecord]
+) -> None:
+    """The call in flight raises the exit, though its repr() raises.
+
+    The log line, which shows the exit's repr(), cannot be built, so stderr gets the error.
+    Before, that error ended the loop thread; and the note on the caller's exception, which
+    showed that repr() too, raised in the callback that ends the call, so the call waited
+    forever.
+    """
+    code = Unprintable()
+    stray_exit = SystemExit(code)
+
+    raised = raised_in_flight(stray_exit)
+
+    assert raised.args[0] is code
+    assert raised.__cause__ is stray_exit
+    assert errors(sdk_records) == []
+    assert capsys.readouterr().err.endswith(f"\nValueError: no repr\n{END_OF_LOGGING_ERROR}")
+
+
+def test_an_exit_whose_code_was_set_after_it_was_made_keeps_that_code_in_the_calls_in_flight(
+    sdk_records: list[SdkRecord],
+) -> None:
+    """asyncio.run() raises the exit itself, which ends the process with the `code` it has.
+
+    Each call in flight raises a new one with that code too, though its arguments differ.
+    """
+    stray_exit = SystemExit(1)
+    stray_exit.code = 7
+
+    raised = raised_in_flight(stray_exit)
+
+    assert raised.code == 7
+    assert raised.args == (1,)
+    assert raised.__cause__ is stray_exit
+    [message] = errors(sdk_records)
+    assert message.startswith(f"{EXIT_LOGGED} SystemExit(1), which stopped the loop.")
+
+
+def exit_in_a_row(loop: asyncio.AbstractEventLoop, times: int) -> threading.Event:
+    """Make a callback on `loop` raise SystemExit `times` times in a row.
+
+    Returns:
+        An event set as the last one raises.
+    """
+    last = threading.Event()
+
+    def exit_again(left: int) -> None:
+        if left > 1:
+            loop.call_soon(exit_again, left - 1)
+        else:
+            last.set()
+        raise SystemExit(left)
+
+    loop.call_soon_threadsafe(exit_again, times)
+    return last
+
+
+def test_exits_in_a_row_are_logged_in_full_once_then_as_a_count(
+    sdk_records: list[SdkRecord],
+) -> None:
+    """The first exit is logged with its traceback; the ones right after it, as a count.
+
+    So a task or callback that keeps raising does not flood the log.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+
+    assert exit_in_a_row(loop, 8).wait(5)
+    assert call_within(probe.thread) is thread
+    call_within(background_loop.close)
+
+    first, count = errors(sdk_records)
+    assert first.startswith(
+        f"{EXIT_LOGGED} SystemExit(8), which stopped the loop. No blocking call was in flight. "
+        "The loop restarts.\nTraceback (most recent call last):\n"
+    )
+    assert ", in exit_again\n" in first
+    assert count == (
+        f"{EXIT_LOGGED} SystemExit or KeyboardInterrupt 7 more times since the last message "
+        "about it."
+    )
+
+
+def test_a_callback_that_keeps_exiting_slows_down_the_restarts_and_the_log(
+    monkeypatch: pytest.MonkeyPatch, sdk_records: list[SdkRecord]
+) -> None:
+    """After `_FAST_RESTARTS` exits in a row, the loop waits before each restart.
+
+    So the callback does not keep a CPU busy. The log gets a count once per interval at most.
+    """
+    delay = interval = 0.1
+    monkeypatch.setattr("permit.utils.sync._RESTART_DELAY", delay)
+    monkeypatch.setattr("permit.utils.sync._EXIT_LOG_INTERVAL", interval)
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    raises: list[float] = []
+    calm = threading.Event()
+
+    def keep_exiting() -> None:
+        raises.append(time.monotonic())
+        if not calm.is_set():
+            loop.call_soon(keep_exiting)
+        raise SystemExit(1)
+
+    started = time.monotonic()
+    loop.call_soon_threadsafe(keep_exiting)
+    time.sleep(0.5)
+    calm.set()
+    assert call_within(probe.thread) is thread
+    seconds = time.monotonic() - started
+    storm_raises, storm_lines = len(raises), errors(sdk_records)
+    call_within(background_loop.close)
+
+    # Each exit after the first _FAST_RESTARTS + 1 comes after a wait of `delay` at least.
+    assert _FAST_RESTARTS < storm_raises <= _FAST_RESTARTS + 1 + seconds / delay
+    assert storm_lines[0].startswith(f"{EXIT_LOGGED} SystemExit(1), which stopped the loop.")
+    assert 1 < len(storm_lines) <= 1 + seconds / interval
+    count = (
+        f"{re.escape(EXIT_LOGGED)} SystemExit or KeyboardInterrupt (once more|[0-9]+ more times) "
+        "since the last message about it\\."
+    )
+    assert [line for line in storm_lines[1:] if not re.fullmatch(count, line)] == []
+
+
+@pytest.fixture
+def restart_waits() -> Iterator[list[float]]:
+    """The seconds each loop thread waits before a restart, recorded instead of waited.
+
+    Patched apart from the test's `monkeypatch`, which a patched call may undo.
+    """
+    waits: list[float] = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("permit.utils.sync.time", types.SimpleNamespace(sleep=waits.append))
+        yield waits
+
+
+def test_only_the_exits_after_fast_restarts_in_a_row_wait_before_the_restart(
+    restart_waits: list[float],
+) -> None:
+    """The first `_FAST_RESTARTS` exits in a row restart the loop at once, each later one waits.
+
+    A call that completes starts a new count.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+
+    assert exit_in_a_row(loop, _FAST_RESTARTS).wait(5)
+    # Completes once the loop has restarted after the last exit.
+    call_within(probe.thread)
+    at_once = restart_waits[:]
+    assert exit_in_a_row(loop, _FAST_RESTARTS + 2).wait(5)
+    call_within(probe.thread)
+    call_within(background_loop.close)
+
+    assert at_once == []
+    assert restart_waits == [_RESTART_DELAY] * 2
+
+
+def test_a_call_that_an_exit_cancels_does_not_start_a_new_count(
+    restart_waits: list[float],
+) -> None:
+    """So the calls in flight during exits in a row do not keep the loop restarting at once."""
+    background_loop = _BackgroundLoop()
+    stray, probe = Stray(), Probe()
+    background_loop.bind(stray, probe)
+    loop = background_loop.run(running_loop())
+    in_flight = in_another_thread(stray.wait)
+    assert stray.waiting.wait(5)
+
+    assert exit_in_a_row(loop, _FAST_RESTARTS + 1).wait(5)
+    exception_of(in_flight, SystemExit)
+    call_within(probe.thread)
+    call_within(background_loop.close)
+
+    assert restart_waits == [_RESTART_DELAY]
+
+
+def test_an_exit_once_the_loop_was_asked_to_stop_does_not_wait(
+    monkeypatch: pytest.MonkeyPatch, restart_waits: list[float]
+) -> None:
+    """The loop stops instead of restarting, so close() does not wait `_RESTART_DELAY` first."""
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    assert exit_in_a_row(loop, _FAST_RESTARTS).wait(5)
+    stop = loop.stop
+
+    def stop_then_exit() -> None:
+        monkeypatch.undo()
+        stop()
+        raise SystemExit(5)
+
+    monkeypatch.setattr(loop, "stop", stop_then_exit)
+    call_within(background_loop.close)
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert restart_waits == []
+
+
+@pytest.mark.parametrize("interval", [0.1, 60.0], ids=["after an interval", "at close"])
+def test_a_log_sink_that_raises_on_a_count_of_exits_leaves_the_loop_running(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sdk_records: list[SdkRecord],
+    interval: float,
+) -> None:
+    """What the sink raised goes to stderr, as for the full line, and the loop goes on.
+
+    The loop logs a count once an interval is over, or as it stops for good. What the sink
+    raises then is no exit of a task or callback: as one, it would cancel the calls in flight
+    and be logged as an exit; raised as the loop stops for good, it would end its thread.
+    """
+    monkeypatch.setattr("permit.utils.sync._EXIT_LOG_INTERVAL", interval)
+    sink_id = logger.add(exit_on_errors, level="ERROR", filter="permit")
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    try:
+        loop = background_loop.run(running_loop())
+        thread = call_within(probe.thread)
+        assert exit_in_a_row(loop, 3).wait(5)
+        assert call_within(probe.thread) is thread
+        deadline = time.monotonic() + 5
+        while interval < 1 and len(errors(sdk_records)) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        call_within(background_loop.close)
+    finally:
+        logger.remove(sink_id)
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    first, count = errors(sdk_records)
+    assert first.startswith(f"{EXIT_LOGGED} SystemExit(3), which stopped the loop.")
+    assert count == (
+        f"{EXIT_LOGGED} SystemExit or KeyboardInterrupt 2 more times since the last message "
+        "about it."
+    )
+    report = capsys.readouterr().err
+    assert report.count(LOGGING_ERROR) == 2
+    assert report.endswith(f"\nSystemExit: 2\n{END_OF_LOGGING_ERROR}")
+
+
+def test_an_exit_as_the_loop_settles_does_not_cut_the_settling_short(
+    monkeypatch: pytest.MonkeyPatch, sdk_records: list[SdkRecord]
+) -> None:
+    """An exit after the stop that close() asks for is handled as one before it.
+
+    So the loop still settles: it cancels the tasks left running, and its thread ends without
+    an error. Before, the exit ended the thread before the loop settled, with those tasks
+    never finished, and Python warned that `_LoopThread._settle` was never awaited.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    left = asyncio.run_coroutine_threadsafe(asyncio.sleep(60), loop)
+    loop_thread = background_loop._thread
+    assert loop_thread is not None
+    stop = loop_thread._stop
+
+    def exit_as_the_loop_settles() -> NoReturn:
+        raise SystemExit(7)
+
+    def stop_then_exit() -> None:
+        stop()
+        # In the next iteration of the loop, the first one that settles it.
+        loop.call_soon(exit_as_the_loop_settles)
+
+    monkeypatch.setattr(loop_thread, "_stop", stop_then_exit)
+
+    call_within(background_loop.close)
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert left.cancelled()
+    [message] = errors(sdk_records)
+    assert message.startswith(
+        f"{EXIT_LOGGED} SystemExit(7), which stopped the loop. No blocking call was in flight. "
+        "The loop was asked to stop, and stops.\nTraceback (most recent call last):\n"
+    )
+
+
+# --- Ctrl+C during close() ---------------------------------------------------------------
+
+
+def interrupt_as_the_lock_is_released(
+    monkeypatch: pytest.MonkeyPatch, background_loop: _BackgroundLoop
+) -> None:
+    """Make the next ``with`` block on the lock of `background_loop` raise KeyboardInterrupt.
+
+    It raises as the block ends, once the lock is released, as Ctrl+C can: Python runs the
+    signal handler when the call that releases the lock returns.
+    """
+    lock = background_loop._lock
+
+    class InterruptedAtExit:
+        def __enter__(self) -> bool:
+            return lock.__enter__()
+
+        def __exit__(self, *_exc_info: object) -> None:
+            lock.release()
+            monkeypatch.undo()
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(background_loop, "_lock", InterruptedAtExit())
+
+
+def test_ctrl_c_as_close_releases_its_lock_leaves_the_client_usable_and_stops_the_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later call starts a new thread, and a later close() returns, instead of waiting forever.
+
+    Ctrl+C comes once close() has taken the thread to stop, as it releases its lock. Before,
+    the client then stayed closing for good, and the thread close() took ran on.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    thread = call_within(probe.thread)
+    interrupt_as_the_lock_is_released(monkeypatch, background_loop)
+
+    with pytest.raises(KeyboardInterrupt):
+        background_loop.close()
+
+    assert call_within(probe.thread) is not thread
+    call_within(background_loop.close)
+    assert isinstance(thread, threading.Thread)
+    thread.join(5)
+    assert not thread.is_alive()
+
+
+class WatchedCondition(threading.Condition):
+    """The condition the calls and close()s waiting for a close() wait on, watched by a test."""
+
+    def __init__(self, lock: threading.Lock, *, interrupt_the_wake_up: bool) -> None:
+        super().__init__(lock)
+        self.waiting = threading.Event()
+        self._interrupt_the_wake_up = interrupt_the_wake_up
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.waiting.set()
+        return super().wait(timeout)
+
+    def notify_all(self) -> None:
+        if self._interrupt_the_wake_up:
+            self._interrupt_the_wake_up = False
+            raise KeyboardInterrupt
+        super().notify_all()
+
+
+@pytest.mark.parametrize(
+    "as_it_wakes_them", [False, True], ids=["before_it_lets_them_go_on", "as_it_wakes_them"]
+)
+def test_ctrl_c_as_close_ends_leaves_no_call_or_close_waiting_for_it(
+    monkeypatch: pytest.MonkeyPatch, *, as_it_wakes_them: bool
+) -> None:
+    """A call made during close(), a later call and a later close() each go on.
+
+    Ctrl+C comes once close() has stopped the thread, before it lets the calls and close()s
+    that wait for it go on, or as it wakes them. Before, the client stayed closing for good,
+    or the calls already waiting were never woken: either way, they waited forever.
+    """
+    background_loop = _BackgroundLoop()
+    stray, probe = Stray(), Probe()
+    background_loop.bind(stray, probe)
+    thread = call_within(probe.thread)
+    closed = WatchedCondition(background_loop._lock, interrupt_the_wake_up=as_it_wakes_them)
+    monkeypatch.setattr(background_loop, "_closed", closed)
+    if not as_it_wakes_them:
+
+        def end_close_interrupted(_loop_thread: _LoopThread) -> NoReturn:
+            # Once: the close()s that follow end as usual.
+            del vars(background_loop)["_end_close"]
+            raise KeyboardInterrupt
+
+        vars(background_loop)["_end_close"] = end_close_interrupted
+    release = threading.Event()
+    in_flight = in_another_thread(lambda: blocking(lambda: stray.wait_until(release)))
+    assert stray.waiting.wait(5)
+    closing = in_another_thread(background_loop.close)
+    deadline = time.monotonic() + 5
+    while background_loop._closing is None:
+        assert time.monotonic() < deadline, "close() did not start"
+        time.sleep(0.01)
+
+    during_close = in_another_thread(probe.thread)
+    assert closed.waiting.wait(5)
+    release.set()
+
+    assert isinstance(closing.exception(5), KeyboardInterrupt)
+    assert in_flight.result(5) == "released"
+    new_thread = during_close.result(5)
+    assert new_thread is not thread
+    assert call_within(probe.thread) is new_thread
+    call_within(background_loop.close)
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+
+
+def test_a_close_that_ends_late_leaves_a_later_close_to_be_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A close() that has stopped its thread, but not yet ended, cannot end a later close().
+
+    A call that finds the thread stopped goes on, and a second close() takes the thread it
+    starts. A third close() then still waits for the second to stop that thread.
+    """
+    background_loop = _BackgroundLoop()
+    stray, probe = Stray(), Probe()
+    background_loop.bind(stray, probe)
+    first_thread = call_within(probe.thread)
+    closed = WatchedCondition(background_loop._lock, interrupt_the_wake_up=False)
+    monkeypatch.setattr(background_loop, "_closed", closed)
+    end_close = background_loop._end_close
+    end_first_close = threading.Event()
+
+    def end_close_late(loop_thread: _LoopThread) -> None:
+        del vars(background_loop)["_end_close"]
+        assert end_first_close.wait(5)
+        end_close(loop_thread)
+
+    vars(background_loop)["_end_close"] = end_close_late
+    first_close = in_another_thread(background_loop.close)
+    assert isinstance(first_thread, threading.Thread)
+    first_thread.join(5)
+    second_thread = call_within(probe.thread)
+    release = threading.Event()
+    in_flight = in_another_thread(lambda: blocking(lambda: stray.wait_until(release)))
+    assert stray.waiting.wait(5)
+    second_close = in_another_thread(background_loop.close)
+    deadline = time.monotonic() + 5
+    while background_loop._closing is None:
+        assert time.monotonic() < deadline, "close() did not start"
+        time.sleep(0.01)
+    end_first_close.set()
+    assert first_close.result(5) is None
+
+    third_close = in_another_thread(background_loop.close)
+    assert closed.waiting.wait(5)
+    release.set()
+
+    assert third_close.result(5) is None
+    assert isinstance(second_thread, threading.Thread)
+    assert not second_thread.is_alive()
+    assert second_close.result(5) is None
+    assert in_flight.result(5) == "released"
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError], ids=lambda e: e.__name__)
+def test_a_close_that_fails_to_queue_its_work_leaves_no_coroutine_never_awaited(
+    monkeypatch: pytest.MonkeyPatch, error: type[BaseException]
+) -> None:
+    """close() raises what queuing raised, as Ctrl+C or a closed loop makes it, and still stops.
+
+    Before, it left the coroutine that waits for the calls and closes the sessions unawaited,
+    which Python reports with a RuntimeWarning once the coroutine is collected.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    interrupt_the_queuing(monkeypatch, loop, queued=False, error=error)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(error):
+            background_loop.close()
+        gc.collect()
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert call_within(probe.thread) is not thread
+    call_within(background_loop.close)
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+
+
+def test_ctrl_c_as_close_makes_its_work_leaves_no_coroutine_never_awaited(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """close() raises KeyboardInterrupt, closes the coroutine of its work unstarted, and stops.
+
+    Ctrl+C comes before the call that carries that work to the loop exists.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    thread = call_within(probe.thread)
+    interrupt_the_making_of_a_call(monkeypatch)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(KeyboardInterrupt):
+            background_loop.close()
+        gc.collect()
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert call_within(probe.thread) is not thread
+    call_within(background_loop.close)
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+
+
+class Lingerer(metaclass=SyncClass):
+    """Leaves a task on the loop that, once cancelled, ends only after `release` is set."""
+
+    def __init__(self) -> None:
+        self.cancelled = threading.Event()
+        self.release = threading.Event()
+        self.ended = threading.Event()
+        self.left: list[asyncio.Task[None]] = []
+
+    async def leave_a_task(self) -> None:
+        async def linger() -> None:
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                self.cancelled.set()
+                await asyncio.to_thread(self.release.wait, 5)
+                self.ended.set()
+                raise
+
+        self.left.append(asyncio.get_running_loop().create_task(linger()))
+
+
+def test_ctrl_c_as_close_joins_the_thread_lets_the_loop_finish_stopping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The thread stops on its own, once the task left on the loop has ended.
+
+    Ctrl+C comes while close() joins the thread, which waits for that task as it stops. close()
+    then makes sure the thread stops, which must not cut that wait short.
+    """
+    background_loop = _BackgroundLoop()
+    lingerer, probe = Lingerer(), Probe()
+    background_loop.bind(lingerer, probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    call_within(lingerer.leave_a_task)
+
+    def interrupt_once_stopping(*_args: object, **_kwargs: object) -> NoReturn:
+        monkeypatch.undo()
+        assert lingerer.cancelled.wait(5)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(threading.Thread, "join", interrupt_once_stopping)
+
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            background_loop.close()
+        # Set once the loop has run what close() queued for it as it was interrupted.
+        handled = threading.Event()
+        loop.call_soon_threadsafe(handled.set)
+        assert handled.wait(5)
+    finally:
+        lingerer.release.set()
+
+    assert isinstance(thread, threading.Thread)
+    thread.join(5)
+    assert lingerer.ended.is_set()
+    assert not thread.is_alive()
+
+
+class Stopper(metaclass=SyncClass):
+    async def stop_the_loop(self) -> str:
+        asyncio.get_running_loop().stop()
+        await asyncio.sleep(0)
+        return "stopped"
+
+
+def test_a_loop_stop_from_a_call_leaves_the_loop_running() -> None:
+    """The loop restarts at once: only close(), or the client being collected, ends it.
+
+    Before, the loop thread ended, so every later call, and close(), raised
+    RuntimeError('Event loop is closed').
+    """
+    background_loop = _BackgroundLoop()
+    stopper, probe = Stopper(), Probe()
+    background_loop.bind(stopper, probe)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        thread = call_within(probe.thread)
+        assert call_within(stopper.stop_the_loop) == "stopped"
+        assert call_within(probe.thread) is thread
+        call_within(background_loop.close)
+        gc.collect()
+
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+
+
+def make_the_loop_fail(
+    monkeypatch: pytest.MonkeyPatch, loop: asyncio.AbstractEventLoop
+) -> tuple[OSError, list[threading.ExceptHookArgs]]:
+    """Make `loop` fail as it runs again after a stop, as a failing selector would make it.
+
+    Its run_forever() raises OSError, which ends its thread. The report of a thread that ends
+    on an error is kept from pytest, which would fail the test on it.
+
+    Returns:
+        The OSError, and the list the reports of the threads that end on an error go to.
+    """
+    failure = OSError("the selector failed")
+
+    def fail() -> NoReturn:
+        raise failure
+
+    monkeypatch.setattr(loop, "run_forever", fail)
+    reports: list[threading.ExceptHookArgs] = []
+    monkeypatch.setattr(threading, "excepthook", reports.append)
+    return failure, reports
+
+
+def collect_the_failed_loop(failure: OSError, reports: list[threading.ExceptHookArgs]) -> None:
+    """Collect the failed loop, and the tasks left pending on it, now rather than in a later test.
+
+    Python logs each such task as destroyed while pending. The failure's traceback and its
+    report hold the frames of the loop's thread, which hold the loop.
+    """
+    reports.clear()
+    failure.__traceback__ = None
+    gc.collect()
+
+
+def tell_when_queued(
+    monkeypatch: pytest.MonkeyPatch, loop: asyncio.AbstractEventLoop
+) -> threading.Event:
+    """An event set once ``call_soon_threadsafe()`` on `loop` has next queued a callback."""
+    queue = loop.call_soon_threadsafe
+    queued = threading.Event()
+
+    def queue_and_tell(
+        callback: Callable[..., object], *args: object, context: contextvars.Context | None = None
+    ) -> asyncio.Handle:
+        handle = queue(callback, *args, context=context)
+        queued.set()
+        return handle
+
+    monkeypatch.setattr(loop, "call_soon_threadsafe", queue_and_tell)
+    return queued
+
+
+def test_close_of_a_client_whose_loop_failed_returns_and_the_next_call_starts_a_new_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The thread has ended and the loop is closed: close() has nothing left to do, and returns.
+
+    Before, it raised RuntimeError('Event loop is closed'), twice over, as a `with` block's exit
+    then did, and the exit hook logged it.
+    """
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    failure, reports = make_the_loop_fail(monkeypatch, loop)
+    loop.call_soon_threadsafe(loop.stop)
+    assert isinstance(thread, threading.Thread)
+    thread.join(5)
+    assert not thread.is_alive()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert call_within(background_loop.close) is None
+        new_thread = call_within(probe.thread)
+        call_within(background_loop.close)
+        gc.collect()
+
+    assert new_thread is not thread
+    assert [report.exc_value for report in reports] == [failure]
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+    collect_the_failed_loop(failure, reports)
+
+
+def test_a_client_whose_loop_failed_and_that_is_never_closed_is_collected_quietly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Collecting it asks the loop to stop, which has nothing left to do, and must not raise."""
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    failure, reports = make_the_loop_fail(monkeypatch, loop)
+    loop.call_soon_threadsafe(loop.stop)
+    assert isinstance(thread, threading.Thread)
+    thread.join(5)
+    collected = weakref.ref(background_loop)
+    unraisable: list[Any] = []
+    monkeypatch.setattr(sys, "unraisablehook", unraisable.append)
+
+    del background_loop, probe
+    gc.collect()
+
+    assert collected() is None
+    assert [repr(each.exc_value) for each in unraisable] == []
+    collect_the_failed_loop(failure, reports)
+
+
+LOOP_FAILED = "The event loop of a Permit sync client failed on the error above"
+
+
+def test_a_loop_that_fails_fails_the_calls_in_flight_and_queued(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each raises a RuntimeError caused by what failed the loop. Before, each waited forever.
+
+    The queued call's coroutine, which never started, is closed. The calls that follow, until
+    the client is closed, raise a RuntimeError caused by it too, and leave nothing behind.
+    """
+    background_loop = _BackgroundLoop()
+    stray, probe = Stray(), Probe()
+    background_loop.bind(stray, probe)
+    loop = background_loop.run(running_loop())
+    loop_thread = background_loop._thread
+    assert loop_thread is not None
+    in_flight = in_another_thread(stray.wait)
+    assert stray.waiting.wait(5)
+    held, stop = threading.Event(), threading.Event()
+
+    def hold_then_stop() -> None:
+        held.set()
+        stop.wait(5)
+        loop.stop()
+
+    loop.call_soon_threadsafe(hold_then_stop)
+    assert held.wait(5)
+    failure, reports = make_the_loop_fail(monkeypatch, loop)
+    queued = tell_when_queued(monkeypatch, loop)
+    queued_call = in_another_thread(probe.thread)
+    assert queued.wait(5)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        stop.set()
+        errors = [in_flight.exception(5), queued_call.exception(5)]
+        loop_thread.thread.join(5)
+        thread_ended = not loop_thread.thread.is_alive()
+        refused = in_another_thread(probe.thread).exception(5)
+        calls_left = len(loop_thread._calls)
+        call_within(background_loop.close)
+        assert call_within(probe.thread) is not loop_thread.thread
+        call_within(background_loop.close)
+        failed = [
+            (type(error), getattr(error, "__cause__", None) is failure, str(error))
+            for error in errors
+        ]
+        distinct = errors[0] is not errors[1]
+        refused_with = (type(refused), getattr(refused, "__cause__", None) is failure)
+        refused_saying = str(refused)
+        reported = [report.exc_value is failure for report in reports]
+        # The errors' tracebacks hold the callers' frames, which hold the calls and their tasks.
+        del errors, in_flight, queued_call, refused, loop_thread
+        collect_the_failed_loop(failure, reports)
+
+    assert [(raised, caused) for raised, caused, _ in failed] == [(RuntimeError, True)] * 2
+    assert all(text.startswith(LOOP_FAILED) for *_, text in failed)
+    assert distinct
+    assert refused_with == (RuntimeError, True)
+    assert refused_saying.startswith("The event loop of this Permit sync client stopped")
+    assert calls_left == 0
+    assert thread_ended
+    assert reported == [True]
+    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
+
+
+def test_a_call_on_a_client_whose_loop_failed_says_to_close_it_and_create_a_new_one(
+    permit: SyncPermit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The call raises a RuntimeError, as before, now caused by what failed the loop.
+
+    Before, it raised RuntimeError('Event loop is closed'), which said neither what had
+    happened nor what to do. The message holds nothing of the client's or of the call's.
+    """
+    loop = permit._background_loop.run(running_loop())
+    thread = loop_thread(permit)
+    assert thread is not None
+    failure, reports = make_the_loop_fail(monkeypatch, loop)
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(5)
+    assert not thread.is_alive()
+
+    error = in_another_thread(lambda: check(permit)).exception(5)
+
+    assert isinstance(error, RuntimeError)
+    assert type(error) is RuntimeError
+    assert str(error) == (
+        "The event loop of this Permit sync client stopped because of the error above, so the "
+        "client can make no more calls. Close it and create a new client."
+    )
+    assert error.__cause__ is failure
+    assert error.__suppress_context__
+    assert [report.exc_value for report in reports] == [failure]
+    # The error's traceback holds the caller's frames.
+    del error
+    collect_the_failed_loop(failure, reports)
+
+
+def test_a_call_that_finds_the_failing_loop_closed_waits_to_say_what_failed_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The loop's thread closes the loop before it records the failure: the call waits for it."""
+    background_loop = _BackgroundLoop()
+    probe = Probe()
+    background_loop.bind(probe)
+    loop = background_loop.run(running_loop())
+    failure, reports = make_the_loop_fail(monkeypatch, loop)
+    close_loop, queue = loop.close, loop.call_soon_threadsafe
+    closed, go_on, refused = threading.Event(), threading.Event(), threading.Event()
+
+    def close_then_hold() -> None:
+        close_loop()
+        closed.set()
+        go_on.wait(5)
+
+    def queue_or_tell(
+        callback: Callable[..., object], *args: object, context: contextvars.Context | None = None
+    ) -> asyncio.Handle:
+        try:
+            return queue(callback, *args, context=context)
+        except RuntimeError:
+            refused.set()
+            raise
+
+    monkeypatch.setattr(loop, "close", close_then_hold)
+    monkeypatch.setattr(loop, "call_soon_threadsafe", queue_or_tell)
+    loop.call_soon_threadsafe(loop.stop)
+    assert closed.wait(5)
+    call = in_another_thread(probe.thread)
+    assert refused.wait(5)
+    go_on.set()
+
+    error = call.exception(5)
+    assert isinstance(error, RuntimeError)
+    assert error.__cause__ is failure
+    assert str(error).startswith("The event loop of this Permit sync client stopped")
+    call_within(background_loop.close)
+    assert [report.exc_value for report in reports] == [failure]
+    # The error's traceback holds the caller's frames.
+    del error, call
+    collect_the_failed_loop(failure, reports)
+
+
+def test_a_loop_that_fails_as_close_waits_for_its_calls_fails_that_close_too(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """close() raises the RuntimeError caused by what failed the loop, once its thread has ended.
+
+    Before, it waited forever.
+    """
+    background_loop = _BackgroundLoop()
+    stray, probe = Stray(), Probe()
+    background_loop.bind(stray, probe)
+    loop = background_loop.run(running_loop())
+    thread = call_within(probe.thread)
+    in_flight = in_another_thread(stray.wait)
+    assert stray.waiting.wait(5)
+    queued = tell_when_queued(monkeypatch, loop)
+    closing = in_another_thread(background_loop.close)
+    assert queued.wait(5)
+    # Set in a loop iteration after the one that starts close()'s work, once that has started.
+    started = threading.Event()
+    loop.call_soon_threadsafe(loop.call_soon, started.set)
+    assert started.wait(5)
+
+    failure, reports = make_the_loop_fail(monkeypatch, loop)
+    loop.call_soon_threadsafe(loop.stop)
+
+    error = closing.exception(5)
+    assert isinstance(error, RuntimeError)
+    assert error.__cause__ is failure
+    assert str(error).startswith(LOOP_FAILED)
+    assert isinstance(thread, threading.Thread)
+    assert not thread.is_alive()
+    assert isinstance(in_flight.exception(5), RuntimeError)
+    assert [report.exc_value for report in reports] == [failure]
+    assert call_within(probe.thread) is not thread
+    call_within(background_loop.close)
+    # The errors' tracebacks hold the callers' frames, which hold the calls and their tasks.
+    del error, closing, in_flight
+    collect_the_failed_loop(failure, reports)
 
 
 def test_a_session_close_handed_to_the_loop_as_it_stops_still_closes_the_session(
@@ -1263,8 +2569,8 @@ def test_a_session_close_handed_to_the_loop_as_it_stops_still_closes_the_session
     stopped, release = threading.Event(), threading.Event()
 
     def stop_and_hold() -> None:
-        # The loop leaves run_forever() once this callback returns.
-        loop_thread.loop.stop()
+        # The loop leaves run_forever() once this callback returns, as close() makes it.
+        loop_thread._stop()
         stopped.set()
         release.wait(timeout=5)
 

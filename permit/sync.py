@@ -92,7 +92,8 @@ class Permit(AsyncPermit):
 
         Raises:
             RuntimeError: If called on the client's own background thread, which it has to
-                stop and join.
+                stop and join. Also if the thread's event loop fails while this waits for the
+                calls in flight.
             Exception: Whatever closing the HTTP connections raised, once the background
                 thread has stopped.
 
