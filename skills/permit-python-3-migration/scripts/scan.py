@@ -20,9 +20,11 @@ Exit status: 0 whatever is found, 2 on a usage error.
 
 import argparse
 import ast
+import importlib.util
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 from typing import Dict, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
@@ -238,11 +240,10 @@ Bound = Tuple[str, Version]
 # typing-extensions (4.14.0 to 4.16.0) and multidict (4.5 to 6.9.1, below 7), and declared yarl
 # from 1.25.1, which aiohttp 3.14.4 and later already require. permit 3.2.0 raised multidict
 # to 7.2.1, below 8, and declared dnspython from 2.9.2, below 3, and idna from 3.19, below 4.
-# permit 4.0.0 raised idna to 3.21.
 FLOORS: Dict[str, List[Tuple[Optional[Version], Optional[Version]]]] = {
     "aiohttp": [((3, 14, 5), (4,))],
     "dnspython": [((2, 9, 2), (3,))],
-    "idna": [((3, 21), (4,))],
+    "idna": [((3, 19), (4,))],
     "typing-extensions": [((4, 16, 0), (5,))],
     "loguru": [((0, 8, 0), (1,))],
     "multidict": [((7, 2, 1), (8,))],
@@ -252,7 +253,7 @@ FLOORS: Dict[str, List[Tuple[Optional[Version], Optional[Version]]]] = {
 FLOOR_TEXT = {
     "aiohttp": "aiohttp>=3.14.5,<4",
     "dnspython": "dnspython>=2.9.2,<3",
-    "idna": "idna>=3.21,<4",
+    "idna": "idna>=3.19,<4",
     "typing-extensions": "typing-extensions>=4.16.0,<5",
     "loguru": "loguru>=0.8.0,<1",
     "multidict": "multidict>=7.2.1,<8",
@@ -277,10 +278,14 @@ SKIP_DIRS = {
     ".tox",
     ".nox",
     ".eggs",
+    "__pypackages__",
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
 }
+# The migration skills, which a project may keep in .claude/skills: their scanners name permit's
+# modules, which a text search would take for the project's own use of them.
+MIGRATION_SKILL_RE = re.compile(r"permit-python-\d+-migration")
 LOCK_FILES = {"poetry.lock", "uv.lock", "pdm.lock", "Pipfile.lock"}
 CI_FILE_NAMES = {".gitlab-ci.yml", ".travis.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml"}
 
@@ -298,6 +303,19 @@ class Finding(NamedTuple):
 def normalize_name(name: str) -> str:
     """The PEP 503 normalized form of a distribution name."""
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+QUOTE_LIMIT = 200
+
+
+def clipped(text: str) -> str:
+    """Project text as a finding quotes it: on one line, without backticks, cut to QUOTE_LIMIT.
+
+    An agent acts on the findings, so text from the project can't end a message's quoting, start
+    a line of its own or run on.
+    """
+    text = "".join(char if char.isprintable() else " " for char in text).replace("`", "'").strip()
+    return text if len(text) <= QUOTE_LIMIT else text[: QUOTE_LIMIT - 3] + "..."
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +388,7 @@ def parse_spec(spec: str) -> Optional[List[List[Bound]]]:
     for alternative in spec.split("||"):
         bounds: List[Bound] = []
         for part in alternative.split(","):
-            for clause in re.split(r"\s+(?=[<>=!~^])", part.strip()):
+            for clause in re.split(r"(?<=\S)\s+(?=[<>=!~^])", part.strip()):
                 parsed = clause_bounds(clause)
                 if parsed is None:
                     return None
@@ -468,11 +486,12 @@ class ProjectFacts:
         """Record a requirement found at `path:line`, if it parses."""
         parsed = split_requirement(text)
         if parsed is not None:
-            self.requirements.append(Requirement(path, line, parsed[0], parsed[1], text.strip()))
+            self.requirements.append(Requirement(path, line, parsed[0], parsed[1], clipped(text)))
 
     def add_python_pin(self, path: str, line: int, text: str, *, below: bool) -> None:
         """Record a Python version pin; one below 3.10 is also a C1 finding."""
-        self.python_pins.append((path, line, text.strip()))
+        shown = clipped(text)
+        self.python_pins.append((path, line, shown))
         if below:
             self.findings.append(
                 Finding(
@@ -480,7 +499,7 @@ class ProjectFacts:
                     line,
                     "C1",
                     REVIEW,
-                    f"`{text.strip()}` allows or targets Python below 3.10; permit 3 needs 3.10+",
+                    f"`{shown}` allows or targets Python below 3.10; permit 3 needs 3.10+",
                 )
             )
 
@@ -510,6 +529,19 @@ def requirement_lines(lines: List[str]) -> Iterator[Tuple[int, str]]:
             yield number, text.rstrip("\\").strip()
 
 
+_INCLUDE_RE = re.compile(r"^(?:-r|-c|--requirement|--constraint)(?:\s*=\s*|\s*)(\S+)")
+
+
+def included_files(lines: List[str]) -> List[str]:
+    """The files a requirements file includes with -r or -c, as written."""
+    found = []
+    for raw in lines:
+        match = _INCLUDE_RE.match(raw.strip())
+        if match:
+            found.append(match.group(1))
+    return found
+
+
 def scan_requirements_txt(facts: ProjectFacts, rel: str, lines: List[str]) -> None:
     """Record a requirements file's requirements, or the permit pin of a compiled one."""
     if any(_COMPILED_RE.search(line) for line in lines):
@@ -529,7 +561,7 @@ def scan_requirements_txt(facts: ProjectFacts, rel: str, lines: List[str]) -> No
         facts.add_requirement(rel, number, text)
 
 
-_TABLE_RE = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+_TABLE_RE = re.compile(r"^\s*\[\[?([^\]]+)\]\]?\s*(#.*)?$")
 _KEY_RE = re.compile(r"^\s*([A-Za-z0-9_.\"'-]+)\s*=\s*(.*)$")
 _QUOTED_RE = re.compile(r"\"([^\"]*)\"|'([^']*)'")
 
@@ -540,6 +572,24 @@ def _quoted(text: str) -> List[str]:
 
 def _unquoted(text: str) -> str:
     return _QUOTED_RE.sub("", text)
+
+
+def _without_comment(line: str) -> str:
+    """A TOML line without its comment: the text before the first # outside a string."""
+    quote = ""
+    escaped = False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif quote == '"' and char == "\\":
+            escaped = True
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == "#":
+            return line[:index]
+    return line
 
 
 def _requirement_key(table: str, key: str) -> bool:
@@ -579,7 +629,7 @@ def scan_toml(facts: ProjectFacts, rel: str, lines: List[str], *, pipfile: bool)
             scan_mypy_override_block(facts, rel, block)
 
     for number, raw in enumerate(lines, 1):
-        text = raw if raw.strip().startswith(('"', "'")) else raw.split("#", 1)[0]
+        text = _without_comment(raw)
         header = _TABLE_RE.match(raw)
         if header and array_key is None:
             close_block()
@@ -844,18 +894,19 @@ def scan_lock(facts: ProjectFacts, rel: str, lines: List[str]) -> None:
 def _locked_permit(
     facts: ProjectFacts, rel: str, number: int, version_text: str, *, compiled: bool = False
 ) -> None:
-    facts.locked_permit.append((rel, number, version_text))
+    shown = clipped(version_text)
+    facts.locked_permit.append((rel, number, shown))
     version = parse_version(version_text)
     if version is None or compare(version, (3,)) >= 0:
         return
     if compiled:
         message = (
-            f"compiled requirements (a lock) pin permit {version_text}: don't edit this file; "
+            f"compiled requirements (a lock) pin permit {shown}: don't edit this file; "
             "raise the requirement it is compiled from, then regenerate it with the command in its "
             "header"
         )
     else:
-        message = f"locks permit {version_text}; regenerate the lock after raising the requirement"
+        message = f"locks permit {shown}; regenerate the lock after raising the requirement"
     facts.findings.append(Finding(rel, number, "P1", SAFE, message))
 
 
@@ -873,7 +924,7 @@ def scan_python_version_file(facts: ProjectFacts, rel: str, lines: List[str]) ->
 
 _IMAGE_RE = re.compile(r"python:(\d+)\.(\d+)")
 _CI_KEY_RE = re.compile(
-    r"^\s*-?\s*[\"']?(python[-_ ]?versions?|python)[\"']?\s*:\s*(.*)$", re.IGNORECASE
+    r"^\s*(?:-\s*)?[\"']?(python[-_ ]?versions?|python)[\"']?\s*:\s*(.*)$", re.IGNORECASE
 )
 
 
@@ -977,12 +1028,28 @@ def combined(kinds: Set[str]) -> str:
     return EITHER
 
 
+# Errors `ast.parse` raises for text that is not code it can read: Python 3.8 to 3.10 refuse a
+# NUL with ValueError, and nesting past the parser's limits raises MemoryError on 3.8 and
+# RecursionError on later versions.
+PARSE_ERRORS = (SyntaxError, ValueError, MemoryError, RecursionError)
+# A Python file larger than this is skipped, not parsed: parsing takes about 1 KB per syntax-tree
+# node. Scanning a file just under it takes about 200 MB for hand-written code, and 1.1 GB for the
+# densest code. Hand-written modules stay below a third of it: Cython's ExprNodes.py is 0.67 MB.
+MAX_PYTHON_BYTES = 2_000_000
+# A use of the blocking client: permit.sync, or sync imported from permit.
+SYNC_CLIENT_RE = re.compile(rb"\bpermit\.sync\b|\bfrom\s+permit\s+import\s+[^\n]*\bsync\b")
+_DOTTED_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
+
+
 def union_members(node: Optional[ast.AST]) -> List[ast.AST]:
-    """The types an annotation allows: X | Y, Optional[X] and Union[X, Y], also as a string."""
+    """The types an annotation allows: X | Y, Optional[X], Union[X, Y] and Annotated[X, ...].
+
+    Also as a string. Annotated[X, ...] is FastAPI's way to inject a dependency, X.
+    """
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         try:
             node = ast.parse(node.value, mode="eval").body
-        except SyntaxError:
+        except PARSE_ERRORS:
             return []
     if node is None:
         return []
@@ -994,6 +1061,8 @@ def union_members(node: Optional[ast.AST]) -> List[ast.AST]:
         if type(inner).__name__ == "Index":  # Python 3.8 wraps subscripts in ast.Index
             inner = getattr(inner, "value", inner)
         elements = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+        if name == "Annotated":
+            return union_members(elements[0])
         if name == "Optional":
             return [*union_members(elements[0]), ast.Constant(value=None)]
         if name == "Union":
@@ -1045,8 +1114,14 @@ class SourceScan:
 
     def __init__(self, rel: str, source: bytes, tree: ast.Module, project: "Project") -> None:
         self.rel = rel
-        self.text = source.decode("utf-8", errors="replace")
+        # Decoded as Python decodes it, by its coding cookie, so that the AST's columns match.
+        self.text = importlib.util.decode_source(source)
         self.lines = self.text.splitlines()
+        # Each line in UTF-8, in which the AST gives columns, after decoding it as Python does: by
+        # its coding cookie, with "\r\n" and "\r" made "\n".
+        self.source_lines = [
+            line.encode("utf-8", "surrogatepass") for line in self.text.split("\n")
+        ]
         self.tree = tree
         self.project = project
         self.findings: List[Finding] = []
@@ -1061,6 +1136,9 @@ class SourceScan:
         # accounts for all of them: a name also bound to something else may not hold it.
         self.sites: Dict[Slot, Set[int]] = {}
         self.imported: Dict[Slot, str] = {}
+        self.import_sites: Dict[Slot, Set[int]] = {}
+        # Each class in the file -> the classes in the file it derives from, directly or not.
+        self.class_bases: Dict[int, List[ast.ClassDef]] = {}
         self.imports_permit = False
         self.client_annotations: Dict[Slot, Set[str]] = {}
         self.client_sites: Dict[Slot, Dict[int, str]] = {}
@@ -1100,9 +1178,21 @@ class SourceScan:
         self.findings.append(Finding(self.rel, getattr(node, "lineno", 1), change, safety, message))
 
     def source_of(self, node: ast.AST) -> str:
-        """`node`'s source text, or `...` when it cannot be recovered."""
-        segment = ast.get_source_segment(self.text, node)
-        return segment if segment is not None else "..."
+        """`node`'s source text, or `...` unless it is one line that `clipped` would leave as is.
+
+        A message that names code quotes it whole or not at all, and never runs over lines.
+        """
+        line = getattr(node, "lineno", 0)
+        start = getattr(node, "col_offset", None)
+        end = getattr(node, "end_col_offset", None)
+        if not 0 < line <= len(self.source_lines) or getattr(node, "end_lineno", None) != line:
+            return "..."
+        if start is None or end is None:
+            return "..."
+        segment = self.source_lines[line - 1][start:end].decode("utf-8", "replace")
+        if len(segment) > QUOTE_LIMIT or "`" in segment or not segment.isprintable():
+            return "..."
+        return segment
 
     def qualname(self, node: ast.AST) -> Optional[str]:
         """The permit name `node` refers to through import aliases.
@@ -1110,18 +1200,37 @@ class SourceScan:
         After `from permit.sync import Permit as SP`, `SP.api` is `permit.sync.Permit.api`.
         """
         if isinstance(node, ast.Name):
+            # A name also bound to something else, such as `UserRead = OwnModel`, may not hold it.
             slot = self.slot(node)
-            return self.imported.get(slot) if slot is not None else None
+            if slot is None or not self.holds_only(slot, self.import_sites.get(slot)):
+                return None
+            return self.imported.get(slot)
         if isinstance(node, ast.Attribute):
             base = self.qualname(node.value)
             return f"{base}.{node.attr}" if base else None
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        # A string annotation, such as "Permit". Only a dotted name is parsed: any other string,
+        # such as the receiver of "\x00".join(...), is not a name.
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and _DOTTED_NAME.fullmatch(node.value)
+        ):
             try:
                 expression = ast.parse(node.value, mode="eval").body
-            except SyntaxError:
+            except SyntaxError:  # a keyword, such as "class"
                 return None
             return self.qualname(expression)
         return None
+
+    def star_import_rebinds(self) -> bool:
+        """Whether a star import of another module follows one of permit's: it may rebind names."""
+        permit_lines: List[int] = []
+        other_lines: List[int] = []
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
+                ours = node.level == 0 and (node.module or "").split(".", 1)[0] == "permit"
+                (permit_lines if ours else other_lines).append(node.lineno)
+        return bool(permit_lines) and any(line > min(permit_lines) for line in other_lines)
 
     # -- scopes ----------------------------------------------------------------
 
@@ -1221,6 +1330,11 @@ class SourceScan:
             scope = self.resolve(target, target.id)
             if isinstance(scope, ast.ClassDef):
                 slots.append((id(scope), f"self.{target.id}"))
+        # A base class's methods run on the subclass's instances too, so self.x in a subclass is
+        # also self.x in each base the file defines.
+        for owner, key in list(slots):
+            if key.startswith(("self.", "cls.")):
+                slots.extend((id(base), key) for base in self.class_bases.get(owner, []))
         return slots
 
     def collect_bindings(self) -> None:
@@ -1243,8 +1357,13 @@ class SourceScan:
             )
             if name not in elsewhere:
                 self.bound.setdefault(scope, set()).add(name)
+        self.collect_class_bases()
         for name, node in sites:
-            if self.binds_none(node):
+            # `class UserRead(UserRead)` keeps the name's meaning: a subclass of what it named.
+            subclass_of_itself = isinstance(node, ast.ClassDef) and any(
+                isinstance(base, ast.Name) and base.id == name for base in node.bases
+            )
+            if self.binds_none(node) or subclass_of_itself:
                 continue
             named = isinstance(node, ast.Name)
             slots = self.target_slots(node) if named else [(id(self.resolve(node, name)), name)]
@@ -1258,6 +1377,26 @@ class SourceScan:
             ):
                 for slot in self.target_slots(node):
                     self.sites.setdefault(slot, set()).add(id(node))
+
+    def collect_class_bases(self) -> None:
+        """Each class's bases among the classes this file defines, directly or through others."""
+        classes: Dict[Slot, List[ast.ClassDef]] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.ClassDef):
+                classes.setdefault((id(self.innermost_scope(node)), node.name), []).append(node)
+        for found in classes.values():
+            for node in found:
+                bases: List[ast.ClassDef] = []
+                pending = [node]
+                while pending:
+                    for base in pending.pop().bases:
+                        slot = self.slot(base) if isinstance(base, ast.Name) else None
+                        for parent in classes.get(slot, []) if slot is not None else []:
+                            if parent is not node and all(parent is not seen for seen in bases):
+                                bases.append(parent)
+                                pending.append(parent)
+                if bases:
+                    self.class_bases[id(node)] = bases
 
     def binds_none(self, target: ast.AST) -> bool:
         """`x = None` or `x: T` with no value: a placeholder, not another value `x` may hold."""
@@ -1316,16 +1455,17 @@ class SourceScan:
         return self.client_kind(node) in CLIENTS
 
     def class_kind(self, annotation: Optional[ast.AST]) -> Optional[str]:
-        """ASYNC, SYNC or EITHER for an annotation naming the permit clients, else None."""
-        if annotation is None:
-            return None
+        """ASYNC, SYNC or EITHER for an annotation that allows only permit clients and None."""
         kinds = set()
-        for node in ast.walk(annotation):
-            name = self.qualname(node)
+        for member in union_members(annotation):
+            name = self.qualname(member)
             if name in ASYNC_CLIENTS:
                 kinds.add(ASYNC)
             elif name in SYNC_CLIENTS:
                 kinds.add(SYNC)
+            elif not is_none(member):
+                # Union[Permit, Github]: the value may be another client.
+                return None
         return combined(kinds) if kinds else None
 
     def is_api_handle(self, node: ast.AST) -> bool:
@@ -1393,7 +1533,11 @@ class SourceScan:
         """Record that the name `alias` binds refers to `qualname`."""
         name = bound_name(alias)
         if name is not None:
-            self.imported[(id(self.resolve(alias, name)), name)] = qualname
+            slot = (id(self.resolve(alias, name)), name)
+            # The walk meets a try body's import before the fallback in its except clause, and the
+            # body's import is the one that runs where it can.
+            self.imported.setdefault(slot, qualname)
+            self.import_sites.setdefault(slot, set()).add(id(alias))
 
     def collect_imports(self) -> None:
         """Follow the permit, asyncio and urllib imports, and check each permit import."""
@@ -1478,12 +1622,19 @@ class SourceScan:
                 "dependency still brings it",
             )
 
-    def check_removed(self, node: ast.AST, module: str, name: str) -> None:
-        """Flag a name permit 3 removed."""
+    def check_removed(self, node: ast.AST, module: str, name: str, *, star: bool = False) -> None:
+        """Flag a name permit 3 removed.
+
+        `star` means `node` is a name a star import of `module` binds.
+        """
         entry = REMOVED.get((module, name))
         if entry is not None:
             change, safety, message = entry
-            self.add(node, change, safety, f"{module}.{name} does not exist in permit 3: {message}")
+            message = f"{module}.{name} does not exist in permit 3: {message}"
+            if star and self.star_import_rebinds():
+                safety = REVIEW
+                message += "; a later star import may bind the name too: check that it is permit's"
+            self.add(node, change, safety, message)
 
     def check_star_imported_name(self, node: ast.Name) -> None:
         """ApiKeyLevel after `from permit.api.context import *`, unless the file binds it itself."""
@@ -1495,7 +1646,7 @@ class SourceScan:
             return
         for module in sorted(self.star_imports):
             if (module, node.id) in REMOVED:
-                self.check_removed(node, module, node.id)
+                self.check_removed(node, module, node.id, star=True)
                 return
 
     def check_model_import(self, node: ast.stmt, module: str, name: str) -> None:
@@ -1772,16 +1923,22 @@ class SourceScan:
             safe = traced and not starred
         if not traced:
             detail = f"{untraced}; if it is one, {detail}"
+        if target.startswith("<"):
+            # api = permit.api; api.elements_login_as(...): the edit needs the client's name.
+            safe = False
         old = f"permit.api.{func.attr}()"
         self.add(
             node,
             "D2",
             SAFE if safe else REVIEW,
-            f"{old} is deprecated and will be removed in 4.0: {detail}",
+            f"{old} is deprecated, and removed in permit 4.0: {detail}",
         )
 
     def assignment_argument(self, node: ast.Call) -> Optional[str]:
-        """The dict that replaces assign_role(user_key, role_key, tenant_key)'s three arguments."""
+        """The dict that replaces assign_role(user_key, role_key, tenant_key)'s three arguments.
+
+        None when the call's arguments don't map to the three, or one can't be quoted whole.
+        """
         order = ["user", "role", "tenant"]
         if any(isinstance(arg, ast.Starred) for arg in node.args) or len(node.args) > len(order):
             return None
@@ -1790,7 +1947,7 @@ class SourceScan:
             if keyword.arg not in ASSIGNMENT_KEYS:
                 return None
             values[ASSIGNMENT_KEYS[keyword.arg]] = self.source_of(keyword.value)
-        if set(values) != set(order):
+        if set(values) != set(order) or "..." in values.values():
             return None
         return "{" + ", ".join(f'"{name}": {values[name]}' for name in order) + "}"
 
@@ -2071,6 +2228,7 @@ class Project:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.real_root = root.resolve()
         self.facts = ProjectFacts()
         self.skipped: List[Dict[str, str]] = []
         self.declared: Set[str] = set()
@@ -2078,19 +2236,93 @@ class Project:
         self.own_dir = Path(__file__).resolve().parent.parent
 
     def files(self) -> Iterator[Path]:
-        """Every file to scan, skipping virtual environments, build output and this skill."""
-        for directory, subdirectories, filenames in os.walk(self.root):
+        """Every Python and configuration file to scan, outside environments, builds and skills.
+
+        A directory the walk can't list, and a file that is not a regular file in the project, are
+        recorded as skipped.
+        """
+        for directory, subdirectories, filenames in os.walk(self.root, onerror=self.skip_directory):
             here = Path(directory)
             subdirectories[:] = sorted(
-                name
-                for name in subdirectories
-                if name not in SKIP_DIRS
-                and not name.endswith(".egg-info")
-                and not (here / name / "pyvenv.cfg").exists()
-                and (here / name).resolve() != self.own_dir
+                name for name in subdirectories if self.walks_into(here / name)
             )
             for filename in sorted(filenames):
-                yield here / filename
+                path = here / filename
+                wanted = filename.endswith(".py") or self.config_kind(path) is not None
+                if wanted and self.inside(path):
+                    yield path
+
+    def walks_into(self, directory: Path) -> bool:
+        """Whether the walk enters `directory`: no environment, cache, build, skill or checkout.
+
+        A nested git checkout, such as a worktree, a clone or a submodule, has its own dependencies
+        and is scanned on its own, so it is recorded as skipped.
+        """
+        name = directory.name
+        # os.path's checks return False on any OSError, such as a directory the user can't enter,
+        # where Path's raise it before Python 3.14. The walk then records that directory.
+        if (
+            name in SKIP_DIRS
+            or name.endswith(".egg-info")
+            or os.path.exists(directory / "pyvenv.cfg")  # noqa: PTH110 - see above
+            or os.path.isdir(directory / "conda-meta")  # noqa: PTH112 - see above
+            or os.path.isfile(directory / "CACHEDIR.TAG")  # noqa: PTH113 - see above
+            or (
+                MIGRATION_SKILL_RE.fullmatch(name) is not None
+                and os.path.isfile(directory / "SKILL.md")  # noqa: PTH113 - see above
+            )
+            or directory.resolve() == self.own_dir
+        ):
+            return False
+        if os.path.lexists(directory / ".git"):
+            reason = "a separate git checkout: scan it alone"
+            self.skip(self.rel(directory), reason)
+            return False
+        return True
+
+    def skip(self, path: str, reason: str) -> None:
+        """Record a path the scan did not read; the reason, which may name files, on one line."""
+        self.skipped.append({"path": path, "reason": clipped(reason)})
+
+    def small_enough(self, path: Path) -> bool:
+        """Whether a Python file is small enough to parse; a larger one is recorded as skipped."""
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return True  # parse() reads it, and records why it can't
+        if size <= MAX_PYTHON_BYTES:
+            return True
+        reason = "too large to scan, most likely generated: review it by hand"
+        self.skip(self.rel(path), f"{reason} ({size / 1_000_000:.1f} MB)")
+        return False
+
+    def skip_directory(self, error: OSError) -> None:
+        """Record a directory the walk can't list, such as one the user can't read."""
+        reason = f"{type(error).__name__}: {error}"
+        self.skip(self.rel(Path(error.filename)), reason)
+
+    def inside(self, path: Path) -> bool:
+        """Whether `path`, links followed, is a regular file in the project.
+
+        Anything else is recorded as skipped and never read: a link or include that leads out of the
+        project, a FIFO or device, whose read may never end, and a path that can't be reached.
+        """
+        try:
+            real = path.resolve()
+            if real.parts[: len(self.real_root.parts)] != self.real_root.parts:
+                reason = "outside the project"
+            elif not stat.S_ISREG(real.stat().st_mode):
+                reason = "not a regular file"
+            else:
+                return True
+        except (OSError, RuntimeError) as error:  # RuntimeError: a link loop, before Python 3.13
+            reason = f"{type(error).__name__}: {error}"
+        try:
+            shown = os.path.relpath(path, self.root)
+        except ValueError:  # an include on another drive, on Windows
+            shown = str(path)
+        self.skip(shown.replace(os.sep, "/"), reason)
+        return False
 
     def rel(self, path: Path) -> str:
         """`path` relative to the project root, with forward slashes."""
@@ -2101,18 +2333,50 @@ class Project:
         try:
             return path.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError as error:
-            self.skipped.append({"path": self.rel(path), "reason": str(error)})
+            self.skip(self.rel(path), str(error))
             return None
+
+    def parse(self, path: Path) -> Optional[Tuple[bytes, ast.Module]]:
+        """A Python file's source and syntax tree, or None when it can't be read or parsed."""
+        try:
+            source = path.read_bytes()
+            return source, ast.parse(source, filename=str(path))
+        except (OSError, *PARSE_ERRORS) as error:
+            self.skip(self.rel(path), f"{type(error).__name__}: {error}")
+            return None
+
+    def read_project_facts(self, path: Path) -> None:
+        """What a Python file tells the scan of every file: setup.py's pins, the blocking client.
+
+        A file that can't be read or parsed is skipped here; the scan's second read records it.
+        """
+        try:
+            source = path.read_bytes()
+        except OSError:
+            return
+        is_setup = path.name == "setup.py"
+        uses_sync = SYNC_CLIENT_RE.search(source) is not None
+        if not (is_setup or uses_sync):
+            return
+        try:
+            tree = ast.parse(source, filename=str(path))
+        except PARSE_ERRORS:
+            return
+        if is_setup:
+            scan_setup_py(self.facts, self.rel(path), tree)
+        if uses_sync:
+            self.uses_sync_client = True
 
     def scan(self) -> List[Finding]:
         """Read the configuration, then every Python file, and return the sorted findings."""
         self.facts = ProjectFacts()
         self.skipped = []
         python_files: List[Path] = []
+        requirement_files: List[Tuple[Path, List[str]]] = []
         for path in self.files():
             name = path.name
             rel = self.rel(path)
-            if name.endswith(".py"):
+            if name.endswith(".py") and self.small_enough(path):
                 python_files.append(path)
             if name == "setup.py":
                 continue
@@ -2122,49 +2386,75 @@ class Project:
             lines = self.read_lines(path)
             if lines is None:
                 continue
+            self.scan_config(kind, rel, lines)
             if kind == "requirements":
-                scan_requirements_txt(self.facts, rel, lines)
-            elif kind == "pyproject":
-                scan_toml(self.facts, rel, lines, pipfile=False)
-            elif kind == "pipfile":
-                scan_toml(self.facts, rel, lines, pipfile=True)
-            elif kind == "ini":
-                scan_ini(self.facts, rel, lines)
-            elif kind == "lock":
-                scan_lock(self.facts, rel, lines)
-            elif kind == "version-file":
-                scan_python_version_file(self.facts, rel, lines)
-            elif kind in ("ci", "docker"):
-                scan_ci_or_dockerfile(self.facts, rel, lines)
-            elif kind == "pyright":
-                for number, raw in enumerate(lines, 1):
-                    scan_version_setting(self.facts, rel, number, raw)
+                requirement_files.append((path, lines))
+        self.scan_included_requirements(requirement_files)
 
-        trees: List[Tuple[Path, bytes, ast.Module]] = []
+        # Each file's scan needs what setup.py declares and whether the project uses the blocking
+        # client anywhere: a first read finds both. Then the files are read again, one syntax tree
+        # at a time, so the memory the scan takes follows the largest file, not the project.
         for path in python_files:
-            try:
-                source = path.read_bytes()
-                tree = ast.parse(source, filename=str(path))
-            except (OSError, SyntaxError, ValueError) as error:
-                self.skipped.append(
-                    {"path": self.rel(path), "reason": f"{type(error).__name__}: {error}"}
-                )
-                continue
-            trees.append((path, source, tree))
-            if path.name == "setup.py":
-                scan_setup_py(self.facts, self.rel(path), tree)
-            if re.search(rb"\bpermit\.sync\b|\bfrom\s+permit\s+import\s+[^\n]*\bsync\b", source):
-                self.uses_sync_client = True
-
+            self.read_project_facts(path)
         self.declared = self.facts.declared()
         findings = list(self.facts.findings)
         findings.extend(self.requirement_findings())
-        for path, source, tree in trees:
-            findings.extend(SourceScan(self.rel(path), source, tree, self).run())
+        for path in python_files:
+            parsed = self.parse(path)
+            if parsed is not None:
+                findings.extend(self.scan_source(path, *parsed))
+        self.skipped.sort(key=lambda item: item["path"])
         return sorted(
             set(findings),
             key=lambda finding: (finding.path, finding.line, finding.change, finding.message),
         )
+
+    def scan_config(self, kind: str, rel: str, lines: List[str]) -> None:
+        """Read a configuration file with the reader its kind needs."""
+        if kind == "requirements":
+            scan_requirements_txt(self.facts, rel, lines)
+        elif kind == "pyproject":
+            scan_toml(self.facts, rel, lines, pipfile=False)
+        elif kind == "pipfile":
+            scan_toml(self.facts, rel, lines, pipfile=True)
+        elif kind == "ini":
+            scan_ini(self.facts, rel, lines)
+        elif kind == "lock":
+            scan_lock(self.facts, rel, lines)
+        elif kind == "version-file":
+            scan_python_version_file(self.facts, rel, lines)
+        elif kind in ("ci", "docker"):
+            scan_ci_or_dockerfile(self.facts, rel, lines)
+        elif kind == "pyright":
+            for number, raw in enumerate(lines, 1):
+                scan_version_setting(self.facts, rel, number, raw)
+
+    def scan_included_requirements(self, queue: List[Tuple[Path, List[str]]]) -> None:
+        """Scan the files requirements files include with -r or -c, whatever their names."""
+        done = {path for path, _ in queue}
+        while queue:
+            path, lines = queue.pop(0)
+            for name in included_files(lines):
+                included = Path(os.path.normpath(path.parent / name))
+                if included in done:
+                    continue
+                done.add(included)
+                if not self.inside(included):
+                    continue
+                included_lines = self.read_lines(included)
+                if included_lines is not None:
+                    scan_requirements_txt(self.facts, self.rel(included), included_lines)
+                    queue.append((included, included_lines))
+
+    def scan_source(self, path: Path, source: bytes, tree: ast.Module) -> List[Finding]:
+        """The findings in a parsed file, or none when it is nested too deeply to scan."""
+        try:
+            return SourceScan(self.rel(path), source, tree, self).run()
+        except RecursionError as error:
+            # Code nested deeper than the scan can follow, such as a chain of a thousand
+            # attributes: the file is reported as skipped, not scanned in part.
+            self.skip(self.rel(path), f"RecursionError: {error}")
+            return []
 
     def config_kind(self, path: Path) -> Optional[str]:
         """Which configuration reader a file needs, or None when it is not one."""
@@ -2246,7 +2536,7 @@ class Project:
                         "D1",
                         REVIEW,
                         f"`{requirement.text}` holds pydantic 1, which permit 3 deprecates and "
-                        "permit 4.0 will drop; plan the move to pydantic 2",
+                        "permit 4.0 drops; plan the move to pydantic 2",
                     )
                 )
         if self.facts.pins_pydantic1() and not self.facts.pydantic1_filter_present:
@@ -2268,7 +2558,7 @@ class Project:
 
         def requirement_list(name: str) -> List[str]:
             return [
-                f"{item.path}:{item.line}: {item.text}"
+                f"{clipped(item.path)}:{item.line}: {item.text}"
                 for item in self.facts.requirements
                 if item.name == name
             ]
@@ -2276,11 +2566,12 @@ class Project:
         return {
             "permit_requirements": requirement_list("permit"),
             "permit_locked": [
-                f"{path}:{line}: {version}" for path, line, version in self.facts.locked_permit
+                f"{clipped(path)}:{line}: {version}"
+                for path, line, version in self.facts.locked_permit
             ],
             "pydantic_requirements": requirement_list("pydantic"),
             "python_pins": [
-                f"{path}:{line}: {text}" for path, line, text in self.facts.python_pins
+                f"{clipped(path)}:{line}: {text}" for path, line, text in self.facts.python_pins
             ],
             "uses_sync_client": self.uses_sync_client,
             "httpx_declared": "httpx" in self.declared,
@@ -2326,13 +2617,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             out.append(f"{key}: {value}")
     out.append("")
     out.extend(
-        f"{finding.path}:{finding.line}: {finding.change} {finding.safety} {finding.message}"
+        f"{clipped(finding.path)}:{finding.line}: {finding.change} {finding.safety} "
+        f"{finding.message}"
         for finding in findings
     )
     safe = sum(1 for finding in findings if finding.safety == SAFE)
     out.append(f"{len(findings)} findings: {safe} SAFE, {len(findings) - safe} NEEDS-REVIEW")
     out.extend(f"  {change}: {title} (references/changes.md)" for change, title in changes.items())
-    out.extend(f"skipped {item['path']}: {item['reason']}" for item in project.skipped)
+    out.extend(f"skipped {clipped(item['path'])}: {item['reason']}" for item in project.skipped)
     sys.stdout.write("\n".join(out) + "\n")
     return 0
 

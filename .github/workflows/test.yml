@@ -41,7 +41,7 @@ env:
   PYTHON_VERSION: "3.14"
   PROJECT_ID: 7f55831d77c642739bc17733ab0af138 #github actions project id (under 'Permit.io Tests' workspace)
   ENV_NAME: python-sdk-ci
-  # The PDP the `pytest` jobs run against, pinned by version and by the digest
+  # The PDP the `pytest` job runs against, pinned by version and by the digest
   # of that version's multi-arch image index, so a new PDP release cannot fail
   # CI. Docker pulls by the digest; the tag only names it.
   # Dependabot does not update this. The `e2e (latest PDP image)` job runs the
@@ -1009,8 +1009,8 @@ jobs:
       - name: Offline tests
         run: python -m pytest -q -m "not e2e"
 
-  # The migration skill's tests (skills/tests): MIGRATION.md, the skill and its
-  # scanner, checked against each other and against the SDK. They run apart from
+  # The migration skills' tests (skills/tests): MIGRATION.md, the skills and
+  # their scanners, checked against each other and against the SDK. They run apart from
   # the SDK's suite, with skills/tests/pytest.ini.
   migration-skill:
     name: Migration Skill Tests
@@ -1024,7 +1024,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # uv also provides the Python 3.9 the scanner runs on below.
+      # uv also provides Pythons 3.8 to 3.10 for the scanners in the tests below.
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -1039,27 +1039,13 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
+      # Customers run the scanners before they move off an older Python (3.8 or
+      # 3.9 for the 3.x skill, 3.8 to 3.10 for the 4.0 skill), so the tests also
+      # run both scanners on Python 3.8, 3.9 and 3.10, with `uv run --no-project
+      # --python`, over the sample apps and a file of odd but valid Python, and
+      # check that each reports what it reports on 3.14.
       - name: Migration skill tests
         run: uv run --no-sync pytest -q -c skills/tests/pytest.ini skills/tests
-
-      # Customers run the scanner before they move off Python 3.8/3.9, so it
-      # must still run there. --no-project keeps the SDK's environment and its
-      # requires-python out of it.
-      - name: Run the scanner on Python 3.9
-        run: |
-          set -euo pipefail
-          uv run --no-project --python 3.9 python \
-            skills/permit-python-3-migration/scripts/scan.py skills/tests/fixtures/v2_app --json \
-            > "${RUNNER_TEMP}/scan.json"
-          uv run --no-sync python - "${RUNNER_TEMP}/scan.json" <<'PY'
-          import json
-          import sys
-
-          report = json.load(open(sys.argv[1]))
-          if not report["findings"]:
-              sys.exit("the scanner found nothing in the 2.x sample app on Python 3.9")
-          print(f"Python 3.9: {len(report['findings'])} findings")
-          PY
 
   # The API reference site (PER-16775), built from mkdocs.yml with Zensical. The
   # build runs under .github/scripts/check_docs_build.py, which fails the job when

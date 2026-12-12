@@ -36,7 +36,7 @@ theme:
 nav:
   - Home: index.md
   - Async or blocking client: clients.md
-  - Upgrading to 3.0: migration.md
+  - Upgrading: migration.md
   - Reference:
       - reference/index.md
       - Async client: reference/permit.md
@@ -105,7 +105,7 @@ plugins:
         Guides:
           - index.md: The README, from installation and connections to logging and deprecations
           - clients.md: How the async client and the blocking client differ, and which to choose
-          - migration.md: What changed in 3.0.0, and what to change when upgrading from 2.x
+          - migration.md: What changed in 4.0.0 and 3.0.0, and how to upgrade from 3.x or 2.x
         # In the order of nav; a pattern lists its pages in path order. The last one adds any
         # other page under reference/. A page that matches twice is listed once.
         Reference:

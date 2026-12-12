@@ -9,8 +9,10 @@ Python SDK for interacting with the Permit.io full-stack permissions platform.
 pip install permit
 ```
 
-permit requires Python 3.11 or later, and CI tests it on Python 3.11 to 3.14. On Python 3.10,
-pip keeps installing permit 3.0.1, the last release that supports 3.10.
+permit requires Python 3.11 or later and pydantic 2.10 or later (2.12 or later on Python
+3.14), and CI tests it on Python 3.11 to 3.14. On Python 3.10, pip keeps installing permit
+3.0.1, the last release that supports 3.10. permit 4 does not run on pydantic 1: on pydantic 1,
+stay on permit 3.x (see [3.x support](#3x-support)).
 
 ## Documentation
 
@@ -19,13 +21,16 @@ pip keeps installing permit 3.0.1, the last release that supports 3.10.
 The [API reference](https://permitio.github.io/permit-python/) documents every public class
 and method of the SDK, and the models they take and return.
 
-## Upgrading from 2.x
+## Upgrading
 
-permit 3.0.0 requires Python 3.10 or later and raises the minimum versions of its dependencies.
-The [migration guide](https://github.com/permitio/permit-python/blob/main/MIGRATION.md) lists
-every breaking change, who it affects and what to change. To have an AI agent such as Claude Code
-do the upgrade, use the
-[permit-python-3-migration skill](https://github.com/permitio/permit-python/tree/main/skills/permit-python-3-migration).
+permit 4.0.0 removes what permit 3.x deprecated, and its models are pydantic 2 models. The
+[migration guide](https://github.com/permitio/permit-python/blob/main/MIGRATION.md) lists
+every breaking change of 4.0.0, and of 3.0.0 for an upgrade from 2.x, who it affects and what
+to change. To have an AI agent such as Claude Code do the upgrade, use the
+[permit-python-4-migration skill](https://github.com/permitio/permit-python/tree/main/skills/permit-python-4-migration)
+from 3.x, after the
+[permit-python-3-migration skill](https://github.com/permitio/permit-python/tree/main/skills/permit-python-3-migration)
+from 2.x.
 
 ## Connections
 
@@ -583,10 +588,12 @@ await permit.elements.approve_access_request(
 - The client does not keep the token. It goes in the `Authorization` header, and while a call
   runs, the SDK's log records and the exceptions it raises show `[REDACTED]` in its place, as
   for the API key. A token shorter than 12 characters, or with a space, a control character
-  or a character outside ASCII, raises pydantic's `ValidationError`, which does not show it,
-  before anything is sent. A traceback that shows each frame's values (loguru's
-  `diagnose=True`, error trackers that record local variables) still shows it, as the
-  method's argument.
+  or a character outside ASCII, raises pydantic's `ValidationError` before anything is sent.
+  The error does not hold the token: its message leaves it out, and its `errors()` and
+  `json()` have `"<hidden>"` in place of the input, also when the error is about another
+  argument of the call. A traceback that shows each frame's values
+  (loguru's `diagnose=True`, error trackers that record local variables) still shows it, as
+  the method's argument.
 - `elements_config_key` takes the same keys and ids as above. The SDK's API context must be
   the environment of the login; the API key is used only to look that environment up. The
   requests go to the Permit REST API, even with `proxy_facts_via_pdp`. The blocking client has
@@ -634,9 +641,7 @@ one may still see the old data:
 - `relationship_tuples.delete()`, `relationship_tuples.bulk_create()` and
   `relationship_tuples.bulk_delete()`.
 
-`tenants.create_user()` always goes to the API, so it does not wait either. A deprecated flat
-method on `permit.api`, such as `permit.api.sync_user()`, waits when the method its warning
-names does.
+`tenants.create_user()` always goes to the API, so it does not wait either.
 
 - How long the PDP waits is `facts_sync_timeout`, or the `timeout` of `wait_for_sync()` for
   the client it yields, sent as the `X-Wait-Timeout` header. With `0` the PDP does not wait:
@@ -658,10 +663,10 @@ names does.
 The package ships a `py.typed` marker (PEP 561), so mypy, pyright, ty and IDEs check your
 calls into the SDK against its type annotations. No pydantic mypy plugin is needed.
 
-- The SDK's models are pydantic v1 models under both pydantic majors (with pydantic 2
-  installed they come from `pydantic.v1`), and type checkers see them that way: use
-  `.dict()` and `.json()` on them, not `.model_dump()`. permit 4.0 makes them pydantic 2
-  models (see [Deprecations](#deprecations)).
+- The SDK's models are pydantic 2 models: use `.model_dump()` and `.model_dump_json()` on
+  them. pydantic's v1 names, such as `.dict()`, still run but warn with a
+  `DeprecationWarning`, and type checkers report them as deprecated. The `pydantic.mypy`
+  plugin checks the models if you use it.
 - Methods that take a model also accept an equivalent dict, such as
   `permit.api.users.create({"key": "user"})`, and bulk methods take a list of either.
   The dict is still validated at runtime.
@@ -697,11 +702,11 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
   requests and the PDP's responses at `"debug"`. With `"enable": True`, for a level name
   loguru does not know, the SDK logs a warning that names it and uses `"info"`.
 - `label` (default `"Permit"`) is put in square brackets before every message the SDK logs.
-- `json` is deprecated and not applied, and permit 4.0 removes it: a client created with it
-  warns (see [Deprecations](#deprecations)). For JSON output, give your application a
-  serialized sink in place of loguru's default one: `logger.remove()`, then
-  `logger.add(sys.stderr, serialize=True)`. Added next to the default sink, it prints every
-  record a second time.
+- For JSON output, give your application a serialized sink in place of loguru's default
+  one: `logger.remove()`, then `logger.add(sys.stderr, serialize=True)`. Added next to the
+  default sink, it prints every record a second time. The SDK has no JSON setting of its own:
+  permit 4.0 removed the `json` setting, which it never applied, and ignores it, as it ignores
+  any setting it does not define.
 - loguru's logger is process-wide, so these settings are too: the client created last
   decides whether the SDK logs, and the last one created with `"enable": True` decides the
   level and the label, for every client in the process. `wait_for_sync()` builds a new
@@ -754,72 +759,20 @@ permit = Permit(token="<YOUR_API_KEY>", log={"enable": True, "level": "debug"})
 
 ## Deprecations
 
-A future major release, permit 4.0, will remove the following. They still work in 3.x, and
-each one but the old model names and the pydantic v1 models issues a `DeprecationWarning`
-that says what to do instead.
-Once 4.0.0 is released, the last 3.x minor version gets security fixes for 12 months after
-4.0.0's release date, as the
+permit 4.0.0 removed what permit 3.x deprecated: the flat methods on `permit.api`,
+`PermitException`, `permit.api.tenants.add_user()`, the `detailed_key` argument of
+`permit.api.resource_instances.list()`, the `json` log setting, the model names the API schema
+replaced, and pydantic 1 support. The
+[migration guide](https://github.com/permitio/permit-python/blob/main/MIGRATION.md#removed-apis)
+gives the replacement for each. permit 4.0.0 deprecates nothing.
+
+## 3.x support
+
+permit 3.x gets security fixes, and only those, for 12 months after 4.0.0's release date, on
+its last minor version, 3.2.x, as the
 [security policy](https://github.com/permitio/permit-python/blob/main/SECURITY.md#supported-versions)
-says.
-
-- **pydantic 1 support.** On pydantic 1, `import permit` warns once. Upgrade to pydantic 2.
-  The SDK's models then come from `pydantic.v1`, so their methods stay the same, but
-  invalid input raises `pydantic.v1.ValidationError` rather than `pydantic.ValidationError`.
-  Catching `pydantic.v1.ValidationError` works under both majors in 3.x, but not in 4.0 (see
-  the pydantic v1 models below). Until you upgrade, the warning filter
-  `ignore:Support for pydantic 1:DeprecationWarning` silences the import warning.
-- **The flat methods on `permit.api`**, such as `permit.api.get_user()`. Use the grouped
-  APIs instead, such as `permit.api.users.get()`. Each flat method's warning names its
-  replacement.
-- **`permit.api.tenants.add_user()`**, an alias of `permit.api.tenants.create_user()`, added in
-  3.1.0. It warns when called, and permit 4.0 removes it. The route creates the user, so
-  `create_user()` is the name that says what it does.
-- **The `detailed_key` argument of `permit.api.resource_instances.list()`**, which sends a
-  query parameter the API has deprecated. Use `permit.api.resource_instances.list_detailed()`
-  instead (see [Detailed lists](#detailed-lists)). Only a call that passes `detailed_key=True`
-  or `detailed_key=False` warns.
-- **`PermitException`.** Catch `PermitConnectionError` instead: it is the only exception the
-  SDK raises that is a `PermitException`. permit 4.0 makes `PermitConnectionError` a direct
-  subclass of `PermitError`, so handlers of `PermitError` or `PermitConnectionError` keep
-  working. Importing `PermitException`, or reading `permit.PermitException` or
-  `permit.exceptions.PermitException`, warns at that line when it runs. So does pickling or
-  unpickling an instance of `PermitException` itself, not of `PermitConnectionError`: the
-  pickle names the class, which permit 4.0 removes. Other later uses of an
-  imported name do not. Type checkers flag it: mypy with `--enable-error-code deprecated`,
-  pyright in strict mode, ty by default. `import permit` does not issue this warning. A star
-  import of `permit` or `permit.exceptions` binds `PermitException`, so it warns once, at the
-  star-import line, even where the code never uses the name; importing the names the code uses
-  avoids it.
-  Until you change the code, the warning filter
-  `ignore:PermitException is deprecated:DeprecationWarning` silences it. Filters for the
-  message of earlier releases, "Use PermitError instead", do not match it.
-- **The `json` log setting (`log.log_as_json`).** The SDK does not apply it: its records
-  take the format of your application's loguru sinks. Creating a client whose `log` settings
-  set it, to `True` or `False`, warns at the line that creates the client, on both clients;
-  the client `wait_for_sync()` yields does not warn again. Remove the setting. For JSON logs,
-  replace loguru's default sink with a serialized one: `logger.remove()`, then
-  `logger.add(sys.stderr, serialize=True)`. Until you change the code, the warning filter
-  `ignore:log.log_as_json:DeprecationWarning` silences it.
-- **Model names the API schema replaced.** The schema now names five OPAL data models
-  `ConditionSetData`, `ResourceInstanceAttributeData`, `RoleData`, `TenantData` and
-  `UserData`. Each replaces two old names, one with the prefix
-  `DataGeneratorLibSchemasSchemaOpalData` and one with `PermitBackendSchemasSchemaOpalData`,
-  such as `PermitBackendSchemasSchemaOpalDataRoleData`. The old names refer to the new
-  classes, so `isinstance` checks keep matching. `PaginatedResultAccessRequestRead` stays as
-  it was; the schema replaced it with `PaginatedResultAccessRequestList`, whose items are
-  `AccessRequestList`. Import the new names instead. permit issues no warning for the old
-  names.
-- **pydantic v1 models.** permit 4.0 makes the SDK's models pydantic 2 models, and 3.x cannot
-  warn about it. Invalid input then raises `pydantic.ValidationError`, which
-  `except pydantic.v1.ValidationError` does not catch, and the v1 method names such as
-  `.dict()` warn: use `.model_dump()` there. With pydantic 2 installed, catching
-  `(pydantic.ValidationError, pydantic.v1.ValidationError)` works in 3.x and in 4.0. See D3 in
-  [MIGRATION.md](https://github.com/permitio/permit-python/blob/main/MIGRATION.md#d3-in-40-the-sdks-models-become-pydantic-2-models).
-
-By default, Python shows these warnings only when the code that triggers them is in
-`__main__`, such as the script you run. pytest shows them in its warnings summary. To see
-them elsewhere, such as in a web app, run Python with `-W default::DeprecationWarning` or
-set the environment variable `PYTHONWARNINGS=default::DeprecationWarning`.
+says. They are released from the `release/3.x` branch. To stay on 3.x until you can upgrade,
+require `permit>=3.2.0,<4`.
 
 ## Security
 

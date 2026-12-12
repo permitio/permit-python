@@ -5,7 +5,9 @@ pyproject.toml declares at the tagged commit. These tests run it as the build jo
 of python-sdk-publish.yml does, against planted pyproject.toml files. The last
 tests read that job with yq (mikefarah v4), check that the step runs before the
 version is set and the package built, and run the step's bash with a stand-in for
-`uv run --no-project python` that runs the script with this Python.
+`uv run --no-project python` that runs the script with this Python. They also run
+the step after it, which fails a release while SECURITY.md still holds the
+YYYY-MM-DD placeholder for the date 3.x security fixes end.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_check_release_version.py
@@ -336,3 +338,73 @@ def test_the_step_fails_a_tag_the_script_rejects(
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stdout.startswith(annotation)
     assert "injected\n" not in result.stdout
+
+
+PLACEHOLDER_STEP = "Check SECURITY.md has no date placeholder"
+
+
+def test_the_build_job_checks_security_md_before_it_builds(
+    build_steps: list[dict[str, Any]],
+) -> None:
+    placeholder_at = step_index(build_steps, PLACEHOLDER_STEP)
+
+    assert step_index(build_steps, "Checkout code") < placeholder_at
+    assert placeholder_at < step_index(build_steps, "Build Python package")
+    step = build_steps[placeholder_at]
+    assert "if" not in step
+    assert "continue-on-error" not in step
+    assert "${{" not in step["run"]
+
+
+def run_placeholder_step(
+    build_steps: list[dict[str, Any]], tmp_path: Path, security_md: str | None
+) -> subprocess.CompletedProcess[str]:
+    """Runs the step as `shell: bash` does, in a checkout with this SECURITY.md, or none."""
+    step = build_steps[step_index(build_steps, PLACEHOLDER_STEP)]
+    assert step["shell"] == "bash"
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    if security_md is not None:
+        (checkout / "SECURITY.md").write_text(security_md, encoding="utf-8")
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    return subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
+        [tool("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        env={"PATH": os.environ["PATH"]},
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_step_passes_a_security_md_with_the_date(
+    build_steps: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    security_md = "| 3.2.x   | Security fixes until 2027-12-31 |\n"
+
+    result = run_placeholder_step(build_steps, tmp_path, security_md)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == ""
+
+
+def test_the_step_fails_a_security_md_with_the_placeholder(
+    build_steps: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    security_md = "# Security\n\n| 3.2.x   | Security fixes until YYYY-MM-DD |\n"
+
+    result = run_placeholder_step(build_steps, tmp_path, security_md)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout.startswith("3:| 3.2.x   | Security fixes until YYYY-MM-DD |\n")
+    assert "::error title=Date placeholder in SECURITY.md::Replace YYYY-MM-DD" in result.stdout
+
+
+def test_the_step_fails_without_a_security_md(
+    build_steps: list[dict[str, Any]], tmp_path: Path
+) -> None:
+    result = run_placeholder_step(build_steps, tmp_path, None)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "::error title=Unreadable SECURITY.md::" in result.stdout

@@ -59,6 +59,8 @@ The same checks one tool at a time:
 uv run ruff check              # lint (the rule set is `select = ["ALL"]` minus justified ignores)
 uv run ruff format             # format
 uv run mypy                    # strict type check of every Python file but the generated models
+                               # and the 4.0 skill's scripts/scan.py, which the next line checks
+uv run mypy skills/permit-python-4-migration/scripts/scan.py
 uv run ty check                # the same files with ty's default rules
 uv run typos                   # spelling
 ```
@@ -77,10 +79,11 @@ uv run typos                   # spelling
   groups minor and patch runtime updates in the `runtime` group of `.github/dependabot.yml`,
   apart from the dev pins, so add a new runtime dependency to that group's patterns. Update
   the comment above the floor too. For every runtime dependency but pydantic, a new one
-  included, `skills/tests` fails until section C3 of `MIGRATION.md` and of the migration
-  skill's `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor.
-  Read the new release's changelog too, and describe in both C3 sections any change your
-  users will see, as they do for loguru 0.8.0's default format. pydantic is the exception:
+  included, `skills/tests` fails until section V3 of `MIGRATION.md` and of the
+  permit-python-4-migration skill's `references/changes.md`, and that skill's
+  `scripts/scan.py`, name the new floor. Read the new release's changelog too, and describe in
+  both V3 sections any change your users will see. The permit-python-3-migration skill and
+  section C3 describe permit 3.2.0's floors, and stay at them. pydantic is the exception:
   Dependabot does not update it, and it has one floor per Python range: the lowest release
   that installs on that Python, has no known advisory and passes the offline suite there,
   for the reasons in the comments above its lines. The `compatibility` job's `floor` legs
@@ -179,6 +182,26 @@ A test that runs longer than 120 seconds gets the stack of every thread printed
 then named in the log before the CI job's timeout cancels the run. `test_ci_checks.py` keeps
 the setting below the timeout of every job that runs these tests.
 
+`tests/test_wire_compat_offline.py` compares what each case of `tests/wire_compat.py` sends and
+returns with what permit 3.2.0 did, recorded in `tests/fixtures/wire_compat_3_2_0.json`. The record
+is 3.2.0's, so a change to what this SDK sends or returns doesn't call for a new one: the requests
+must stay the same, and a deliberate change to a result goes in the test's `EXPECTED_CHANGES` and
+in MIGRATION.md. Record again after adding a case to `CASES`, since the test fails while a case
+has no record, or after changing one, with `scripts/record_wire_compat.py` and permit 3.2.0 from
+PyPI, once on pydantic 1 and once on pydantic 2; the two records must be the same file.
+`--exclude-newer-package permit=false` exempts permit 3.2.0 from the 7-day cooldown in
+`pyproject.toml`, which `uv pip` applies too:
+
+```sh
+uv venv --python 3.12 /tmp/p320
+uv pip install --python /tmp/p320 --exclude-newer-package permit=false permit==3.2.0
+uv venv --python 3.12 /tmp/p320-1
+uv pip install --python /tmp/p320-1 --exclude-newer-package permit=false permit==3.2.0 'pydantic<2'
+/tmp/p320/bin/python -I scripts/record_wire_compat.py /tmp/record.json
+/tmp/p320-1/bin/python -I scripts/record_wire_compat.py /tmp/record-1.json
+cmp /tmp/record.json /tmp/record-1.json && cp /tmp/record.json tests/fixtures/wire_compat_3_2_0.json
+```
+
 ### Skipped tests
 
 A skipped test is a test that did not run, so CI fails a run that skipped one without a
@@ -217,7 +240,18 @@ the newest.
 `tests/test_typing_surface.py` runs mypy on `tests/type_check/consumer.py` the way a user's
 project sees an installed permit, and fails while `permit/_sync_types.pyi` is out of date
 (see [Regenerating the sync stubs](#regenerating-the-sync-stubs)). The `mypy` hook
-type-checks the SDK itself, strictly and with the pydantic plugin (see [Setup](#setup)).
+type-checks the SDK itself, strictly and with the pydantic plugin (see [Setup](#setup)). It
+leaves out the permit-python-4-migration skill's `scripts/scan.py`, which mypy would map to
+the same module, `scan`, as the 3.x skill's, and the `mypy-4-migration-scanner` hook checks
+that file on its own, with the same settings. The two runs by hand:
+
+```sh
+uv run mypy
+uv run mypy skills/permit-python-4-migration/scripts/scan.py
+```
+
+`tests/test_mypy_config.py` plants type errors in a copy of the configuration and checks
+that one of the two runs reports each.
 
 The `ty` hook runs [ty](https://docs.astral.sh/ty/) on the files mypy checks, except
 `tests/type_check`, with its default rules and the settings in `[tool.ty]` in `pyproject.toml`.
@@ -246,12 +280,19 @@ uv run --locked python -m tests.benchmark_connection_reuse --calls 500
 
 ### The migration skill's tests
 
-`skills/tests` checks `MIGRATION.md` and the permit-python-3-migration skill against each
-other and against the SDK. It runs apart from the SDK's suite, with its own pytest config:
+`skills/tests` checks `MIGRATION.md` and the permit-python-3-migration and
+permit-python-4-migration skills against each other and against the SDK. It runs apart from
+the SDK's suite, with its own pytest config. It also runs both skills' scanners on Python 3.8,
+3.9 and 3.10, as projects on those Pythons run them, through `uv run --no-project --python`;
+uv downloads each of those Pythons the first time:
 
 ```sh
 uv run python -m pytest -c skills/tests/pytest.ini skills/tests
 ```
+
+If uv doesn't have one of those Pythons and can't download it (offline, or with
+`UV_PYTHON_DOWNLOADS=never`), its tests fail; `-k "not oldest_pythons"` leaves out the tests on
+all three.
 
 See [skills/tests/README.md](skills/tests/README.md).
 
@@ -653,7 +694,8 @@ Regenerating overwrites those edits, so they have to be re-applied by hand.
    their own use, such as one from `typing`, goes in that test's `NOT_EXPORTED` instead. Keep
    every name a release exported until the next major: when the schema renames a class, add the
    old name to the block at the end of the file as an alias of the new class; when it drops one,
-   keep the class by hand with an allowlist entry. Add either to the README's Deprecations list.
+   keep the class by hand with an allowlist entry. List either in the README's Deprecations
+   section, so users know the next major removes it.
 
 5. Run the schema drift check, the offline tests and `uv run prek run --all-files`.
 
@@ -825,7 +867,7 @@ on any broken link in the site:
   that resolves to nothing, or a `:::` line that names no object.
 - `--strict` checks only the links of the pages under `docs/`, before they are rendered. The
   links in docstrings, and in `README.md` and `MIGRATION.md`, which the home page and
-  "Upgrading to 3.0" include, come later, so the gate reads the built site: each relative
+  "Upgrading" include, come later, so the gate reads the built site: each relative
   link must reach a page or file of the site, and its `#anchor` an id on that page. It lists
   each broken one with the built page that has it, such as
   `reference/api/roles/index.html: ../../nope/: reference/nope/index.html does not exist`.
@@ -885,7 +927,7 @@ becomes its docstring, with each placeholder the API spec writes in it put in ba
   Reference section; list it above that pattern to place it in the order of `nav`. Any other
   page needs an entry in a section of the plugin, or the gate fails for want of its Markdown
   copy. A line `::: permit.module.Name` renders that object. The home page and
-  "Upgrading to 3.0" include `README.md` and `MIGRATION.md`: edit those files, and link from
+  "Upgrading" include `README.md` and `MIGRATION.md`: edit those files, and link from
   them with absolute URLs, which work on GitHub, PyPI and the site alike. In them, and on any
   page, indent a list, a table, a code block or a second paragraph that belongs to a list item
   by 4 spaces, and leave a blank line above the next item after such a block. GitHub nests a
@@ -944,6 +986,16 @@ To release version `X.Y.Z`:
 
 These steps release 4.x and later from `main`. 3.x is released from `release/3.x` instead
 (see [Releasing a 3.x security fix](#releasing-a-3x-security-fix)).
+
+The publish workflow fails a release while `SECURITY.md` still says `YYYY-MM-DD` (step 1).
+`MIGRATION.md` tells users to download `permit-python-4-migration.skill` from the 4.0.0
+release, so before you publish 4.0.0, build it from the merge commit of step 1 and attach it
+to the GitHub release. Attach a new one to a later release that changes the skill:
+
+```sh
+cd skills
+zip -r ../permit-python-4-migration.skill permit-python-4-migration -x '*/__pycache__/*'
+```
 
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
 `published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z`,

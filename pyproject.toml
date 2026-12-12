@@ -9,7 +9,7 @@ build-backend = "uv_build"
 name = "permit"
 # Set with `uv version --no-sync X.Y.Z` before a release: the release tag must name this
 # version, or python-sdk-publish.yml fails before it builds (CONTRIBUTING.md, Releasing).
-version = "3.2.0"
+version = "4.0.0"
 description = "Permit.io python sdk"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -269,10 +269,10 @@ extend-exclude = ["permit/api/models.py", "skills/tests/fixtures"]
 force-exclude = true
 
 [tool.ruff.per-file-target-version]
-# The migration scanner runs on the project being migrated, before it has moved
-# off Python 3.8 or 3.9 (its docstring says so, and CI runs it on 3.9), so no
-# fix may use syntax newer than 3.8.
-"skills/permit-python-3-migration/scripts/*.py" = "py38"
+# The migration scanners run on the project being migrated, before it has moved
+# off Python 3.8, 3.9 or 3.10 (their docstrings say so, and the migration skill's
+# tests run them on 3.8 to 3.10), so no fix may use syntax newer than 3.8.
+"skills/permit-python-{3,4}-migration/scripts/*.py" = "py38"
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -386,7 +386,7 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "permit.api.model_base.P
 "permit/__init__.py" = ["F405"]
 # These are standalone CLI programs, not library code: writing the rendered
 # report to stdout IS their interface, so the "no print" rule does not apply.
-"{.github/scripts,scripts,skills/permit-python-3-migration/scripts}/*.py" = [
+"{.github/scripts,scripts,skills/permit-python-{3,4}-migration/scripts}/*.py" = [
     "T201",
     "INP001", # standalone scripts run by path, not an importable package
 ]
@@ -397,12 +397,12 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "permit.api.model_base.P
 # The migration skill's tests are run by path with their own pytest.ini, like
 # the CI scripts' tests, not imported as a package.
 "skills/tests/*.py" = ["INP001"]
-# The migration scanner runs on Python 3.8, where builtin generics fail at runtime, and
-# keeps its annotations evaluated as written rather than add a __future__ import (FA100).
-# Each of its checks walks the syntax cases it recognizes in one function; split up, a
-# rule would be scattered over helpers that mean nothing on their own. Its literals are
+# The migration scanners run on Python 3.8, where builtin generics fail at runtime, and
+# keep their annotations evaluated as written rather than add a __future__ import (FA100).
+# Each of their checks walks the syntax cases it recognizes in one function; split up, a
+# rule would be scattered over helpers that mean nothing on their own. Their literals are
 # version components (3.10's minor, the parts `~=` needs) and argument counts (PLR2004).
-"skills/permit-python-3-migration/scripts/scan.py" = [
+"skills/permit-python-{3,4}-migration/scripts/scan.py" = [
     "FA100",
     "C901",
     "PLR0911",
@@ -425,8 +425,15 @@ certifi = "certifi"
 [tool.mypy]
 python_version = "3.11"
 files = ["permit", "tests", ".github/scripts", "scripts", "skills"]
-# The sample apps are the migration scanner's test input (see [tool.ruff]).
-exclude = ["^skills/tests/fixtures/"]
+exclude = [
+    # The sample apps are the migration scanners' test input (see [tool.ruff]).
+    "^skills/tests/fixtures/",
+    # Both migration skills hold a scripts/scan.py, and mypy maps both to one module,
+    # `scan`, which a run can check only once. The mypy-4-migration-scanner hook in
+    # .pre-commit-config.yaml checks this one on its own; this run checks every other
+    # file of the skill (tests/test_mypy_config.py).
+    "^skills/permit-python-4-migration/scripts/scan\\.py$",
+]
 strict = true
 warn_unreachable = true
 enable_error_code = [

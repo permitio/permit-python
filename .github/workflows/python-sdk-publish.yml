@@ -125,6 +125,28 @@ jobs:
           uv run --no-project python .github/scripts/check_release_version.py
           "${RELEASE_TAG}" pyproject.toml
 
+      # SECURITY.md gives the date 3.x security fixes end. The 4.0.0 release
+      # pull request puts it in for the YYYY-MM-DD placeholder (CONTRIBUTING.md,
+      # Releasing), so a release whose SECURITY.md still has the placeholder
+      # fails here, before anything is built. .github/scripts/
+      # test_check_release_version.py runs this step.
+      - name: Check SECURITY.md has no date placeholder
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          grep -n 'YYYY-MM-DD' SECURITY.md || status=$?
+          if [[ "${status}" -eq 0 ]]; then
+            message="Replace YYYY-MM-DD in SECURITY.md with the date 3.x security fixes"
+            message+=" end, 12 months after this release, and release that commit."
+            echo "::error title=Date placeholder in SECURITY.md::${message}"
+            exit 1
+          fi
+          if [[ "${status}" -ne 1 ]]; then
+            echo "::error title=Unreadable SECURITY.md::grep could not read SECURITY.md."
+            exit 1
+          fi
+
       # The release tag is attacker-influenceable text, so it is passed through
       # the environment rather than interpolated into the shell body. zizmor
       # flags the `${{ }}`-in-run pattern as template-injection; env-passing is
@@ -220,7 +242,7 @@ jobs:
           # release downloads the binary and checks it against the checksums
           # of its Trivy release.
           cache: false
-          # The migration skill's sample apps pin vulnerable versions on
+          # The migration skills' sample apps pin vulnerable versions on
           # purpose and are never installed (skills/tests/README.md).
           skip-dirs: skills/tests/fixtures
           # uv.lock pins this repository's own CI environment, not what a

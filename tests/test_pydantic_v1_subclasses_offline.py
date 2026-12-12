@@ -8,7 +8,9 @@ created. pydantic 2's own validators, its deprecated v1-style ones, `pydantic.Fi
 `class Config:` are left to pydantic.
 """
 
+import re
 import warnings
+from pathlib import Path
 from typing import Annotated, Any, Generic, TypeVar
 
 import pydantic
@@ -39,6 +41,7 @@ GUIDE = (
     " https://github.com/permitio/permit-python/blob/main/MIGRATION.md"
     "#m2-subclasses-are-pydantic-2-models"
 )
+MIGRATION = Path(__file__).resolve().parents[1] / "MIGRATION.md"
 _T = TypeVar("_T")
 # pydantic's warning for a class-based config: a PydanticDeprecatedSince20, which is a
 # DeprecationWarning, on recent pydantic, and a plain DeprecationWarning on pydantic 2.10.
@@ -116,6 +119,14 @@ def test_a_subclass_with_each_pydantic_v1_use_is_refused_with_all_of_them() -> N
         "- Checked.check_all is a pydantic.v1 @root_validator, which pydantic 2 does not run."
         " Use @pydantic.model_validator.\n" + GUIDE
     )
+
+
+def test_the_guide_link_reaches_a_heading_of_the_migration_guide() -> None:
+    headings = re.findall(r"^#{1,6} (.+)$", MIGRATION.read_text(), re.MULTILINE)
+    # GitHub's anchor: lower case, punctuation other than - and _ dropped, spaces as -.
+    anchors = {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+    assert GUIDE.rsplit("#", 1)[1] in anchors
 
 
 def test_a_subclass_with_pydantic_2_validators_is_accepted() -> None:
