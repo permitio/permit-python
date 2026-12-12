@@ -2,9 +2,9 @@
 
 Griffe reads the SDK the way the site's build does, statically and with the extension, and
 these tests check what the site would show: blocking signatures for the blocking classes,
-taken from the stub by full path, deprecation labels, pydantic field descriptions, a
-models page that lists exactly the models the SDK's methods take and return, and no
-docstring that the site would render wrongly without a warning the docs build gate sees.
+taken from the stub by full path, context managers, pydantic field descriptions, a models
+page that lists exactly the models the SDK's methods take and return, and no docstring that
+the site would render wrongly without a warning the docs build gate sees.
 """
 
 import re
@@ -102,9 +102,6 @@ def test_names_bound_in_both_branches_show_the_type_checking_one(
     model_input = permit_package["utils.model_input.ModelInput"]
     assert model_input.is_attribute
     assert str(model_input.value) == "_Model | dict[str, Any]"
-    # A runtime import is left alone: the models import pydantic per major, and bind
-    # `EmailStr = str` under `if _typing.TYPE_CHECKING:`.
-    assert permit_package["api.models.EmailStr"].target_path == "pydantic.v1.EmailStr"
 
 
 @pytest.mark.parametrize(
@@ -164,6 +161,39 @@ def test_the_type_checking_branch_binding_is_documented(
             assert value.target_path == documented
 
 
+def test_a_member_a_class_defines_only_at_runtime_is_not_documented() -> None:
+    package = {
+        "__init__.py": "",
+        "api.py": (
+            "from typing import TYPE_CHECKING\n"
+            "class Model:\n"
+            "    def checked(self) -> None: ...\n"
+            "    if not TYPE_CHECKING:\n"
+            "        def __init__(self, *args, **data): ...\n"
+            "        limit = 3\n"
+            "        def replaced(self): ...\n"
+            "    else:\n"
+            "        def replaced(self) -> int: ...\n"
+        ),
+    }
+    extensions = griffe.load_extensions(str(EXTENSION))
+    with griffe.temporary_visited_package("runtime", package, extensions=extensions) as module:
+        model = module["api.Model"]
+        assert set(model.members) == {"checked", "replaced"}
+        assert str(model.members["replaced"].returns) == "int"
+
+
+def test_the_overrides_of_the_models_base_class_are_not_documented(
+    permit_package: griffe.Module,
+) -> None:
+    """The site shows pydantic's signatures, as type checkers do, not ``(*args, **data)``."""
+    base = permit_package["api.model_base.PermitBaseModel"]
+
+    assert "__init__" not in base.members
+    assert "model_dump" not in base.members
+    assert "model_validate" not in base.members
+
+
 @pytest.mark.parametrize("path", ["permit.Permit.wait_for_sync", "sync.Permit.wait_for_sync"])
 def test_a_context_manager_returns_what_type_checkers_see(
     permit_package: griffe.Module, path: str
@@ -218,35 +248,6 @@ def test_a_context_manager_it_cannot_read_fails_the_load() -> None:
         griffe.temporary_visited_package("contexts", package, extensions=extensions),
     ):
         pass
-
-
-@pytest.mark.parametrize(
-    ("path", "replacement"),
-    [
-        ("api.deprecated.DeprecatedApi.get_user", "use permit.api.users.get() instead."),
-        ("api.sync_api_client.SyncDeprecatedApi.get_user", "use permit.api.users.get() instead."),
-        ("api.tenants.TenantsApi.add_user", "use permit.api.tenants.create_user() instead."),
-        ("api.sync_api_client.SyncTenantsApi.add_user", "use permit.api.tenants.create_user()"),
-        ("exceptions.PermitException", "catch PermitConnectionError instead"),
-    ],
-)
-def test_deprecations_are_labelled_with_their_message(
-    permit_package: griffe.Module, path: str, replacement: str
-) -> None:
-    obj = permit_package[path]
-    assert "deprecated" in obj.labels
-    sections = obj.docstring.parsed
-    notice = sections[-1]
-    assert notice.kind is griffe.DocstringSectionKind.admonition
-    assert notice.title == "Deprecated"
-    assert "will be removed in permit 4.0" in notice.value.contents
-    assert replacement in notice.value.contents
-
-
-def test_methods_that_are_not_deprecated_carry_no_label(permit_package: griffe.Module) -> None:
-    assert "deprecated" not in permit_package["api.tenants.TenantsApi.create_user"].labels
-    stub = permit_package["api.sync_api_client.SyncTenantsApi"]
-    assert "deprecated" not in stub.members["create_user"].labels
 
 
 def test_pydantic_fields_are_documented_from_their_field_call(
@@ -324,26 +325,6 @@ def test_the_models_page_lists_the_models_of_public_signatures(
     assert not missing, f"Add these models to the members list in {page}: {missing}"
     assert not extra, f"No public method takes or returns these; remove them: {extra}"
     assert listed == sorted(listed, key=str.lower), "Keep the members list alphabetical."
-
-
-def test_a_deprecation_message_it_cannot_read_fails_the_load() -> None:
-    package = {
-        "__init__.py": "",
-        "api.py": (
-            "from permit.utils.deprecation import deprecated\n"
-            "MESSAGE = 'gone'\n"
-            "class Api:\n"
-            "    @deprecated(MESSAGE)\n"
-            "    async def old(self) -> None:\n"
-            '        """Old."""\n'
-        ),
-    }
-    extensions = griffe.load_extensions(str(EXTENSION))
-    with (
-        pytest.raises(ValueError, match="Cannot read the deprecation message 'MESSAGE'"),
-        griffe.temporary_visited_package("deprecations", package, extensions=extensions),
-    ):
-        pass
 
 
 def test_a_field_description_placeholder_is_put_in_backticks() -> None:

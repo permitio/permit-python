@@ -24,8 +24,6 @@ a 404 there counts as success. No PDP is involved: every route is on the API.
 """
 
 import asyncio
-import functools
-from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from typing import Any, Final, NamedTuple, TypedDict
 from uuid import UUID
@@ -35,12 +33,9 @@ import pytest
 
 from permit import Permit
 from permit.api.models import RequestStatus
-from permit.api.roles import RolesApi
-from permit.api.tenants import TenantsApi
-from permit.api.users import UsersApi
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
-from tests.utils import delete_quietly, unique_key
+from tests.utils import create, unique_key
 
 pytestmark = pytest.mark.e2e
 
@@ -51,13 +46,6 @@ RATE_LIMITED: Final[int] = 429
 # environment hits the API's burst limit during teardown.
 RATE_LIMIT_ATTEMPTS: Final[int] = 9
 MAX_BACKOFF_S: Final[float] = 30.0
-
-
-@pytest.fixture
-async def teardown() -> AsyncIterator[AsyncExitStack]:
-    """The deletes a test registers, run once the test ends."""
-    async with AsyncExitStack() as stack:
-        yield stack
 
 
 async def send(permit: Permit, method: str, url: str, body: object = None) -> int:
@@ -80,14 +68,6 @@ async def send(permit: Permit, method: str, url: str, body: object = None) -> in
             await asyncio.sleep(delay)
     msg = "unreachable"
     raise AssertionError(msg)
-
-
-async def create(
-    teardown: AsyncExitStack, api: RolesApi | TenantsApi | UsersApi, key: str, data: dict[str, Any]
-) -> None:
-    """Create an object through ``api``, its delete registered first."""
-    teardown.push_async_callback(delete_quietly, functools.partial(api.delete, key), key)
-    await api.create({"key": key, **data})
 
 
 async def delete_element(permit: Permit, url: str) -> None:

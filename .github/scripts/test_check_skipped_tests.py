@@ -318,8 +318,8 @@ def test_only_an_entry_for_its_module_covers_a_module_skip(tmp_path: Path) -> No
 
 
 def test_an_entry_that_matches_no_skip_is_not_an_error(tmp_path: Path) -> None:
-    # The pydantic lanes skip different tests, and a run without the e2e tests skips none
-    # of theirs, so one run never sees every entry used.
+    # The jobs skip different tests (the cloud PDP module runs in one leg only), and a run
+    # without the e2e tests skips none of theirs, so one run never sees every entry used.
     module(tmp_path, "tests.test_a")
     junit = plant(tmp_path, report(("tests.test_a", "test_x", None)))
     listed = allowlist(tmp_path, [entry("tests.test_a::test_y")])
@@ -600,7 +600,7 @@ def test_only_one_step_runs_the_environment_copy_test_and_only_it_has_the_projec
     # suite with the scratch environment's key leaves the module out, so none skips it.
     steps = workflow["jobs"]["pytest"]["steps"]
     (copy,) = [s for s in steps if s.get("name") == COPY_STEP]
-    assert copy["if"] == "env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'"
+    assert copy["if"] == "env.RUN_E2E == 'true'"
     # A failure here fails the job: the test is not advisory.
     assert "continue-on-error" not in copy
     assert copy["env"]["PROJECT_PDP_API_KEY"] == PROJECT_KEY_EXPRESSION
@@ -613,7 +613,7 @@ def test_only_one_step_runs_the_environment_copy_test_and_only_it_has_the_projec
     assert copy["env"]["COPY_ENV_PREFIX"] == (
         "${{ env.ENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}-copy"
     )
-    # Its own record: the recorder overwrites its file, and the lane's record is another.
+    # Its own record: the recorder overwrites its file, and the job's record is another.
     assert copy["env"]["PERMIT_API_COVERAGE_RECORD"] == (
         "${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl"
     )

@@ -2,8 +2,8 @@
 
 ``permit/api/models.py`` is generated from https://api.permit.io/v2/openapi.json. These tests
 pin what the regeneration changed that callers can see: values the API sends that the old
-models rejected, the error codes it added, and the classes it renamed, whose old names stay
-importable until permit 4.0. They also pin the hand fixes a regeneration has to re-apply
+models rejected, the error codes it added, and the classes it renamed, whose old names
+permit 4.0 removed. They also pin the hand fixes a regeneration has to re-apply
 (CONTRIBUTING.md, "Regenerating the API models"), so a regeneration that drops one fails here.
 
 Each test parses a model directly: no SDK method returns these models, or the wire tests
@@ -11,6 +11,7 @@ already cover the method. No API key, PDP or network is involved.
 """
 
 from datetime import UTC, datetime
+from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
@@ -21,8 +22,8 @@ from permit.api import models
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).isoformat()
 
-# The old name of each class the spec renamed, and the name it has now. Each new name
-# replaces two old ones.
+# The old name of each class the spec renamed, and the name it has now: permit 3 kept the old
+# names, and 4.0 removed them. Each new OPAL data name replaces two old ones.
 RENAMED = {
     "DataGeneratorLibSchemasSchemaOpalDataConditionSetData": "ConditionSetData",
     "DataGeneratorLibSchemasSchemaOpalDataResourceInstanceAttributeData": (
@@ -38,6 +39,9 @@ RENAMED = {
     "PermitBackendSchemasSchemaOpalDataRoleData": "RoleData",
     "PermitBackendSchemasSchemaOpalDataTenantData": "TenantData",
     "PermitBackendSchemasSchemaOpalDataUserData": "UserData",
+    # Not an alias: permit 3 kept the class by hand after the spec replaced it, with another
+    # item model.
+    "PaginatedResultAccessRequestRead": "PaginatedResultAccessRequestList",
 }
 
 FULL_DATA_CLASSES = [
@@ -55,13 +59,21 @@ NEW_ERROR_CODES = [
 ]
 
 
-@pytest.mark.parametrize(("old", "new"), sorted(RENAMED.items()))
-def test_a_renamed_class_keeps_its_old_name_in_both_modules(old: str, new: str) -> None:
-    replacement = getattr(models, new)
+@pytest.mark.parametrize("module", [models, permit], ids=["models", "permit"])
+@pytest.mark.parametrize("name", [*sorted(RENAMED), "NoSuchModel"])
+def test_an_old_class_name_raises_attribute_error_as_a_name_never_defined(
+    module: ModuleType, name: str
+) -> None:
+    with pytest.raises(
+        AttributeError, match=rf"^module '{module.__name__}' has no attribute '{name}'$"
+    ):
+        getattr(module, name)
+    assert name not in permit.__all__
 
-    assert getattr(models, old) is replacement
-    assert getattr(permit, old) is replacement
-    assert old in permit.__all__
+
+@pytest.mark.parametrize("new", sorted(set(RENAMED.values())))
+def test_the_name_that_replaced_an_old_one_is_exported(new: str) -> None:
+    assert getattr(permit, new) is getattr(models, new)
     assert new in permit.__all__
 
 
@@ -86,7 +98,7 @@ def full_data(**overrides: Any) -> dict[str, Any]:
 def test_full_data_parses_the_nulls_the_api_sends(full_data_class: str) -> None:
     model = getattr(models, full_data_class)
 
-    parsed = model.parse_obj(
+    parsed = model.model_validate(
         full_data(
             users={"alice": {"roleAssignments": None, "attributes": None}},
             tenants={"default": {"attributes": None}},
@@ -104,16 +116,11 @@ def test_full_data_parses_the_nulls_the_api_sends(full_data_class: str) -> None:
     assert parsed.roles["viewer"].grants is None
     assert parsed.role_permissions["document"]["viewer"].grants is None
     assert parsed.mapping_rules["document"][0]["action"] is None
-    # What the old names read: objects of the renamed classes.
-    assert isinstance(parsed.users["alice"], models.DataGeneratorLibSchemasSchemaOpalDataUserData)
-    assert isinstance(parsed.roles["viewer"], models.PermitBackendSchemasSchemaOpalDataRoleData)
-    assert isinstance(
-        parsed.condition_sets["us"], models.PermitBackendSchemasSchemaOpalDataConditionSetData
-    )
-    assert isinstance(
-        parsed.resource_instances["document:1"],
-        models.DataGeneratorLibSchemasSchemaOpalDataResourceInstanceAttributeData,
-    )
+    # Objects of the classes the spec renamed.
+    assert isinstance(parsed.users["alice"], models.UserData)
+    assert isinstance(parsed.roles["viewer"], models.RoleData)
+    assert isinstance(parsed.condition_sets["us"], models.ConditionSetData)
+    assert isinstance(parsed.resource_instances["document:1"], models.ResourceInstanceAttributeData)
 
 
 @pytest.mark.parametrize("code", NEW_ERROR_CODES)
@@ -133,9 +140,9 @@ def test_pdp_values_parse_without_the_factdb_settings_the_api_dropped() -> None:
         "CONTROL_PLANE_PDP_DELTAS_API": "https://deltas.example.com",
     }
 
-    parsed = models.PdpValues.parse_obj(values)
+    parsed = models.PdpValues.model_validate(values)
 
-    assert parsed.dict() == values
+    assert parsed.model_dump() == values
 
 
 def api_history_event(**fields: Any) -> dict[str, Any]:
@@ -157,7 +164,7 @@ def api_history_event(**fields: Any) -> dict[str, Any]:
 def test_api_history_event_bodies_stay_the_text_the_api_sent() -> None:
     request_body = '{"key": "user-1", "first_name": "Zoë"}'
 
-    parsed = models.APIHistoryEventFullRead.parse_obj(
+    parsed = models.APIHistoryEventFullRead.model_validate(
         api_history_event(request_body=request_body, response_body="")
     )
 
@@ -168,7 +175,7 @@ def test_api_history_event_bodies_stay_the_text_the_api_sent() -> None:
 def test_http_methods_members_are_their_strings() -> None:
     assert isinstance(models.HttpMethods.post, str)
     assert models.HttpMethods.post == "post"
-    assert models.OPALHttpFetcherConfig.parse_obj({"method": "put"}).method == "put"
+    assert models.OPALHttpFetcherConfig.model_validate({"method": "put"}).method == "put"
 
 
 def elements_config(**fields: Any) -> dict[str, Any]:
@@ -193,7 +200,7 @@ def elements_config(**fields: Any) -> dict[str, Any]:
 def test_elements_config_settings_keep_the_nulls_the_api_sends() -> None:
     settings = {"logo_url": None, "rows_per_page": 25, "dark_mode": True, "title": "Users"}
 
-    parsed = models.ElementsConfigRead.parse_obj(elements_config(settings=settings))
+    parsed = models.ElementsConfigRead.model_validate(elements_config(settings=settings))
 
     assert parsed.settings == settings
 
@@ -203,7 +210,7 @@ def test_elements_config_settings_keep_the_nulls_the_api_sends() -> None:
 
 def test_opal_update_callback_parses_each_fetcher_config() -> None:
     """Hand fix: the generator types the spec's ``[url, config]`` pair as a bare ``list``."""
-    parsed = models.OPALUpdateCallback.parse_obj(
+    parsed = models.OPALUpdateCallback.model_validate(
         {
             "callbacks": [
                 "https://hooks.example.com/plain",
@@ -222,9 +229,61 @@ def test_opal_update_callback_parses_each_fetcher_config() -> None:
     assert config.headers == {"X-A": "1"}
 
 
+@pytest.mark.parametrize(
+    ("field", "model"),
+    [
+        ("organization_object", models.OrganizationObj),
+        ("project_object", models.ProjectObj),
+        ("environment_object", models.EnvironmentObj),
+        ("pdp_config_object", models.PdpConfigObj),
+    ],
+)
+def test_audit_log_objects_parse_into_their_model(field: str, model: type) -> None:
+    """Hand fix: a union of a model and a dict tries the model first, as pydantic 1 did.
+
+    pydantic 2's default union mode keeps the dict the JSON gave, since the model's fields
+    read only after a conversion, such as of a string to a UUID or a datetime.
+    """
+    sent = {"id": str(uuid4()), "key": "k", "name": "n", "created_at": NOW, "updated_at": NOW}
+
+    parsed = models.AuditLogObjectsModel.model_validate({field: sent})
+
+    assert isinstance(getattr(parsed, field), model)
+
+
+def test_an_audit_log_object_that_is_not_its_model_stays_a_dict() -> None:
+    parsed = models.AuditLogObjectsModel.model_validate({"project_object": {"key": "only"}})
+
+    assert parsed.project_object == {"key": "only"}
+
+
+def test_data_source_entry_data_parses_into_json_patch_actions() -> None:
+    """Hand fix: a union of a list of models and a bare list tries the models first."""
+    parsed = models.DataSourceEntryWithPollingInterval.model_validate(
+        {
+            "url": "https://data.example.com",
+            "data": [{"op": "add", "path": "/a", "value": 1}, {"op": 7, "path": "/b"}],
+        }
+    )
+
+    assert isinstance(parsed.data, list)
+    first, second = parsed.data
+    assert isinstance(first, models.JSONPatchAction)
+    assert (first.op, first.path, first.value) == ("add", "/a", 1)
+    assert isinstance(second, models.JSONPatchAction)
+    assert second.op == "7"
+
+
+@pytest.mark.parametrize("data", [[1, "two"], [{"not": "a patch"}], {"a": 1}])
+def test_data_source_entry_data_that_is_not_a_patch_stays_as_it_is(data: object) -> None:
+    parsed = models.DataSourceEntryWithPollingInterval.model_validate({"url": "u", "data": data})
+
+    assert parsed.data == data
+
+
 def test_elements_user_invite_read_parses_without_the_fields_the_api_omits() -> None:
     """Hand fix: the spec requires four fields that the API leaves out of user invites."""
-    parsed = models.ElementsUserInviteRead.parse_obj(
+    parsed = models.ElementsUserInviteRead.model_validate(
         {
             "id": str(uuid4()),
             "organization_id": str(uuid4()),
@@ -243,17 +302,6 @@ def test_elements_user_invite_read_parses_without_the_fields_the_api_omits() -> 
     assert parsed.first_name is None
     assert parsed.last_name is None
     assert parsed.resource_instance_id is None
-
-
-def test_the_access_request_page_the_spec_renamed_stays_importable() -> None:
-    """Hand fix: the spec replaced it with PaginatedResultAccessRequestList, of another item."""
-    page = permit.PaginatedResultAccessRequestRead.parse_obj(
-        {"data": [], "total_count": 0, "page_count": 0}
-    )
-
-    assert page.data == []
-    assert "PaginatedResultAccessRequestRead" in permit.__all__
-    assert models.PaginatedResultAccessRequestRead is permit.PaginatedResultAccessRequestRead
 
 
 def test_error_code_takes_a_code_the_models_do_not_declare() -> None:
@@ -287,10 +335,10 @@ def test_error_code_still_rejects_a_value_that_is_not_a_string(value: object) ->
 
 
 def test_error_details_parses_an_unknown_code_into_its_error_code_field() -> None:
-    details = models.ErrorDetails.parse_obj(
+    details = models.ErrorDetails.model_validate(
         {"id": "request-1", "title": "Something new", "error_code": "SOME_CODE_ADDED_LATER"}
     )
 
     assert details.error_code.value == "SOME_CODE_ADDED_LATER"
-    assert models.ErrorDetails.__fields__["error_code"].type_ is models.ErrorCode
-    assert models.ErrorDetails.__fields__["error_code"].required
+    assert models.ErrorDetails.model_fields["error_code"].annotation is models.ErrorCode
+    assert models.ErrorDetails.model_fields["error_code"].is_required()

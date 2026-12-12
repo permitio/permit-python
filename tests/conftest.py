@@ -2,20 +2,30 @@ import asyncio
 import functools
 import os
 import random
+import types
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
 from contextlib import AsyncExitStack
-from typing import Any, ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar, cast
 
 import pytest
 from loguru import logger
 from pytest_httpserver import HTTPServer
 
+import permit.logger as permit_logger
 from permit import Permit, PermitConfig
 from permit.api.base import SimpleHttpClient
 from permit.config import LoggerConfig
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
-from tests.utils import CLOUD_PDP_URL, offline_config
+from permit.utils.sdk_logger import SdkLogger, sdk_logger
+from tests.utils import (
+    CLOUD_PDP_URL,
+    Runner,
+    SdkRecord,
+    directly,
+    inside_a_running_event_loop,
+    offline_config,
+)
 
 # Records the requests the tests send, for the API coverage report. Inert unless a
 # record file is given (see that module).
@@ -27,10 +37,122 @@ pytest_plugins = ("tests.api_coverage_recorder",)
 # pin one when debugging.
 
 
+@pytest.fixture(scope="session")
+def httpserver_listen_address() -> tuple[str, int]:
+    """Where the `httpserver` fixture listens: 127.0.0.1, which its URLs then name too.
+
+    By default it listens on 127.0.0.1 but names "localhost" in its URLs, which resolves to
+    ::1 first, where nothing listens. Now and then the OS gives the client's ::1 socket the
+    server's port as its own, and the socket connects to itself and reads back its own
+    request.
+    """
+    return "127.0.0.1", int(os.environ.get("PYTEST_HTTPSERVER_PORT") or 0)
+
+
 @pytest.fixture
 def config(httpserver: HTTPServer) -> PermitConfig:
     """An offline PermitConfig: the API and the PDP are both the local ``httpserver``."""
     return offline_config(httpserver.url_for("").rstrip("/"))
+
+
+@pytest.fixture
+def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
+    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
+    return httpserver_ipv4
+
+
+@pytest.fixture
+def split_config(config: PermitConfig, pdp_server: HTTPServer) -> PermitConfig:
+    """The offline config with the API on ``httpserver`` and the PDP on ``pdp_server``."""
+    config.pdp = pdp_server.url_for("").rstrip("/")
+    return config
+
+
+@pytest.fixture
+def proxy_config(httpserver: HTTPServer, pdp_server: HTTPServer) -> PermitConfig:
+    """The offline config with ``proxy_facts_via_pdp`` on and the PDP on ``pdp_server``."""
+    offline = offline_config(httpserver.url_for("").rstrip("/"))
+    return PermitConfig(
+        token=offline.token,
+        api_url=offline.api_url,
+        pdp=pdp_server.url_for("").rstrip("/"),
+        api_context=offline.api_context,
+        proxy_facts_via_pdp=True,
+        facts_sync_timeout=2.5,
+        facts_sync_timeout_policy="fail",
+    )
+
+
+@pytest.fixture(params=[directly, inside_a_running_event_loop], ids=lambda run: run.__name__)
+def run(request: pytest.FixtureRequest) -> Runner:
+    """How the test makes the blocking call: from plain code, or from a coroutine."""
+    return cast("Runner", request.param)
+
+
+# --- the SDK's log records ---------------------------------------------------------------
+
+
+def _probe() -> None:
+    logger.log("TRACE", "permit logging probe")
+
+
+def _permit_records_enabled() -> bool:
+    """Whether loguru lets the records of the permit package through right now.
+
+    loguru has no getter for this, so log a TRACE record from a function whose module name
+    is in the package, and see whether a sink receives it.
+    """
+    received: list[str] = []
+    probe_module = "permit._logging_probe"
+    sink_id = logger.add(
+        received.append, level="TRACE", filter=lambda record: record["name"] == probe_module
+    )
+    try:
+        types.FunctionType(_probe.__code__, {"__name__": probe_module, "logger": logger})()
+    finally:
+        logger.remove(sink_id)
+    return bool(received)
+
+
+@pytest.fixture
+def isolated_logging(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Start as a fresh process does, and put the SdkLogger and loguru's switches back after.
+
+    Restoring loguru's switch for "permit" also drops any switch a test set for a module of
+    the package.
+    """
+    monkeypatch.setattr(permit_logger, "_warned_levels", set())
+    was_enabled = _permit_records_enabled()
+    saved = vars(sdk_logger).copy()
+    vars(sdk_logger).update(vars(SdkLogger()))
+    logger.enable("permit")
+    yield
+    vars(sdk_logger).update(saved)
+    if was_enabled:
+        logger.enable("permit")
+    else:
+        logger.disable("permit")
+
+
+@pytest.fixture
+def sdk_records(
+    isolated_logging: None,  # noqa: ARG001 - requested for its setup and teardown
+) -> Iterator[list[SdkRecord]]:
+    """Every record the SDK passes to loguru's sinks during the test, oldest first.
+
+    loguru's default sink prints each of them to stderr. The test starts with the SDK's log
+    settings as a fresh process has them, as ``isolated_logging`` does.
+    """
+    records: list[SdkRecord] = []
+    sink_id = logger.add(
+        lambda message: records.append(
+            SdkRecord(message.record["level"].name, message.record["message"])
+        ),
+        level=0,
+        filter="permit",
+    )
+    yield records
+    logger.remove(sink_id)
 
 
 P = ParamSpec("P")

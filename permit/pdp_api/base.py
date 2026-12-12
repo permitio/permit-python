@@ -31,7 +31,7 @@ class BasePdpPermitApi:
             },
         )
         return SimpleHttpClient(
-            client_config.dict(),
+            client_config.model_dump(),
             base_url=endpoint_url,
             # pdp_timeout was documented on PermitConfig and honoured by the
             # enforcer, but silently ignored here, so every permit.pdp_api.*

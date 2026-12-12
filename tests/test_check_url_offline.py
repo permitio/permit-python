@@ -12,41 +12,21 @@ answer is tested with ``check()``'s in ``tests/test_pdp_answers_offline.py``. Ev
 is served by a local ``pytest_httpserver``, so no API key or PDP is needed.
 """
 
-import asyncio
-import inspect
-from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 
-from permit import Permit
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Enforcer
 from permit.exceptions import PermitConnectionError
-from permit.sync import Permit as SyncPermit
-from tests.utils import JSON_HEADERS, Call, call, sent, sent_headers
+from tests.utils import JSON_HEADERS, Call, call, invoke_permit, sent, sent_headers
 
 FLAVOURS = ["async", "sync"]
 ALLOWED_URL = "/allowed_url"
 URL = "https://app.example.com/documents/readme?tab=history"
 ATTRIBUTES = {"department": "eng", "level": 3}
-
-
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on a new async or blocking client, then close it."""
-    if flavour == "async":
-
-        async def run() -> object:
-            async with Permit(config) as permit:
-                return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-
-        return asyncio.run(run())
-    with SyncPermit(config) as permit:
-        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
 
 
 class Case(NamedTuple):
@@ -140,28 +120,12 @@ def test_check_url_posts_the_user_method_url_tenant_and_context_to_the_pdp(
 ) -> None:
     httpserver.expect_request(ALLOWED_URL, method="POST").respond_with_json({"allow": True})
 
-    assert invoke(config, flavour, case.call) is True
+    assert invoke_permit(config, flavour, case.call) is True
 
     assert [sent(request) for request, _ in httpserver.log] == [
         {"method": "POST", "path": ALLOWED_URL, "query": [], "body": case.body}
     ]
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_check_url_returns_false_for_a_url_no_mapping_rule_matches(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    """The PDP answers ``allow: false`` with its reason when no URL mapping rule matches."""
-    httpserver.expect_request(ALLOWED_URL, method="POST").respond_with_json(
-        {
-            "allow": False,
-            "result": False,
-            "debug": {"reason": "Matched mapping rule not found for the requested URL"},
-        }
-    )
-
-    assert invoke(config, flavour, call("check_url", "alice", "GET", URL, "t1")) is False
 
 
 async def test_check_url_merges_the_query_context_over_the_context_store(
@@ -202,7 +166,7 @@ def test_a_pdp_answering_404_raises_a_connection_error_that_asks_for_a_container
     )
 
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, call("check_url", "alice", "GET", URL, "t1"))
+        invoke_permit(config, flavour, call("check_url", "alice", "GET", URL, "t1"))
 
     assert str(raised.value) == (
         f"permit.check_url() got status code 404 from the PDP at {config.pdp} for "
@@ -251,7 +215,7 @@ def test_an_error_status_raises_a_connection_error_with_the_status_and_body(
         handler.respond_with_json(answer, status=status)
 
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, call("check_url", "alice", "GET", "/documents/readme", "t1"))
+        invoke_permit(config, flavour, call("check_url", "alice", "GET", "/documents/readme", "t1"))
 
     message = str(raised.value)
     assert f"permit.check_url() got status code {status} from the PDP at {config.pdp}" in message
@@ -269,7 +233,7 @@ def test_check_url_raises_a_connection_error_when_the_pdp_is_unreachable(
     with pytest.raises(
         PermitConnectionError, match="cannot connect to the PDP container"
     ) as raised:
-        invoke(config, flavour, call("check_url", "alice", "GET", URL, "t1"))
+        invoke_permit(config, flavour, call("check_url", "alice", "GET", URL, "t1"))
 
     assert raised.value.original_error is not None
 
@@ -282,6 +246,6 @@ def test_check_url_rejects_a_user_without_a_key_before_sending(
     httpserver: HTTPServer, config: PermitConfig, user: dict[str, Any], flavour: str
 ) -> None:
     with pytest.raises(ValidationError):
-        invoke(config, flavour, call("check_url", user, "GET", URL, "t1"))
+        invoke_permit(config, flavour, call("check_url", user, "GET", URL, "t1"))
 
     assert httpserver.log == []

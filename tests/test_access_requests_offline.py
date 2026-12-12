@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.access_requests import AccessRequestsApi
@@ -50,7 +50,6 @@ from tests.utils import (
     call,
     error_details,
     invoke,
-    offline_config,
     sent,
     sent_headers,
 )
@@ -417,7 +416,7 @@ def test_request_and_response(
     assert [sent(request) for request, _ in httpserver.log] == [case.request]
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
     assert type(result) is case.model
-    assert result == case.model.parse_obj(case.response)
+    assert result == case.model.model_validate(case.response)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -433,7 +432,7 @@ def test_an_answer_with_a_field_the_sdk_does_not_know_is_read(
 
     assert isinstance(result, AccessRequestRead)
     assert result.id == REQUEST_ID
-    assert result.dict()["expires_at"] == TIMESTAMP
+    assert result.model_dump()["expires_at"] == TIMESTAMP
 
 
 # --- API errors ------------------------------------------------------------------------
@@ -599,27 +598,6 @@ def test_an_invalid_argument_is_rejected_before_sending(
 
 
 # --- proxy_facts_via_pdp ---------------------------------------------------------------
-
-
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
-@pytest.fixture
-def proxy_config(httpserver: HTTPServer, pdp_server: HTTPServer) -> PermitConfig:
-    """The offline config with ``proxy_facts_via_pdp`` on and the PDP on ``pdp_server``."""
-    offline = offline_config(httpserver.url_for("").rstrip("/"))
-    return PermitConfig(
-        token=offline.token,
-        api_url=offline.api_url,
-        pdp=pdp_server.url_for("").rstrip("/"),
-        api_context=offline.api_context,
-        proxy_facts_via_pdp=True,
-        facts_sync_timeout=2.5,
-        facts_sync_timeout_policy="fail",
-    )
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)

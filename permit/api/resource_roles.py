@@ -1,19 +1,8 @@
-from typing import TYPE_CHECKING
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 import builtins
 
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     AddRolePermissions,
     DerivedRoleRuleCreate,
@@ -38,7 +27,7 @@ class ResourceRolesApi(BasePermitApi):
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/resources"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
     ) -> list[ResourceRoleRead]:
@@ -71,7 +60,7 @@ class ResourceRolesApi(BasePermitApi):
     async def _get(self, resource: str, role: str) -> ResourceRoleRead:
         return await self.__resource_roles.get(f"/{resource}/roles/{role}", model=ResourceRoleRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, resource_key: str, role_key: str) -> ResourceRoleRead:
         """Retrieves a resource role by its key.
 
@@ -95,7 +84,7 @@ class ResourceRolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(resource, role)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, resource_key: str, role_key: str) -> ResourceRoleRead:
         """Retrieves a resource role by its key.
 
@@ -121,7 +110,7 @@ class ResourceRolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(resource, role)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, resource_id: str, role_id: str) -> ResourceRoleRead:
         """Retrieves a resource role by its ID.
 
@@ -147,7 +136,7 @@ class ResourceRolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(resource, role)
 
-    @validate_arguments
+    @validated_call
     async def create(
         self, resource_key: str, role_data: ModelInput[ResourceRoleCreate]
     ) -> ResourceRoleRead:
@@ -174,7 +163,7 @@ class ResourceRolesApi(BasePermitApi):
             f"/{resource}/roles", model=ResourceRoleRead, json=role_data
         )
 
-    @validate_arguments
+    @validated_call
     async def update(
         self, resource_key: str, role_key: str, role_data: ModelInput[ResourceRoleUpdate]
     ) -> ResourceRoleRead:
@@ -203,7 +192,7 @@ class ResourceRolesApi(BasePermitApi):
             f"/{resource}/roles/{role}", model=ResourceRoleRead, json=role_data
         )
 
-    @validate_arguments
+    @validated_call
     async def delete(self, resource_key: str, role_key: str) -> None:
         """Deletes a resource role.
 
@@ -224,7 +213,7 @@ class ResourceRolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__resource_roles.delete(f"/{resource}/roles/{role}")
 
-    @validate_arguments
+    @validated_call
     async def assign_permissions(
         self, resource_key: str, role_key: str, permissions: builtins.list[str]
     ) -> ResourceRoleRead:
@@ -259,7 +248,7 @@ class ResourceRolesApi(BasePermitApi):
             json=AddRolePermissions(permissions=permissions),
         )
 
-    @validate_arguments
+    @validated_call
     async def remove_permissions(
         self, resource_key: str, role_key: str, permissions: builtins.list[str]
     ) -> ResourceRoleRead:
@@ -292,7 +281,7 @@ class ResourceRolesApi(BasePermitApi):
             json=RemoveRolePermissions(permissions=permissions),
         )
 
-    @validate_arguments
+    @validated_call
     async def create_role_derivation(
         self, resource_key: str, role_key: str, derivation_rule: ModelInput[DerivedRoleRuleCreate]
     ) -> DerivedRoleRuleRead:
@@ -326,7 +315,7 @@ class ResourceRolesApi(BasePermitApi):
             json=derivation_rule,
         )
 
-    @validate_arguments
+    @validated_call
     async def delete_role_derivation(
         self, resource_key: str, role_key: str, derivation_rule: ModelInput[DerivedRoleRuleDelete]
     ) -> None:
@@ -353,7 +342,7 @@ class ResourceRolesApi(BasePermitApi):
             json=derivation_rule,
         )
 
-    @validate_arguments
+    @validated_call
     async def update_role_derivation_conditions(
         self,
         resource_key: str,

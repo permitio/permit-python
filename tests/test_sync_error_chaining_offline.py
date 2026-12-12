@@ -9,15 +9,13 @@ the SDK or the application was handling, never to the `RuntimeError` of the SDK'
 for a running event loop (PER-18026).
 """
 
-import asyncio
 import contextlib
-import socket
 from collections.abc import Callable, Generator, Iterator
-from typing import NamedTuple, TypeVar, cast
+from typing import NamedTuple
 
 import aiohttp
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.sync_api_client import SyncPermitApiClient
@@ -26,12 +24,7 @@ from permit.enforcement.enforcer import SyncEnforcer
 from permit.exceptions import PermitApiError, PermitConnectionError, PermitNotFoundError
 from permit.sync import Permit as SyncPermit
 from permit.utils.sync import _background_loop_of, run_coroutine_sync
-from tests.utils import FACTS, NOT_FOUND, chained_exceptions, offline_config
-
-T = TypeVar("T")
-
-Runner = Callable[[Callable[[], object]], object]
-"""Makes the blocking call it is given, and returns what the call returns."""
+from tests.utils import FACTS, NOT_FOUND, Runner, chained_exceptions, closed_port, offline_config
 
 
 class BlockingCalls(NamedTuple):
@@ -65,23 +58,6 @@ def blocking(request: pytest.FixtureRequest, config: PermitConfig) -> Iterator[B
         yield calls
 
 
-def directly(call: Callable[[], T]) -> T:
-    return call()
-
-
-def inside_a_running_event_loop(call: Callable[[], T]) -> T:
-    async def main() -> T:
-        return call()
-
-    return asyncio.run(main())
-
-
-@pytest.fixture(params=[directly, inside_a_running_event_loop], ids=lambda run: run.__name__)
-def run(request: pytest.FixtureRequest) -> Runner:
-    """How the test makes the blocking call: from plain code, or from a coroutine."""
-    return cast("Runner", request.param)
-
-
 def assert_no_loop_check_in(error: BaseException) -> None:
     """Fail if the RuntimeError of the check for a running event loop is chained to `error`."""
     leaked = [
@@ -90,13 +66,6 @@ def assert_no_loop_check_in(error: BaseException) -> None:
         if isinstance(chained, RuntimeError) and "no running event loop" in str(chained)
     ]
     assert leaked == []
-
-
-def closed_port() -> int:
-    """A port on 127.0.0.1 nothing listens on: a connection to it is refused."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return cast("int", probe.getsockname()[1])
 
 
 def test_an_api_error_has_neither_cause_nor_context(

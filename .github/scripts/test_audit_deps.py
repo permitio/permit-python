@@ -477,26 +477,17 @@ def test_every_runtime_tree_resolves_the_runtime_ranges_alone(tmp_path: Path) ->
         # [project].dependencies alone: a dependency group could lift a version.
         assert compiles[tree][2] == str(REPO_ROOT / "pyproject.toml"), tree
         assert "--group" not in compiles[tree], tree
-        constraints = dict(itertools.pairwise(compiles[tree])).get("--constraints")
-        if constraints is None:
-            assert "pydantic-v2" not in tree, tree
-        else:
-            assert Path(constraints).read_text(encoding="utf-8") == "pydantic>=2\n", tree
+        assert "--constraints" not in compiles[tree], tree
 
     lowest = {tree for tree, arguments in compiles.items() if resolution(arguments)}
     assert lowest == format_audit.FLOOR_TREES
     newest = {tree for tree in RUNTIME_TREES if resolution(compiles[tree]) is None}
     assert newest == format_audit.RUNTIME_CEILINGS
     assert {resolution(compiles[tree]) for tree in lowest} == {"lowest", "lowest-direct"}
-    # Every package at its lowest release, under each pydantic major, on the oldest and the
-    # newest Python: their pydantic floors differ, and with them what pydantic requires.
-    covered = {
-        (TREE_PYTHONS[tree], "--constraints" in compiles[tree])
-        for tree in lowest
-        if resolution(compiles[tree]) == "lowest"
-    }
-    pythons = {TREE_PYTHONS[tree] for tree in format_audit.RUNTIME_CEILINGS}
-    assert covered == {(python, v2) for python in pythons for v2 in (False, True)}
+    # Every package at its lowest release on the oldest and the newest Python: their pydantic
+    # floors differ, and with them what pydantic requires.
+    covered = {TREE_PYTHONS[tree] for tree in lowest if resolution(compiles[tree]) == "lowest"}
+    assert covered == {TREE_PYTHONS[tree] for tree in format_audit.RUNTIME_CEILINGS}
 
 
 def test_a_high_only_the_lowest_tree_has_fails_every_gate_and_names_the_floor(

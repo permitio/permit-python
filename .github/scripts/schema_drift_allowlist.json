@@ -1,12 +1,6 @@
 {
   "entries": [
     {
-      "id": "class_removed_from_spec:PaginatedResultAccessRequestRead",
-      "sdk": "model",
-      "spec": "(absent)",
-      "reason": "Kept by hand and deprecated for removal in 4.0: the API schema replaced it with PaginatedResultAccessRequestList, of another item model; no SDK method uses it (PER-20583)."
-    },
-    {
       "id": "field_required_changed:ElementsUserInviteRead.first_name",
       "sdk": "optional",
       "spec": "required",
@@ -29,6 +23,48 @@
       "sdk": "optional",
       "spec": "required",
       "reason": "Kept optional by hand: the API returns user invites without this field (PER-16342)."
+    },
+    {
+      "id": "field_type_changed:AuditLogObjectsModel.environment_object",
+      "sdk": "Optional[Union[EnvironmentObj, Dict[str, Any]]] [union_mode='left_to_right']",
+      "spec": "Optional[Union[EnvironmentObj, Dict[str, Any]]]",
+      "reason": "Union mode set by hand: pydantic 2's default union mode keeps an object of the API's as a dict, so left_to_right tries the model first and parses it into the model, as permit 3.x did (PER-16236)."
+    },
+    {
+      "id": "field_type_changed:AuditLogObjectsModel.organization_object",
+      "sdk": "Optional[Union[OrganizationObj, Dict[str, Any]]] [union_mode='left_to_right']",
+      "spec": "Optional[Union[OrganizationObj, Dict[str, Any]]]",
+      "reason": "Union mode set by hand: pydantic 2's default union mode keeps an object of the API's as a dict, so left_to_right tries the model first and parses it into the model, as permit 3.x did (PER-16236)."
+    },
+    {
+      "id": "field_type_changed:AuditLogObjectsModel.pdp_config_object",
+      "sdk": "Optional[Union[PdpConfigObj, Dict[str, Any]]] [union_mode='left_to_right']",
+      "spec": "Optional[Union[PdpConfigObj, Dict[str, Any]]]",
+      "reason": "Union mode set by hand: pydantic 2's default union mode keeps an object of the API's as a dict, so left_to_right tries the model first and parses it into the model, as permit 3.x did (PER-16236)."
+    },
+    {
+      "id": "field_type_changed:AuditLogObjectsModel.project_object",
+      "sdk": "Optional[Union[ProjectObj, Dict[str, Any]]] [union_mode='left_to_right']",
+      "spec": "Optional[Union[ProjectObj, Dict[str, Any]]]",
+      "reason": "Union mode set by hand: pydantic 2's default union mode keeps an object of the API's as a dict, so left_to_right tries the model first and parses it into the model, as permit 3.x did (PER-16236)."
+    },
+    {
+      "id": "field_type_changed:DataSourceEntryWithPollingInterval.data",
+      "sdk": "Optional[Union[List[JSONPatchAction], List, Dict[str, Any]]] [union_mode='left_to_right']",
+      "spec": "Optional[Union[List[JSONPatchAction], List, Dict[str, Any]]]",
+      "reason": "Union mode set by hand: pydantic 2's default union mode keeps a list of patch objects as dicts, so left_to_right tries List[JSONPatchAction] first and parses them into JSONPatchAction, as permit 3.x did (PER-16236)."
+    },
+    {
+      "id": "field_type_changed:EmailConfigurationCreate.root",
+      "sdk": "Union[SMTPEmailConfigurationCreate, MailgunEmailConfigurationCreate]",
+      "spec": "Union[SMTPEmailConfigurationCreate, MailgunEmailConfigurationCreate] [discriminator='email_provider_type']",
+      "reason": "Discriminator removed by hand: the members type email_provider_type as Optional[Literal[...]], and pydantic 2 discriminates only on a plain Literal, so the generated model fails to build; each member's Literal still tells them apart (PER-16236)."
+    },
+    {
+      "id": "field_type_changed:EmailConfigurationRead.root",
+      "sdk": "Union[SMTPEmailConfigurationRead, MailgunEmailConfigurationRead]",
+      "spec": "Union[SMTPEmailConfigurationRead, MailgunEmailConfigurationRead] [discriminator='email_provider_type']",
+      "reason": "Discriminator removed by hand: the members type email_provider_type as Optional[Literal[...]], and pydantic 2 discriminates only on a plain Literal, so the generated model fails to build; each member's Literal still tells them apart (PER-16236)."
     },
     {
       "id": "field_type_changed:OPALUpdateCallback.callbacks",

@@ -1,19 +1,9 @@
-from typing import TYPE_CHECKING, cast
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 import builtins
+from typing import cast
 
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     AddRolePermissions,
     RemoveRolePermissions,
@@ -43,7 +33,7 @@ class RolesApi(BasePermitApi):
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/bulk/roles"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> list[RoleRead]:
         """Retrieves a list of roles.
 
@@ -68,7 +58,7 @@ class RolesApi(BasePermitApi):
     async def _get(self, role: str) -> RoleRead:
         return await self.__roles.get(f"/{role}", model=RoleRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, role_key: str) -> RoleRead:
         """Retrieves a role by its key.
 
@@ -90,7 +80,7 @@ class RolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(role)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, role_key: str) -> RoleRead:
         """Retrieves a role by its key.
 
@@ -114,7 +104,7 @@ class RolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(role)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, role_id: str) -> RoleRead:
         """Retrieves a role by its ID.
 
@@ -138,7 +128,7 @@ class RolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(role)
 
-    @validate_arguments
+    @validated_call
     async def create(self, role_data: ModelInput[RoleCreate]) -> RoleRead:
         """Creates a new role.
 
@@ -157,7 +147,7 @@ class RolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.post("", model=RoleRead, json=role_data)
 
-    @validate_arguments
+    @validated_call
     async def update(self, role_key: str, role_data: ModelInput[RoleUpdate]) -> RoleRead:
         """Updates a role.
 
@@ -180,7 +170,7 @@ class RolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.patch(f"/{role}", model=RoleRead, json=role_data)
 
-    @validate_arguments
+    @validated_call
     async def delete(self, role_key: str) -> None:
         """Deletes a role.
 
@@ -199,7 +189,7 @@ class RolesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__roles.delete(f"/{role}")
 
-    @validate_arguments
+    @validated_call
     async def assign_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
         """Assigns permissions to a role.
 
@@ -227,7 +217,7 @@ class RolesApi(BasePermitApi):
             json=AddRolePermissions(permissions=permissions),
         )
 
-    @validate_arguments
+    @validated_call
     async def remove_permissions(self, role_key: str, permissions: builtins.list[str]) -> RoleRead:
         """Removes permissions from a role.
 
@@ -255,7 +245,7 @@ class RolesApi(BasePermitApi):
             json=RemoveRolePermissions(permissions=permissions),
         )
 
-    @validate_arguments
+    @validated_call
     async def bulk_replace(
         self, roles: ModelListInput[RoleCreateBulk]
     ) -> RoleCreateBulkOperationResult:
@@ -290,7 +280,7 @@ class RolesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         roles = cast("list[RoleCreateBulk]", roles)
         return await self.__bulk_roles.put(
             "",

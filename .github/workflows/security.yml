@@ -3,6 +3,7 @@ name: Security
 # The weekly and manual dependency audit and secret scans of the whole history.
 # Pull requests and pushes to main run the same audit
 # (.github/actions/dependency-audit) and gitleaks on their new commits in test.yml.
+# A run on main also starts this workflow on release/3.x (the release-3x job).
 on:
   # Weekly sweep. A dependency set that was clean when it merged does not stay
   # clean -- advisories are published against versions that already shipped, so
@@ -153,7 +154,8 @@ jobs:
         env:
           LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          REPO: ${{ github.repository }}
+          # The branch too: release/3.x runs this workflow as well (the release-3x job).
+          REPO: ${{ github.repository }} (${{ github.ref_name }})
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -175,6 +177,51 @@ jobs:
             curl --config - --fail --silent --show-error --max-time 30 --retry 3 \
               --header "Content-Type: application/json" --data-binary "@${payload}"
 
+  # 3.x gets security fixes from release/3.x for 12 months after 4.0.0
+  # (SECURITY.md; CONTRIBUTING.md, "Releasing a 3.x security fix"). A schedule
+  # runs on the default branch only, so this job starts this workflow on
+  # release/3.x, where that branch's own copy audits its dependencies with its
+  # own scripts and exception list, scans its history and posts its own Slack
+  # message. That copy, not this one, knows which trees its audit-deps.sh
+  # resolves. The job fails when release/3.x does not exist, so the Slack
+  # message says it was not scanned, and runs only from main, so a copy of it on
+  # release/3.x never starts itself. Delete it when the 12 months end
+  # (CONTRIBUTING.md, "Releasing a 3.x security fix").
+  release-3x:
+    name: Start the release/3.x scan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # A few seconds.
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts this workflow on release/3.x (workflow_dispatch)
+    steps:
+      # No checkout: no code from the repository runs with the write token. The
+      # repository is public, so git ls-remote needs no token.
+      # .github/scripts/test_check_release_branch.py runs this step against a
+      # planted remote.
+      - name: Start this workflow on release/3.x
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          BRANCH: release/3.x
+        run: |
+          # git ls-remote --exit-code exits 2 when the remote has no such branch.
+          found=0
+          git ls-remote --exit-code --heads "${REMOTE}" "refs/heads/${BRANCH}" >/dev/null || found=$?
+          if [[ ${found} -eq 2 ]]; then
+            echo "::error title=${BRANCH} not scanned::${BRANCH} does not exist on ${REMOTE}, so it was not scanned."
+            exit 1
+          elif [[ ${found} -ne 0 ]]; then
+            echo "::error title=${BRANCH} not scanned::git ls-remote could not read ${REMOTE} (exit ${found})."
+            exit 1
+          fi
+          gh api --method POST "repos/${REPO}/actions/workflows/security.yml/dispatches" \
+            -f "ref=${BRANCH}"
+          echo "Started security.yml on ${BRANCH}. That run posts its own results to Slack."
+
   # Weekly only. A scheduled run has no PR to comment on, so Slack is the only
   # channel that reaches a person -- which is why it carries the findings
   # themselves (packages, counts, upgrade targets) rather than just a verdict.
@@ -183,7 +230,7 @@ jobs:
     runs-on: ubuntu-24.04
     # About 10 seconds.
     timeout-minutes: 5
-    needs: [audit, gitleaks, trufflehog]
+    needs: [audit, gitleaks, trufflehog, release-3x]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     env:
       # The secrets context is not available in a job-level `if:`, so the
@@ -236,11 +283,13 @@ jobs:
         if: steps.check.outputs.configured == 'true'
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REPO: ${{ github.repository }}
+          # The branch too: release/3.x runs this workflow as well (the release-3x job).
+          REPO: ${{ github.repository }} (${{ github.ref_name }})
           AUDIT_RESULT: ${{ needs.audit.result }}
           GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
           GITLEAKS_FINDINGS: ${{ needs.gitleaks.outputs.findings }}
           TRUFFLEHOG_RESULT: ${{ needs.trufflehog.result }}
+          RELEASE_3X_RESULT: ${{ needs.release-3x.result }}
         run: |
           set -uo pipefail
           # A random delimiter: text that holds a fixed one would end the value
@@ -258,23 +307,17 @@ jobs:
               python .github/scripts/format_audit.py \
                 "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
                 "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
-                "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
                 "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
-                "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
                 "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
                 "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
                 "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
-                "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
                 "docs-locked=/tmp/audit/trivy-docs-locked.json" \
                 --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
                 --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
-                --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
                 --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
-                --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
                 --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
                 --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
                 --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
-                --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
                 --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
                 --slack \
                 --repo "${REPO}" \
@@ -291,6 +334,11 @@ jobs:
               echo "*gitleaks:* ${GITLEAKS_FINDINGS} finding(s) in code scanning to review."
             else
               echo ":warning: *gitleaks: ${GITLEAKS_RESULT}.* The history was not scanned. See ${RUN_URL}"
+            fi
+            # Skipped on a run of another branch's copy; on success the release/3.x
+            # run posts a message of its own.
+            if [ "${RELEASE_3X_RESULT}" != success ] && [ "${RELEASE_3X_RESULT}" != skipped ]; then
+              echo ":warning: *release/3.x scan: ${RELEASE_3X_RESULT}.* This run did not start it, so release/3.x was not scanned. See ${RUN_URL}"
             fi
             echo "${delimiter}"
           } >> "$GITHUB_OUTPUT"

@@ -1,17 +1,6 @@
-from typing import TYPE_CHECKING
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     GroupAddRole,
     GroupAssignment,
@@ -65,7 +54,7 @@ class GroupsApi(BasePermitApi):
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/groups"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultGroupReadSchema:
         """Lists the environment's groups, of every group resource type.
 
@@ -96,7 +85,7 @@ class GroupsApi(BasePermitApi):
             params=pagination_params(page, per_page),
         )
 
-    @validate_arguments
+    @validated_call
     async def get(self, group_instance_key: str) -> GroupReadSchema:
         """Retrieves a group.
 
@@ -125,7 +114,7 @@ class GroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.get(f"/direct/{group}", model=GroupReadSchema)
 
-    @validate_arguments
+    @validated_call
     async def create(self, group_data: ModelInput[GroupCreate]) -> GroupRead:
         """Creates a group.
 
@@ -155,7 +144,7 @@ class GroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.post("", model=GroupRead, json=group_data)
 
-    @validate_arguments
+    @validated_call
     async def delete(self, group_instance_key: str) -> None:
         """Deletes a group: the group's resource instance.
 
@@ -183,7 +172,7 @@ class GroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         await self.__groups.delete(f"/{group}")
 
-    @validate_arguments
+    @validated_call
     async def assign_user(self, group_instance_key: str, user_key: str, tenant: str) -> GroupRead:
         """Adds a user to a group.
 
@@ -225,7 +214,7 @@ class GroupsApi(BasePermitApi):
             json=GroupAssignUser(tenant=tenant),
         )
 
-    @validate_arguments
+    @validated_call
     async def remove_user(self, group_instance_key: str, user_key: str, tenant: str) -> None:
         """Removes a user from a group.
 
@@ -261,7 +250,7 @@ class GroupsApi(BasePermitApi):
             json=GroupAssignUser(tenant=tenant),
         )
 
-    @validate_arguments
+    @validated_call
     async def assign_role(
         self, group_instance_key: str, role_data: ModelInput[GroupAddRole]
     ) -> GroupRead:
@@ -305,7 +294,7 @@ class GroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.post(f"/{group}/roles", model=GroupRead, json=role_data)
 
-    @validate_arguments
+    @validated_call
     async def remove_role(
         self, group_instance_key: str, role_data: ModelInput[GroupAddRole]
     ) -> None:
@@ -338,7 +327,7 @@ class GroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         await self.__groups.delete(f"/{group}/roles", json=role_data)
 
-    @validate_arguments
+    @validated_call
     async def assign_group(
         self, group_instance_key: str, assignment: ModelInput[GroupAssignment]
     ) -> GroupRead:
@@ -380,7 +369,7 @@ class GroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__groups.put(f"/{group}/assign_group", model=GroupRead, json=assignment)
 
-    @validate_arguments
+    @validated_call
     async def remove_group(
         self, group_instance_key: str, assignment: ModelInput[GroupAssignment]
     ) -> None:

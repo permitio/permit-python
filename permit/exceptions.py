@@ -4,28 +4,17 @@ import json as json_module
 import sys
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import aiohttp
 from multidict import CIMultiDict, CIMultiDictProxy
-from typing_extensions import ParamSpec, deprecated
-
-from permit.utils.deprecation import _warn_deprecated_name
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import sdk_logger
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import ValidationError
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import ValidationError
-else:
-    from pydantic.v1 import ValidationError
+from pydantic import ValidationError
+from typing_extensions import ParamSpec
 
 from permit.api.models import ErrorCode, ErrorDetails, HTTPValidationError
+from permit.utils.sdk_logger import sdk_logger
 
-# What `from permit.exceptions import *` binds. PermitException is served by __getattr__ at
-# the end of this module, so a star import binds it with its warning.
+# What `from permit.exceptions import *` binds.
 __all__ = [
     "DEFAULT_SUPPORT_LINK",
     "ErrorDetails",
@@ -37,7 +26,6 @@ __all__ = [
     "PermitContextChangeError",
     "PermitContextError",
     "PermitError",
-    "PermitException",
     "PermitNotFoundError",
     "PermitValidationError",
     "handle_api_error",
@@ -55,36 +43,8 @@ class PermitError(Exception):
     """Permit base exception."""
 
 
-@deprecated(
-    "PermitException is deprecated and will be removed in permit 4.0; "
-    "catch PermitConnectionError instead (in 4.0 it becomes a PermitError).",
-    # Type checkers flag every use. At runtime the marker only records the message:
-    # __getattr__ below warns instead, whenever code reads the name.
-    category=None,
-)
-class PermitException(PermitError):  # noqa: N818 - public name, kept for existing callers
-    """Permit base exception (deprecated: catch PermitConnectionError instead)."""
-
-
-# The SDK refers to PermitException by this name only, so importing it does not warn. The class
-# keeps its public name, so its repr, tracebacks and pickles are what they were. ty flags every
-# use of the class, whatever its name, so each of the SDK's own uses carries a ty ignore.
-_PermitException = PermitException  # type: ignore[deprecated]  # ty: ignore[deprecated] - the SDK's own reference
-# The message the marker above recorded, which type checkers show too.
-_PERMIT_EXCEPTION_DEPRECATION: str = vars(_PermitException)["__deprecated__"]  # ty: ignore[deprecated] - the SDK's own reference
-if not TYPE_CHECKING:
-    # Code that reads `PermitException` gets it from __getattr__, with the warning.
-    del PermitException
-
-
-class PermitConnectionError(_PermitException):  # ty: ignore[deprecated] - the SDK's own reference
+class PermitConnectionError(PermitError):
     """Permit connection exception.
-
-    Note: this deliberately still inherits from the deprecated `PermitException`
-    rather than from `PermitError`. Re-parenting it looks like tidying, but it
-    silently breaks every consumer whose handler is `except PermitException` --
-    a connection blip would stop being caught and become an unhandled crash.
-    That breaking change waits for permit 4.0, which removes `PermitException`.
 
     A request that runs out of `api_timeout` or `pdp_timeout` raises one that is an
     `asyncio.TimeoutError` too, as the bare timeout that such a request raised before 3.1.0
@@ -694,9 +654,13 @@ async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 
     # Raised after the `except` blocks, so the error caught there isn't the new
     # exception's context.
     error = PermitApiError(response, {"details": await _scrubbed_text(response)})
-    if cause is None:
-        raise error
-    raise error from cause
+    # The error's traceback will hold this frame: drop what would lead back to the error.
+    try:
+        if cause is None:
+            raise error
+        raise error from cause
+    finally:
+        del error, cause
 
 
 # The response header that carries the API's request ID: the `id` of its detailed error bodies.
@@ -779,7 +743,7 @@ async def handle_api_error(response: aiohttp.ClientResponse) -> None:
 
     if response.status == HTTPStatus.UNPROCESSABLE_ENTITY:
         try:
-            validation_content = HTTPValidationError.parse_obj(json)
+            validation_content = HTTPValidationError.model_validate(json)
         except ValidationError as e:
             raise PermitApiError(response, json) from e
         else:
@@ -787,7 +751,7 @@ async def handle_api_error(response: aiohttp.ClientResponse) -> None:
 
     content: ErrorDetails | None
     try:
-        content = ErrorDetails.parse_obj(json)
+        content = ErrorDetails.model_validate(json)
     except ValidationError as e:
         content = _plain_detail_content(response, json)
         if content is None:
@@ -822,8 +786,12 @@ def handle_client_error(
             msg = f"{err}"
             error = PermitConnectionError(msg, error=err, handled=handled)
         # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+        # attached. The error's traceback will hold this frame: drop what would lead back to
+        # the error.
+        try:
+            raise error from error.original_error
+        finally:
+            del error
 
     return wrapped
 
@@ -879,24 +847,3 @@ def _request_timed_out(
             f"{type(timeout).__name__}, not attached: the API key could not be removed from it"
         )
     return _PermitTimeoutError(message), timeout
-
-
-def _getattr(name: str) -> object:
-    """Serve the deprecated `PermitException`, with its warning, to code that reads it.
-
-    Pickle reads it too: a pickle names the class, which permit 4.0 removes, so pickling or
-    unpickling an instance of the class itself warns. A `PermitConnectionError` does not.
-    """
-    if name == "PermitException":
-        _warn_deprecated_name(_PERMIT_EXCEPTION_DEPRECATION)
-        return _PermitException  # ty: ignore[deprecated] - serves it with the warning
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)
-
-
-if not TYPE_CHECKING:
-    # The module __getattr__ (PEP 562). Type checkers do not see it: to them, a module
-    # __getattr__ means that every name exists. They see PermitException's declaration.
-    # dir() does not list the name, because help(), inspect.getmembers() and mock's autospec
-    # read every name dir() lists, and would warn in code that never names PermitException.
-    __getattr__ = _getattr

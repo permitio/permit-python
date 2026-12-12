@@ -39,11 +39,12 @@ from urllib.parse import unquote
 from uuid import UUID
 
 import pytest
-from pydantic.v1 import BaseModel
+from pydantic import BaseModel, EmailStr, TypeAdapter, ValidationError
 
 from permit import Permit
 from permit.api.base import BasePermitApi
 from permit.api.context import ApiContext, ApiContextLevel
+from permit.api.model_base import VALIDATE_CALL_CONFIG
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
 from permit.pdp_api.base import BasePdpPermitApi
@@ -51,9 +52,6 @@ from permit.sync import Permit as SyncPermit
 from permit.utils.sdk_logger import MIN_SECRET_LENGTH
 from tests.keepalive_server import KeepAliveServer
 from tests.utils import ENVIRONMENT, FACTS, NOT_FOUND, ORG, PROJECT
-
-# The 3.0 facade methods of permit.api, such as get_user(), warn that they are deprecated.
-pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
 FLAVOURS = ["async", "sync"]
 
@@ -91,16 +89,11 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "action_groups.get_by_key": ("resource_key", "group_key"),
     "action_groups.list": ("resource_key",),
     "action_groups.update": ("resource_key", "group_key"),
-    "assign_role": ("user_key",),
     "condition_sets.delete": ("condition_set_key",),
     "condition_sets.get": ("condition_set_key",),
     "condition_sets.get_by_id": ("condition_set_id",),
     "condition_sets.get_by_key": ("condition_set_key",),
     "condition_sets.update": ("condition_set_key",),
-    "delete_resource": ("resource_key",),
-    "delete_role": ("role_key",),
-    "delete_tenant": ("tenant_key",),
-    "delete_user": ("user_key",),
     "elements.approve_access_request": ("access_request_id", "elements_config_key"),
     "elements.approve_operation_approval": ("operation_approval_id", "elements_config_key"),
     "elements.cancel_access_request": ("access_request_id", "elements_config_key"),
@@ -130,10 +123,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "environments.get_stats": ("project_key", "environment_key"),
     "environments.list": ("project_key",),
     "environments.update": ("project_key", "environment_key"),
-    "get_resource": ("resource_key",),
-    "get_role": ("role_key",),
-    "get_tenant": ("tenant_key",),
-    "get_user": ("user_key",),
     "groups.assign_group": ("group_instance_key",),
     "groups.assign_role": ("group_instance_key",),
     "groups.assign_user": ("group_instance_key", "user_key"),
@@ -198,8 +187,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "roles.get_by_key": ("role_key",),
     "roles.remove_permissions": ("role_key",),
     "roles.update": ("role_key",),
-    "sync_user": ("user.key",),
-    "tenants.add_user": ("tenant_key",),
     "tenants.create_user": ("tenant_key",),
     "tenants.delete": ("tenant_key",),
     "tenants.delete_tenant_user": ("tenant_key", "user_key"),
@@ -208,10 +195,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "tenants.get_by_key": ("tenant_key",),
     "tenants.list_tenant_users": ("tenant_key",),
     "tenants.update": ("tenant_key",),
-    "unassign_role": ("user_key",),
-    "update_resource": ("resource_key",),
-    "update_role": ("role_key",),
-    "update_tenant": ("tenant_key",),
     "user_attributes.delete": ("attribute_key",),
     "user_attributes.get": ("attribute_key",),
     "user_attributes.update": ("attribute_key",),
@@ -231,20 +214,14 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
 
 # The methods of PATH_ARGUMENTS that send their requests to the PDP's facts proxy, at
 # "/facts/...", when proxy_facts_via_pdp is on: those of users, tenants and
-# resource_instances, and the deprecated methods that call them.
+# resource_instances.
 FACTS_PROXY_METHODS = frozenset(
     {
-        "assign_role",
-        "delete_tenant",
-        "delete_user",
-        "get_tenant",
-        "get_user",
         "resource_instances.delete",
         "resource_instances.get",
         "resource_instances.get_by_id",
         "resource_instances.get_by_key",
         "resource_instances.update",
-        "sync_user",
         "tenants.delete",
         "tenants.delete_tenant_user",
         "tenants.get",
@@ -252,8 +229,6 @@ FACTS_PROXY_METHODS = frozenset(
         "tenants.get_by_key",
         "tenants.list_tenant_users",
         "tenants.update",
-        "unassign_role",
-        "update_tenant",
         "users.assign_role",
         "users.delete",
         "users.get",
@@ -470,12 +445,18 @@ def _members(annotation: object) -> tuple[object, ...]:
     if get_origin(annotation) is Annotated:
         return _members(get_args(annotation)[0])
     if get_origin(annotation) in (Union, types.UnionType):
-        return tuple(m for m in get_args(annotation) if m is not type(None))
+        return tuple(
+            member
+            for arg in get_args(annotation)
+            if arg is not type(None)
+            for member in _members(arg)
+        )
     return (annotation,)
 
 
 def _is_text(annotation: object) -> bool:
-    if annotation is Any or annotation is UUID:
+    # pydantic 2's EmailStr validates a str but is not a subclass of it.
+    if annotation in (Any, UUID, EmailStr):
         return True
     return (
         isinstance(annotation, type)
@@ -527,12 +508,12 @@ def _sample_container(kind: object, slot: str, tokens: Tokens) -> object:
         return {}
     if isinstance(kind, type) and issubclass(kind, BaseModel):
         values: dict[str, Any] = {
-            name: sample(field.outer_type_, f"{slot}.{name}", tokens)
-            for name, field in kind.__fields__.items()
-            if field.required or admits_text(field.outer_type_)
+            name: sample(field.annotation, f"{slot}.{name}", tokens)
+            for name, field in kind.model_fields.items()
+            if field.is_required() or admits_text(field.annotation)
         }
-        # construct() skips validation, so a hostile value reaches the method as it is.
-        return kind.construct(**values)
+        # model_construct() skips validation, so a hostile value reaches the method as it is.
+        return kind.model_construct(**values)
     msg = f"No sample value of {kind!r} for {slot}: teach sample() the type."
     raise TypeError(msg)
 
@@ -553,11 +534,23 @@ def accepted(method: Callable[..., Any], slot: str) -> Callable[[object], bool]:
     more values than ``path_segment()`` does, with pydantic's ``ValidationError``, a
     ``ValueError``. A field of a model argument is built unvalidated, so it lets anything in.
     """
-    model = getattr(getattr(method, "__func__", method), "model", None)
-    field = None if model is None else model.__fields__.get(slot)
-    if field is None:
+    parameter = inspect.signature(method, eval_str=True).parameters.get(slot)
+    if parameter is None:
         return lambda _value: True
-    return lambda value: field.validate(value, {}, loc=slot)[1] is None
+    adapter: TypeAdapter[object] = (
+        TypeAdapter(parameter.annotation)
+        if _is_model(parameter.annotation)
+        else TypeAdapter(parameter.annotation, config=VALIDATE_CALL_CONFIG)
+    )
+
+    def accepts(value: object) -> bool:
+        try:
+            adapter.validate_python(value)
+        except ValidationError:
+            return False
+        return True
+
+    return accepts
 
 
 def describe(outcome: Outcome, baseline: Outcome, token: str, name: str) -> tuple[object, ...]:

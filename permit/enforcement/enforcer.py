@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypeVar, Union
 
 import aiohttp
 from aiohttp import ClientTimeout
+from pydantic import ValidationError
 from typing_extensions import TypedDict
 
+from permit.api.model_base import parse_as
 from permit.config import PermitConfig
 from permit.enforcement.interfaces import (
     AuthorizedUsersResult,
@@ -35,18 +37,8 @@ from permit.utils.cloud_pdp import (
 from permit.utils.context import Context, ContextStore
 from permit.utils.dicts import deep_merge
 from permit.utils.http_sessions import LoopSessions
-from permit.utils.pydantic_version import PYDANTIC_VERSION
 from permit.utils.sdk_logger import sdk_logger, shown_url, url_refusal
 from permit.utils.sync import SyncClass
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import ValidationError, parse_obj_as
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import ValidationError, parse_obj_as
-else:
-    from pydantic.v1 import ValidationError, parse_obj_as
-
 
 RESOURCE_DELIMITER = ":"
 
@@ -162,7 +154,7 @@ def _user_permissions(answer: object) -> dict[str, Any] | None:
 def _parsed(type_: type[_Parsed], answer: object) -> _Parsed | None:
     """``answer`` parsed as ``type_``, or None when it does not have that shape."""
     try:
-        return parse_obj_as(type_, answer)
+        return parse_as(type_, answer)
     except ValidationError:
         return None
 
@@ -440,7 +432,7 @@ class Enforcer:
         query_context = self._context_store.get_derived_context(context)
         request_body = {
             "action": action,
-            "resource": normalized_resource.dict(exclude_unset=True),
+            "resource": normalized_resource.model_dump(exclude_unset=True),
             "context": query_context,
         }
 
@@ -523,8 +515,12 @@ class Enforcer:
                 handled=handled,
             )
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def bulk_check(
         self,
@@ -595,9 +591,9 @@ class Enforcer:
             )
             request_body.append(
                 {
-                    "user": normalized_user.dict(exclude_unset=True),
+                    "user": normalized_user.model_dump(exclude_unset=True),
                     "action": check["action"],
-                    "resource": normalized_resource.dict(exclude_unset=True),
+                    "resource": normalized_resource.model_dump(exclude_unset=True),
                     "context": query_context,
                 }
             )
@@ -664,8 +660,12 @@ class Enforcer:
         else:
             return decisions
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def check(
         self,
@@ -783,8 +783,12 @@ class Enforcer:
                 "permit.check()", "/allowed", timeout_error, session=session, handled=handled
             )
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def check_url(
         self,
@@ -831,7 +835,7 @@ class Enforcer:
             UserInput(key=user) if isinstance(user, str) else UserInput(**user)
         )
         body = {
-            "user": normalized_user.dict(exclude_unset=True),
+            "user": normalized_user.model_dump(exclude_unset=True),
             "http_method": http_method,
             "url": url,
             "tenant": tenant,
@@ -892,8 +896,12 @@ class Enforcer:
                 handled=handled,
             )
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def check_all_tenants(
         self,
@@ -1007,8 +1015,12 @@ class Enforcer:
                 handled=handled,
             )
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def get_user_permissions(
         self,
@@ -1102,8 +1114,12 @@ class Enforcer:
                 handled=handled,
             )
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def get_user_tenants(
         self, user: User, context: Context | None = None
@@ -1136,7 +1152,7 @@ class Enforcer:
             UserInput(key=user) if isinstance(user, str) else UserInput(**user)
         )
         body = {
-            "user": normalized_user.dict(exclude_unset=True),
+            "user": normalized_user.model_dump(exclude_unset=True),
             "context": self._context_store.get_derived_context(context or {}),
         }
 
@@ -1193,8 +1209,12 @@ class Enforcer:
                 handled=handled,
             )
         # Raised after the `except` blocks, so the error caught there isn't its context
-        # when it isn't attached.
-        raise error from cause
+        # when it isn't attached. The error's traceback will hold this frame: drop what would
+        # lead back to the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     async def filter_objects(
         self, user: User, action: Action, context: Context, resources: list[dict[str, Any]]
@@ -1344,15 +1364,15 @@ class Enforcer:
             else ResourceInput(**resource)
         )
         body = {
-            "user": normalized_user.dict(exclude_unset=True),
+            "user": normalized_user.model_dump(exclude_unset=True),
             "action": action,
-            "resource": normalized_resource.dict(exclude_unset=True),
+            "resource": normalized_resource.model_dump(exclude_unset=True),
             "context": self._context_store.get_derived_context(context or {}),
         }
         return _DecisionQuery(normalized_user, normalized_resource, body)
 
     def _normalize_resource(self, resource: ResourceInput) -> ResourceInput:
-        normalized_resource: ResourceInput = resource.copy()
+        normalized_resource: ResourceInput = resource.model_copy()
         if normalized_resource.context is None:
             normalized_resource.context = {}
 

@@ -22,12 +22,8 @@ from typing import Any, Final
 import pytest
 
 from permit import Permit, Resource, User
-from permit.api.resources import ResourcesApi
-from permit.api.roles import RolesApi
-from permit.api.tenants import TenantsApi
-from permit.api.users import UsersApi
 from permit.sync import Permit as SyncPermit
-from tests.utils import delete_quietly, poll_for, unique_key
+from tests.utils import create, poll_for, unique_key
 
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("container_pdp")]
 
@@ -38,17 +34,6 @@ POLL_INTERVAL: Final[float] = 1.0
 REGION: Final[dict[str, Any]] = {"region": "eu"}
 
 settled = functools.partial(poll_for, timeout=PROPAGATION_TIMEOUT, interval=POLL_INTERVAL)
-
-
-async def create(
-    teardown: AsyncExitStack,
-    api: ResourcesApi | RolesApi | TenantsApi | UsersApi,
-    key: str,
-    data: dict[str, Any],
-) -> None:
-    """Create an object through ``api``, its delete registered first."""
-    teardown.push_async_callback(delete_quietly, functools.partial(api.delete, key), key)
-    await api.create({"key": key, **data})
 
 
 async def test_check_all_tenants_lists_the_tenants_the_user_is_allowed_in(

@@ -13,7 +13,7 @@ import re
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel
+from pydantic import BaseModel
 from pytest_httpserver import HTTPServer
 
 from permit.api.context import API_ACCESS_LEVELS, ApiKeyAccessLevel
@@ -503,10 +503,10 @@ def test_request_and_response(httpserver: HTTPServer, case: Case, flavour: str) 
     elif isinstance(case.response, list):
         assert isinstance(result, list)
         assert [type(item) for item in result] == [case.model] * len(case.response)
-        assert result == [case.model.parse_obj(item) for item in case.response]
+        assert result == [case.model.model_validate(item) for item in case.response]
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -626,7 +626,7 @@ def test_get_copy_result_keeps_fields_the_sdk_does_not_know(
 
     assert type(task) is TaskResultEnvironmentRead
     assert task.status is TaskStatus.processing
-    assert task.dict()["progress"] == 0.4
+    assert task.model_dump()["progress"] == 0.4
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -661,10 +661,10 @@ def test_a_wait_that_is_negative_or_not_finite_is_refused_before_sending(
     ids=["copy_async", "get_copy_result"],
 )
 def test_a_copy_task_call_goes_to_the_api_even_with_proxy_facts_via_pdp(
-    httpserver: HTTPServer, httpserver_ipv4: HTTPServer, target: Call, flavour: str
+    httpserver: HTTPServer, pdp_server: HTTPServer, target: Call, flavour: str
 ) -> None:
     config = project_config(httpserver.url_for("").rstrip("/"))
-    config.pdp = httpserver_ipv4.url_for("").rstrip("/")
+    config.pdp = pdp_server.url_for("").rstrip("/")
     config.proxy_facts_via_pdp = True
     httpserver.expect_request(COPY_TASK, method="POST").respond_with_json(TASK_PROCESSING)
     httpserver.expect_request(COPY_RESULT, method="GET").respond_with_json(TASK_PROCESSING)
@@ -673,4 +673,4 @@ def test_a_copy_task_call_goes_to_the_api_even_with_proxy_facts_via_pdp(
 
     assert len(httpserver.log) == 1
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
-    assert httpserver_ipv4.log == []
+    assert pdp_server.log == []

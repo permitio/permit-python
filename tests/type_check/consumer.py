@@ -60,9 +60,6 @@ from permit.api.models import (
     UserInviteStatus,
 )
 from permit.enforcement.enforcer import CheckQuery
-
-# Deprecated: permit 4.0 removes PermitException (see mistakes_stay_errors).
-from permit.exceptions import PermitException  # type: ignore[deprecated]
 from permit.pdp_api.models import RoleAssignment
 from permit.sync import Permit as SyncPermit
 
@@ -167,7 +164,6 @@ async def async_client() -> None:
     assert_type(await permit.api.tenants.create(tenant), TenantRead)
     assert_type(await permit.api.tenants.create_user("t1", user), UserRead)
     assert_type(await permit.api.tenants.create_user("t1", {"key": "u6"}), UserRead)
-    assert_type(await permit.api.tenants.add_user("t1", {"key": "u6"}), UserRead)
     await permit.api.tenants.bulk_create([{"key": "t2", "name": "T2"}])
     assert_type(await permit.api.roles.create(role), RoleRead)
     await permit.api.resources.create(
@@ -305,13 +301,9 @@ async def async_client() -> None:
     ]
     await permit.api.role_assignments.bulk_assign(assignments)
 
-    # The deprecated facade keeps the signatures of the methods it wraps.
-    assert_type(await permit.api.get_user("u"), UserRead)
-    assert_type(await permit.api.create_tenant({"key": "t4", "name": "T4"}), TenantRead)
-
-    # Results are pydantic v1 models under either pydantic major.
+    # Results are pydantic 2 models.
     fetched = await permit.api.users.get("u")
-    assert_type(fetched.dict(), dict[str, Any])
+    assert_type(fetched.model_dump(), dict[str, Any])
     assert_type(fetched.key, str)
     assert_type(fetched.email, str | None)
 
@@ -329,7 +321,6 @@ def dict_parameters(query: CheckQuery) -> None:
     assert_type(query["resource"], dict[str, Any] | str)
     assert_type(parameter_type(permit.api.users.sync), UserCreate | dict[str, Any])
     assert_type(parameter_type(sync_permit.api.users.sync), UserCreate | dict[str, Any])
-    assert_type(parameter_type(sync_permit.api.create_tenant), TenantCreate | dict[str, Any])
     assert_type(parameter_type(sync_permit.api.groups.create), GroupCreate | dict[str, Any])
     assert_type(
         parameter_type(sync_permit.api.user_attributes.create),
@@ -355,13 +346,11 @@ def sync_client() -> None:
     assert_type(permit.api.tenants.list(), list[TenantRead])
     assert_type(permit.api.tenants.create_user("t1", {"key": "u6"}), UserRead)
     assert_type(permit.api.tenants.create_user("t1", UserCreate(key="u7")), UserRead)
-    assert_type(permit.api.tenants.add_user("t1", {"key": "u6"}), UserRead)
     assert_type(permit.api.users.create({"key": "u2"}), UserRead)
     permit.api.users.assign_role({"user": "u", "role": "admin", "tenant": "t1"})
     permit.api.users.bulk_create([UserCreate(key="u3"), {"key": "u4"}])
     users: list[UserCreate] = [UserCreate(key="u5")]
     permit.api.users.bulk_replace(users)
-    assert_type(permit.api.get_user("u"), UserRead)
     assert_type(permit.api.groups.list(), PaginatedResultGroupReadSchema)
     assert_type(
         permit.api.role_assignments.list_detailed(tenant_key="t1"),
@@ -525,6 +514,9 @@ async def mistakes_stay_errors() -> None:
     # So do a copy task's wait and a PDP refresh's shard.
     await permit.api.environments.get_copy_result("web", "dev", "t", 5)  # type: ignore[call-arg]
     sync_permit.api.pdps.refresh_pdp("pdp-config-id", None, 0)  # type: ignore[call-arg]
+    # permit 4.0 removed the flat methods of permit.api: each API has its own attribute.
+    await permit.api.get_user("u")  # type: ignore[attr-defined]
+    sync_permit.api.create_tenant({"key": "t4", "name": "T4"})  # type: ignore[attr-defined]
     # An access request's scope is keyword-only, so a user, a tenant and an element cannot
     # be swapped by position; and the request is named by its id, a UUID.
     access_requests = permit.api.access_requests
@@ -537,8 +529,8 @@ async def mistakes_stay_errors() -> None:
     )
     # check_url() needs the tenant: the PDP has no default for it.
     await permit.check_url("u", "GET", "https://app.example.com/d/1")  # type: ignore[call-arg]
-    # SDK models are pydantic v1 models, so the pydantic v2 API does not exist on them.
-    UserCreate(key="u").model_dump()  # type: ignore[attr-defined]
+    # SDK models are pydantic 2 models, whose pydantic 1 API pydantic deprecates.
+    UserCreate(key="u").dict()  # type: ignore[deprecated]
     # The blocking client returns values, not awaitables.
     await sync_permit.api.users.get("u")  # type: ignore[misc]
     await sync_permit.get_user_tenants("u")  # type: ignore[misc]
@@ -552,13 +544,19 @@ async def mistakes_stay_errors() -> None:
         pass
     async with sync_permit:  # type: ignore[misc]
         pass
-    # PermitException still catches connection errors, but importing it stays an error.
-    try:
-        await permit.check("user", "read", "document")
-    except PermitException as error:
-        assert_type(error, PermitException)
-    # The package re-exports it for type checkers, so reading it there is deprecated too.
-    _ = permit_package.PermitException  # type: ignore[deprecated]
-    # A name the modules lack stays an error: type checkers do not see their __getattr__.
-    _ = permit_package.PermitExceptions  # type: ignore[attr-defined]
-    _ = permit_package.exceptions.PermitExceptions  # type: ignore[attr-defined]
+    # permit 4.0 removed PermitException: catch PermitConnectionError (PermitError catches more).
+    _ = permit_package.PermitException  # type: ignore[attr-defined]
+    _ = permit_package.exceptions.PermitException  # type: ignore[attr-defined]
+    # permit 4.0 removed tenants.add_user(): create_user() creates the user in the tenant.
+    await permit.api.tenants.add_user("t1", {"key": "u6"})  # type: ignore[attr-defined]
+    sync_permit.api.tenants.add_user("t1", {"key": "u6"})  # type: ignore[attr-defined]
+    # permit 4.0 removed the detailed_key argument of resource_instances.list(), and its
+    # search_key is keyword only: list_detailed() lists the detailed instances.
+    await permit.api.resource_instances.list(detailed_key=True)  # type: ignore[call-arg]
+    instances, detailed = sync_permit.api.resource_instances, True
+    instances.list(1, 100, None, None, detailed)  # type: ignore[call-arg, arg-type]
+    # permit 4.0 removed log.log_as_json (json): the SDK's records take the sinks' format.
+    _ = permit.config.log.log_as_json  # type: ignore[attr-defined]
+    # permit 4.0 removed the old names of the models the API schema renamed.
+    _ = permit_package.PermitBackendSchemasSchemaOpalDataUserData  # type: ignore[attr-defined]
+    _ = permit_package.PaginatedResultAccessRequestRead  # type: ignore[attr-defined]

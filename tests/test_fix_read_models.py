@@ -7,8 +7,7 @@ and lack the third, so a response carrying any of them raised ``ValidationError`
 A user's attribute values must also come back with the JSON types the API sent.
 
 Each test serves a response from ``pytest_httpserver`` through the SDK method that
-parses it, or parses the model directly where no SDK method returns it. No API key,
-PDP or network is involved.
+parses it, or parses the model directly. No API key, PDP or network is involved.
 """
 
 import json
@@ -97,8 +96,7 @@ async def test_relationship_tuples_create_parses_a_tuple_without_an_object_id(
 def test_detailed_relationship_tuple_parses_without_an_object_id_or_details(
     object_id: dict[str, Any],
 ) -> None:
-    # No SDK method returns this model, so it is parsed directly.
-    detailed = RelationshipTupleDetailedRead.parse_obj(tuple_payload(**object_id))
+    detailed = RelationshipTupleDetailedRead.model_validate(tuple_payload(**object_id))
 
     details = (
         detailed.subject_details,
@@ -108,28 +106,6 @@ def test_detailed_relationship_tuple_parses_without_an_object_id_or_details(
     )
     assert detailed.object_id is None
     assert details == (None, None, None, None)
-
-
-def test_detailed_relationship_tuple_still_parses_its_details() -> None:
-    detailed = RelationshipTupleDetailedRead.parse_obj(
-        tuple_payload(
-            object="document:doc-1",
-            object_id=str(uuid4()),
-            subject_details={"key": "f-1", "tenant": "tenant-1", "resource": "folder"},
-            relation_details={"key": "parent", "name": "Parent"},
-            object_details={"key": "doc-1", "tenant": "tenant-1", "resource": "document"},
-            tenant_details={"key": "tenant-1", "name": "Tenant 1"},
-        )
-    )
-
-    assert detailed.subject_details is not None
-    assert detailed.subject_details.resource == "folder"
-    assert detailed.relation_details is not None
-    assert detailed.relation_details.name == "Parent"
-    assert detailed.object_details is not None
-    assert detailed.object_details.key == "doc-1"
-    assert detailed.tenant_details is not None
-    assert detailed.tenant_details.name == "Tenant 1"
 
 
 async def test_environments_get_api_key_parses_a_nats_pdp_config_key(

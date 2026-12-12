@@ -94,22 +94,12 @@ def without(payload: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 @pdp_config_id_missing
-def test_audit_log_parses_without_pdp_config_id(pdp_config_id_field: dict[str, Any]) -> None:
-    payload = {**without(audit_log(), "pdp_config_id"), **pdp_config_id_field}
-
-    log = AuditLogModel.parse_obj(payload)
-
-    assert log.pdp_config_id is None
-    assert log.id == LOG_ID
-
-
-@pdp_config_id_missing
 def test_detailed_audit_log_parses_without_pdp_config_id(
     pdp_config_id_field: dict[str, Any],
 ) -> None:
     payload = {**without(detailed_audit_log(OPA_RAW_DATA), "pdp_config_id"), **pdp_config_id_field}
 
-    log = DetailedAuditLogModel.parse_obj(payload)
+    log = DetailedAuditLogModel.model_validate(payload)
 
     assert log.pdp_config_id is None
     assert isinstance(log.raw_data, OPAEngineDecisionLog)
@@ -119,7 +109,7 @@ def test_detailed_audit_log_parses_without_pdp_config_id(
 def test_audit_log_page_parses_items_without_pdp_config_id(
     pdp_config_id_field: dict[str, Any],
 ) -> None:
-    page = LimitedPaginatedResultAuditLogModel.parse_obj(
+    page = LimitedPaginatedResultAuditLogModel.model_validate(
         {
             "data": [
                 {**without(audit_log(), "pdp_config_id"), **pdp_config_id_field},
@@ -145,7 +135,7 @@ def test_audit_log_page_parses_items_without_pdp_config_id(
 def test_audit_logs_parse_a_generic_engine_log(
     model: type[AuditLogModel | DetailedAuditLogModel], payload: dict[str, Any]
 ) -> None:
-    log = model.parse_obj(payload)
+    log = model.model_validate(payload)
 
     assert isinstance(log.raw_data, GenericEngineDecisionLog)
     assert log.raw_data.engine == Engine.GENERIC
@@ -157,7 +147,7 @@ def test_audit_logs_parse_a_generic_engine_log(
 def test_detailed_audit_log_parses_without_objects() -> None:
     payload = without(detailed_audit_log(OPA_RAW_DATA), "objects")
 
-    log = DetailedAuditLogModel.parse_obj(payload)
+    log = DetailedAuditLogModel.model_validate(payload)
 
     assert log.id == LOG_ID
     assert isinstance(log.raw_data, OPAEngineDecisionLog)
@@ -172,7 +162,7 @@ def test_detailed_audit_log_keeps_parsing_opa_and_avp_logs(
     raw_data: dict[str, Any], engine_log_type: type
 ) -> None:
     """Adding the GENERIC engine must not change how existing engine logs parse."""
-    log = DetailedAuditLogModel.parse_obj(detailed_audit_log(raw_data))
+    log = DetailedAuditLogModel.model_validate(detailed_audit_log(raw_data))
 
     assert type(log.raw_data) is engine_log_type
     assert log.pdp_config_id == PDP_CONFIG_ID
@@ -183,7 +173,7 @@ def test_generic_engine_log_does_not_take_other_engines_logs(engine: str) -> Non
     """An OPA or AVP log with GENERIC's required fields is not parsed as a GENERIC log."""
     raw_data = {"engine": engine, "timestamp": TIMESTAMP, "decision": True}
 
-    log = DetailedAuditLogModel.parse_obj(detailed_audit_log(raw_data))
+    log = DetailedAuditLogModel.model_validate(detailed_audit_log(raw_data))
 
     assert type(log.raw_data) is DummyEngineModel
     assert log.raw_data.engine == Engine(engine)

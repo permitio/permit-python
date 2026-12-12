@@ -21,14 +21,13 @@ from permit.api.models import AttributeType, ResourceAttributeRead
 from permit.api.user_attributes import UserAttributesApi
 from permit.exceptions import PermitApiError, PermitNotFoundError
 from permit.sync import Permit as SyncPermit
-from tests.utils import delete_quietly, delete_quietly_blocking, unique_key
+from tests.utils import PER_PAGE, delete_quietly, delete_quietly_blocking, unique_key
 
 pytestmark = pytest.mark.e2e
 
 # The resource the API keeps the attributes of users on.
 USER_RESOURCE: Final[str] = "__user"
 SERVER_ERROR: Final[int] = 500
-PER_PAGE: Final[int] = 100
 # Far more pages than an environment's user attributes fill, so a list that never ends fails.
 MAX_PAGES: Final[int] = 50
 UPDATE_BLOCKED: Final[str] = (

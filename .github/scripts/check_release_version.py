@@ -5,8 +5,10 @@ a commit that does not declare that version, such as a v3.1.0 tag put on main
 before the release pull request merged, fails the release before anything is
 built or uploaded. PyPI accepts each version once.
 
-The tag is `vX.Y.Z`, optionally followed by a PEP 440 suffix such as `rc1` or
-`.post1`: the form the workflow's next step accepts and writes into pyproject.toml.
+The tag is `vX.Y.Z`, optionally followed by `aN`, `bN` or `rcN`, then `.postN`, then
+`.devN`, with no leading zero in any number: a version as PEP 440 normalizes it, such as
+`v3.1.0rc1` or `v3.1.0.post1`, and the form the workflow's next step accepts and writes
+into pyproject.toml.
 A tag without the `v` fails: the pypi environment deploys only from tags matching
 `v[0-9]*`, so such a release would build and then fail to publish. The tag's `X.Y.Z`
 must equal, as text, the `X.Y.Z` that begins `[project].version`. The suffix is not
@@ -27,9 +29,17 @@ import sys
 import tomllib
 from pathlib import Path
 
+# A number with no leading zero, which would name another version than the text says.
+# [0-9] rather than \d, which also matches the digits of other scripts.
+NUMBER = r"(?:0|[1-9][0-9]*)"
 # The same pattern as the publish workflow's own check of the tag, matched against the
-# whole string. [0-9] rather than \d, which also matches the digits of other scripts.
-TAG_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+[a-z0-9.]*")
+# whole string: a version as PEP 440 normalizes it, so the tag is the version PyPI
+# publishes. A fourth number, as in v3.1.0.1, would publish a final release, 3.1.0.1,
+# from a commit that declares 3.1.0.
+TAG_VERSION = re.compile(
+    rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+    rf"(?:(?:a|b|rc){NUMBER})?(?:\.post{NUMBER})?(?:\.dev{NUMBER})?"
+)
 RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 

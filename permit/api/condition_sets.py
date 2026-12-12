@@ -1,17 +1,6 @@
-from typing import TYPE_CHECKING
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import ConditionSetCreate, ConditionSetRead, ConditionSetUpdate
 from permit.utils.model_input import ModelInput
 from permit.utils.path_segments import path_segment
@@ -26,7 +15,7 @@ class ConditionSetsApi(BasePermitApi):
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/condition_sets"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> list[ConditionSetRead]:
         """Retrieves a list of condition sets.
 
@@ -51,7 +40,7 @@ class ConditionSetsApi(BasePermitApi):
     async def _get(self, condition_set: str) -> ConditionSetRead:
         return await self.__condition_sets.get(f"/{condition_set}", model=ConditionSetRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, condition_set_key: str) -> ConditionSetRead:
         """Retrieves a condition set by its key.
 
@@ -73,7 +62,7 @@ class ConditionSetsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(condition_set)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, condition_set_key: str) -> ConditionSetRead:
         """Retrieves a condition set by its key.
 
@@ -97,7 +86,7 @@ class ConditionSetsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(condition_set)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, condition_set_id: str) -> ConditionSetRead:
         """Retrieves a condition set by its ID.
 
@@ -121,7 +110,7 @@ class ConditionSetsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(condition_set)
 
-    @validate_arguments
+    @validated_call
     async def create(self, condition_set_data: ModelInput[ConditionSetCreate]) -> ConditionSetRead:
         """Creates a new condition set.
 
@@ -140,7 +129,7 @@ class ConditionSetsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__condition_sets.post("", model=ConditionSetRead, json=condition_set_data)
 
-    @validate_arguments
+    @validated_call
     async def update(
         self, condition_set_key: str, condition_set_data: ModelInput[ConditionSetUpdate]
     ) -> ConditionSetRead:
@@ -169,7 +158,7 @@ class ConditionSetsApi(BasePermitApi):
             json=condition_set_data,
         )
 
-    @validate_arguments
+    @validated_call
     async def delete(self, condition_set_key: str) -> None:
         """Deletes a condition set.
 

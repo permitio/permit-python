@@ -1,18 +1,26 @@
 import asyncio
+import functools
 import inspect
 import json
+import socket
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from operator import attrgetter
-from typing import Any, NamedTuple, TypeVar
+from typing import Any, Final, NamedTuple, Protocol, TypeVar, cast
 
 import pytest
 from loguru import logger
+from pytest_httpserver import HTTPServer
 from werkzeug import Request
 
 from permit import Permit
 from permit.api.context import ApiContext
+from permit.api.resources import ResourcesApi
+from permit.api.roles import RolesApi
+from permit.api.tenants import TenantsApi
+from permit.api.users import UsersApi
 from permit.config import PermitConfig
 from permit.exceptions import (
     PermitAlreadyExistsError,
@@ -21,6 +29,8 @@ from permit.exceptions import (
     PermitNotFoundError,
 )
 from permit.sync import Permit as SyncPermit
+
+T = TypeVar("T")
 
 # --- offline tests ------------------------------------------------------------
 #
@@ -45,6 +55,17 @@ def offline_config(base_url: str) -> PermitConfig:
     api_context._save_api_key_accessible_scope(org=ORG, project=PROJECT, environment=ENVIRONMENT)
     api_context.set_environment_level_context(ORG, PROJECT, ENVIRONMENT)
     return PermitConfig(token="test-token", api_url=base_url, pdp=base_url, api_context=api_context)
+
+
+def permit_with_key_scope(
+    httpserver: HTTPServer, org_id: str, project_id: str, env_id: str
+) -> Permit:
+    """An async client on ``httpserver``, which answers the API key's scope with these IDs."""
+    base_url = httpserver.url_for("").rstrip("/")
+    httpserver.expect_request("/v2/api-key/scope", method="GET").respond_with_json(
+        {"organization_id": org_id, "project_id": project_id, "environment_id": env_id}
+    )
+    return Permit(PermitConfig(token="fake-api-key", pdp=base_url, api_url=base_url))
 
 
 class Call(NamedTuple):
@@ -107,7 +128,20 @@ def sent_headers(request: Request) -> dict[str, str | None]:
 
 async def _invoke_async(config: PermitConfig, target: Call) -> object:
     async with Permit(config) as permit:
-        return await attrgetter(f"api.{target.path}")(permit)(*target.args, **target.kwargs)
+        return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
+
+
+def invoke_permit(config: PermitConfig, flavour: str, target: Call) -> object:
+    """Call ``permit.<target.path>`` on a new async or blocking client, then close it.
+
+    ``flavour`` is "async" for ``permit.Permit`` or "sync" for ``permit.sync.Permit``.
+    """
+    if flavour == "async":
+        return asyncio.run(_invoke_async(config, target))
+    with SyncPermit(config) as permit:
+        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
+    assert not inspect.isawaitable(result)
+    return result
 
 
 def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
@@ -115,12 +149,48 @@ def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
 
     ``flavour`` is "async" for ``permit.Permit`` or "sync" for ``permit.sync.Permit``.
     """
-    if flavour == "async":
-        return asyncio.run(_invoke_async(config, target))
-    with SyncPermit(config) as permit:
-        result = attrgetter(f"api.{target.path}")(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
+    return invoke_permit(config, flavour, target._replace(path=f"api.{target.path}"))
+
+
+def close_client(client: Permit) -> None:
+    """Close an async or a blocking client."""
+    if isinstance(client, SyncPermit):
+        client.close()
+    else:
+        asyncio.run(client.close())
+
+
+def closed_port() -> int:
+    """A port on 127.0.0.1 nothing listens on: a connection to it is refused."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return cast("int", probe.getsockname()[1])
+
+
+class SdkRecord(NamedTuple):
+    """A record the SDK passed to loguru's sinks: the name of its level, and its message."""
+
+    level: str
+    message: str
+
+
+# --- blocking calls made from plain code or from a coroutine ----------------------------
+
+Runner = Callable[[Callable[[], object]], object]
+"""Makes the blocking call it is given, and returns what the call returns."""
+
+
+def directly(call: Callable[[], T]) -> T:
+    return call()
+
+
+def inside_a_running_event_loop(call: Callable[[], T]) -> T:
+    """Make the call from a coroutine: a blocking call then runs in a worker thread."""
+
+    async def main() -> T:
+        return call()
+
+    return asyncio.run(main())
 
 
 class ApiError(NamedTuple):
@@ -220,7 +290,45 @@ async def delete_and_check_gone(
     assert exc_info.value.status_code == 404, f"{description} still exists after cleanup"
 
 
-T = TypeVar("T")
+async def create(
+    teardown: AsyncExitStack,
+    api: ResourcesApi | RolesApi | TenantsApi | UsersApi,
+    key: str,
+    data: dict[str, Any],
+) -> None:
+    """Create an object through ``api``, its delete registered first."""
+    teardown.push_async_callback(delete_quietly, functools.partial(api.delete, key), key)
+    await api.create({"key": key, **data})
+
+
+PER_PAGE: Final[int] = 100
+
+
+class Keyed(Protocol):
+    @property
+    def key(self) -> str: ...
+
+
+KeyedT = TypeVar("KeyedT", bound=Keyed)
+
+
+async def find_by_key(
+    list_page: Callable[[int], Awaitable[list[KeyedT]]], key: str
+) -> KeyedT | None:
+    """Find an object by key across all pages of a paginated list endpoint.
+
+    The environment is shared, so the object under test is not necessarily on
+    the first page and the total count is not something a test may assert on.
+    """
+    page = 1
+    while True:
+        items = await list_page(page)
+        for item in items:
+            if item.key == key:
+                return item
+        if len(items) < PER_PAGE:
+            return None
+        page += 1
 
 
 async def poll_for(
@@ -241,6 +349,11 @@ async def poll_for(
         await asyncio.sleep(interval)
         answer = await fetch()
     return answer
+
+
+def print_break() -> None:
+    """Print a separator between the steps an end-to-end test reports."""
+    print("\n\n ----------- \n\n")
 
 
 def unique_key(prefix: str) -> str:
