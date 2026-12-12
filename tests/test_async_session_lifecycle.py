@@ -161,10 +161,20 @@ async def test_the_connections_are_not_capped_in_number(client: Permit) -> None:
     assert session.connector.limit == 0
 
 
-async def test_a_cookie_the_server_sets_is_not_sent_back(server: KeepAliveServer) -> None:
+async def test_a_cookie_the_server_sets_is_not_sent_back(
+    server: KeepAliveServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The shared session keeps no cookies, so each request carries the headers it did alone."""
     server.respond("/allowed", {"allow": True}, headers={"Set-Cookie": "balancer=a1; Path=/"})
-    # By a host name: aiohttp's cookie jar ignores cookies from an IP address.
+    # By a host name: aiohttp's cookie jar ignores cookies from an IP address. The name
+    # resolves to the server's 127.0.0.1 only: "localhost" resolves to ::1 first, where nothing
+    # listens, and a ::1 socket the OS gives the server's port connects to itself.
+    resolve = socket.getaddrinfo
+
+    def resolve_to_the_server(host: bytes | str | None, *args: Any, **kwargs: Any) -> list[Any]:
+        return resolve("127.0.0.1" if host == "localhost" else host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve_to_the_server)
     client = Permit(offline_config(server.url.replace("127.0.0.1", "localhost")))
 
     assert await check(client)
