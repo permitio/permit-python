@@ -728,7 +728,7 @@ def test_idna_floor_excludes_the_releases_with_advisories() -> None:
         specifier = runtime_requirement("idna", python_version).specifier
         for affected in ("2.0", "3.6", "3.14"):
             assert not specifier.contains(affected), (python_version, affected)
-        assert specifier.contains("3.19"), python_version
+        assert specifier.contains("3.21"), python_version
 
 
 def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None:

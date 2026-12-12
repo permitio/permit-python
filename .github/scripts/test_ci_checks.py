@@ -1,4 +1,4 @@
-"""Tests for the CI job, two Workflow Hardening checks and the dependency audit's gate.
+"""Tests for the CI job, two Workflow Hardening checks, the dependency audit's gate and setup-uv.
 
 The gate tests read the workflows and the local actions: no `if:` or `continue-on-error`
 may skip the audit action's gate step or the steps and jobs that run the action, but for
@@ -622,6 +622,40 @@ def test_audit_gate_step_names_why_the_gate_failed(
     errors = [line for line in completed.stdout.splitlines() if line.startswith("::error")]
     assert len(errors) == 1, completed.stdout
     assert errors[0].startswith(message)
+
+
+# --- the uv that setup-uv installs --------------------------------------------
+
+SETUP_UV = "astral-sh/setup-uv@"
+
+
+def setup_uv_steps() -> list[tuple[str, dict[str, Any]]]:
+    steps: list[tuple[str, dict[str, Any]]] = []
+    for path in workflow_files():
+        for job_id, job in read_workflow(path)["jobs"].items():
+            steps.extend(
+                (f"{path.name}: {job_id}: {step.get('name')}", step)
+                for step in job.get("steps", [])
+            )
+    for path in action_files():
+        steps.extend(
+            (f"{path.parent.name}: {step.get('name')}", step)
+            for step in read_workflow(path)["runs"].get("steps", [])
+        )
+    return [
+        (where, step) for where, step in steps if str(step.get("uses", "")).startswith(SETUP_UV)
+    ]
+
+
+def test_every_setup_uv_step_requires_a_bundled_checksum() -> None:
+    # Without require-checksums, setup-uv checks a uv newer than the checksums bundled in its
+    # pinned release only against a checksum it downloads at run time.
+    steps = setup_uv_steps()
+    assert steps, "found no setup-uv step"
+    unchecked = [
+        where for where, step in steps if step.get("with", {}).get("require-checksums") is not True
+    ]
+    assert unchecked == []
 
 
 # --- the local actions' shellcheck in Workflow Hardening ----------------------

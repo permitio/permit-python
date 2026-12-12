@@ -96,6 +96,12 @@ uv run --group pydantic-v1 ty check
   the comments above its lines.
 - Dev tools are exact pins in the `dev` dependency group, which `uv sync` installs by
   default.
+- The `uv` pin there is the uv CI runs. Every `astral-sh/setup-uv` step but the publish
+  build job's reads its version from `uv.lock`, and each sets `require-checksums`, so it
+  installs only a uv whose checksum the pinned setup-uv release bundles. A Dependabot pull
+  request that moves the `uv` pin past that release's checksums fails every job that
+  installs uv, at that step, until setup-uv moves to a release that bundles the new uv.
+  Merge that setup-uv update first, then have Dependabot rebase the uv one.
 - After changing either, run `uv lock` and commit `uv.lock` with the change. The `uv-lock`
   hook fails while the two disagree, and CI installs with `uv sync --locked`, which refuses
   a stale lock.
@@ -278,7 +284,9 @@ the job-list check and the local actions' shellcheck (see [CI](#ci)). They need 
 and the standard library, and run with their own pytest config, which turns every warning
 into an error. `test_ci_checks.py` also runs the bash of those three steps, read from
 `test.yml`, so it needs bash, jq, [yq](https://github.com/mikefarah/yq) v4 and shellcheck on
-`PATH`, as GitHub's runners have them. Its last tests check that every Slack post in the
+`PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
+sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
+setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
 workflows fails its job when Slack rejects it, and that the workflows read no secret but
 those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
 workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message

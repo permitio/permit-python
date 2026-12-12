@@ -48,6 +48,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: "3.14.10"
           # No cache on a job whose output is published: a poisoned cache entry
           # would flow straight into the site.

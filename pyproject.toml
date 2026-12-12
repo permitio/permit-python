@@ -90,9 +90,9 @@ dependencies = [
     "dnspython>=2.9.2,<3",
     # Not imported: yarl and email-validator install it, and allow releases back to 2.0.
     # Below 3.7 idna has CVE-2024-3651, and below 3.15 CVE-2026-45409, both MEDIUM, so this
-    # floor keeps them out of every install (PER-20598). The floor is 3.19, the release
+    # floor keeps them out of every install (PER-20598). The floor is 3.21, the release
     # uv.lock pins.
-    "idna>=3.19,<4",
+    "idna>=3.21,<4",
     # Releases before 4.6 break `import permit` on 3.12+, before 4.12 on 3.13+, and
     # 4.12-4.13 lose TypedDict keys on 3.14.
     "typing-extensions>=4.16.0,<5",
@@ -155,13 +155,14 @@ dev = [
     "typos==1.53.0",
     # The uv version CI runs: every setup-uv step reads it from uv.lock
     # (version-file), except the publish build job, which pins its own version
-    # and checksum. Dependabot bumps it like any other pin. setup-uv checks the
-    # downloaded uv against the checksums bundled in the pinned setup-uv release
-    # (src/download/checksum/known-checksums.json at its tag); a uv newer than those
-    # is checked only against a checksum fetched from the host that serves the
-    # archive, so move setup-uv to a release that bundles it. The uv-lock hook runs
-    # the uv on PATH, which under `uv run` (as in CI) is this one. Run
-    # this version locally so uv.lock comes out the same.
+    # and checksum. Dependabot bumps it like any other pin. The steps that read it set
+    # require-checksums, so they install it only when the pinned setup-uv release
+    # bundles its checksum (src/download/checksum/known-checksums.json at its tag): a
+    # uv newer than those fails CI until setup-uv moves to a release that bundles it.
+    # Without the input, setup-uv would check such a uv only against a checksum fetched
+    # from the host that serves the archive. The uv-lock hook runs the uv on PATH,
+    # which under `uv run` (as in CI) is this one. Run this version locally so uv.lock
+    # comes out the same.
     "uv==0.13.12",
     # Imported directly by the offline tests (Request/Response are used to assert
     # on what the SDK actually put on the wire), as well as backing
@@ -182,7 +183,7 @@ docs = [
     "mkdocstrings-python==2.0.11",
     # The Markdown extensions mkdocs.yml enables come from this package.
     "pymdown-extensions==12.1",
-    "zensical==0.1.4",
+    "zensical==0.1.5",
 ]
 # The `Coverage report` job in test.yml combines the test jobs' coverage data with this group
 # alone (`uv run --locked --only-group coverage`), so it installs one package rather than the

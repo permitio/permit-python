@@ -95,6 +95,7 @@ jobs:
         with:
           # The uv pinned in the dev group, as locked in uv.lock.
           version-file: "uv.lock"
+          require-checksums: true
           # Sets UV_PYTHON, so every uv command below runs on exactly this
           # interpreter (downloaded by uv if the runner does not have it).
           python-version: "3.14.10"
@@ -551,6 +552,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: "3.14.10"
           enable-cache: true
           # The entry the pydantic 2 lane of `pytest` saves: the same lock,
@@ -836,6 +838,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: ${{ env.PYTHON_VERSION }}
           # One wheel to install, so no cache.
           enable-cache: false
@@ -891,6 +894,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: "3.14.10"
           enable-cache: true
           # The entry the pydantic 2 lane of `pytest` saves.
@@ -996,6 +1000,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: ${{ matrix.python-version }}
           activate-environment: true
           enable-cache: false
@@ -1087,6 +1092,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: '3.14'
           enable-cache: true
           # The two lanes share uv.lock but install different pydantic
@@ -1155,6 +1161,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: "3.14.10"
           enable-cache: true
           # The docs group's tools are in no other job's environment.
@@ -1217,6 +1224,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: "3.14"
           enable-cache: true
 
@@ -1477,6 +1485,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
           python-version: ${{ env.PYTHON_VERSION }}
           enable-cache: true
 

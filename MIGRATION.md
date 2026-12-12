@@ -189,6 +189,8 @@ it, so declare the ones your code imports first (C2).
       does not import it: yarl and email-validator install it and allow releases back to 2.0.
       Releases before 3.7 have CVE-2024-3651, and releases before 3.15 CVE-2026-45409, both
       MEDIUM. A project whose idna pin allows nothing from 3.19 up does not get permit 3.2.0.
+      permit 4.0.0 raises the idna floor to `idna>=3.21,<4`, the release it is tested on, so
+      a project whose idna pin allows nothing from 3.21 up does not get permit 4.0.0.
 - **Who is affected:** projects that pin one of these packages below its floor. loguru 0.8.0's
   new default format also reaches every project that had an older loguru, pinned or not.
 - **What to do:** raise the pin. To keep loguru 0.7's log line, pass loguru 0.7's default

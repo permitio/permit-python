@@ -115,13 +115,15 @@ get permit 3.2.0.
 permit 3.2.0 also declares idna, as `idna>=3.19,<4`, the release it is tested on. permit does not
 import it: yarl and email-validator install it and allow releases back to 2.0. Releases before
 3.7 have CVE-2024-3651, and releases before 3.15 CVE-2026-45409, both MEDIUM. A project whose
-idna pin allows nothing from 3.19 up does not get permit 3.2.0.
+idna pin allows nothing from 3.19 up does not get permit 3.2.0. permit 4.0.0 raises the idna
+floor to `idna>=3.21,<4`, the release it is tested on, so a project whose idna pin allows
+nothing from 3.21 up does not get permit 4.0.0.
 
 The scanner checks pins against the newest floors, so it reports an aiohttp pin that allows
 nothing from 3.14.5 up, a loguru pin that allows nothing from 0.8.0 up, a typing-extensions pin
 that allows nothing from 4.16.0 up, a multidict pin that allows nothing from 7.2.1 up, a yarl
 pin that allows nothing from 1.25.1 up, a dnspython pin that allows nothing from 2.9.2 up, and
-an idna pin that allows nothing from 3.19 up.
+an idna pin that allows nothing from 3.21 up.
 
 - Detect: a pin of one of these packages that allows no version at or above the floor.
 - Edit: raise the pin to the floor or later, within the same major. **SAFE.** Moving pydantic

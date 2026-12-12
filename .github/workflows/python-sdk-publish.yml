@@ -96,6 +96,7 @@ jobs:
           # by hand; the uv_build bound in [build-system] must allow the version.
           version: "0.13.12"
           checksum: "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
+          require-checksums: true
           # No cache on a job whose output is published: a poisoned cache
           # entry would flow straight into the release artifacts.
           enable-cache: false
@@ -180,6 +181,7 @@ jobs:
           # The uv pinned in uv.lock, so a new uv release cannot change which
           # trees get scanned.
           version-file: "uv.lock"
+          require-checksums: true
           # This job resolves dependency trees for scanning and installs
           # nothing, so the cache buys nothing and only adds a poisoning
           # vector on a workflow that publishes artifacts.
