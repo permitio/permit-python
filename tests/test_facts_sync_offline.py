@@ -24,29 +24,20 @@ from typing import Any
 
 import pytest
 from pytest_httpserver import HTTPServer
-from werkzeug import Request
 
 from permit import Permit
 from permit.config import PermitConfig
 from permit.sync import Permit as SyncPermit
 from tests.facts_methods import CASES, FACTS_APIS, USER, Case, on_pdp
-from tests.utils import FACTS, Call, call, offline_config, sent
+from tests.utils import FACTS, Call, call, offline_config, sent, sent_headers
 
 FLAVOURS = ["async", "sync"]
-
-HEADERS = ("Authorization", "Content-Type", "X-Wait-Timeout", "X-Timeout-Policy")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PDP_SPEC = REPO_ROOT / ".github" / "api-specs" / "pdp.json"
 
 CREATE_USER = call("api.users.create", {"key": "alice"})
 CREATE_USER_SENT = {"method": "POST", "path": "/facts/users", "query": [], "body": {"key": "alice"}}
-
-
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
 
 
 def make_config(api: HTTPServer, pdp: HTTPServer, **options: Any) -> PermitConfig:
@@ -87,10 +78,6 @@ def invoke(
         result = attrgetter(target.path)(client)(*target.args, **target.kwargs)
     assert not inspect.isawaitable(result)
     return result
-
-
-def sent_headers(request: Request) -> dict[str, str | None]:
-    return {name: request.headers.get(name) for name in HEADERS}
 
 
 def facts_headers(wait_timeout: str | None, policy: str | None) -> dict[str, str | None]:

@@ -5,7 +5,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
-from typing import TYPE_CHECKING, Final, Protocol, TypeVar
+from typing import TYPE_CHECKING, Final
 
 import pytest
 from loguru import logger
@@ -14,14 +14,17 @@ from werkzeug import Request, Response
 
 from permit import Permit, ResourceRead, RoleAssignmentRead, RoleRead
 from permit.exceptions import PermitApiError, PermitConnectionError
-from tests.utils import delete_and_check_gone, handle_api_error, unique_key
+from tests.utils import (
+    PER_PAGE,
+    delete_and_check_gone,
+    find_by_key,
+    handle_api_error,
+    print_break,
+    unique_key,
+)
 
 if TYPE_CHECKING:
     from permit.pdp_api.models import RoleAssignment
-
-
-def print_break() -> None:
-    print("\n\n ----------- \n\n")
 
 
 TEST_TIMEOUT = 1
@@ -42,7 +45,6 @@ RESOURCE_ACTIONS: Final[list[str]] = [
 # Every object below is created with a key derived from unique_key(): the whole
 # e2e suite shares one environment, so a fixed key like "document" or "admin" is
 # shared mutable state that other tests create, assert on and delete.
-PER_PAGE: Final[int] = 100
 PROPAGATION_TIMEOUT: Final[float] = 30.0
 PROPAGATION_INTERVAL: Final[float] = 0.5
 
@@ -66,33 +68,6 @@ async def wait_until(
         if time.monotonic() >= deadline:
             pytest.fail(f"timed out after {timeout}s waiting for {description}")
         await asyncio.sleep(interval)
-
-
-class _Keyed(Protocol):
-    @property
-    def key(self) -> str: ...
-
-
-KeyedT = TypeVar("KeyedT", bound=_Keyed)
-
-
-async def find_by_key(
-    list_page: Callable[[int], Awaitable[list[KeyedT]]], key: str
-) -> KeyedT | None:
-    """Find an object by key across all pages of a paginated list endpoint.
-
-    The environment is shared, so the object under test is not necessarily on
-    the first page and the total count is not something a test may assert on.
-    """
-    page = 1
-    while True:
-        items = await list_page(page)
-        for item in items:
-            if item.key == key:
-                return item
-        if len(items) < PER_PAGE:
-            return None
-        page += 1
 
 
 @pytest.fixture

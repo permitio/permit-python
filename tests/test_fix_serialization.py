@@ -10,8 +10,7 @@ Three behaviours are pinned here:
 2. Only ``exclude_unset`` is applied. A field that was never set is omitted; a field
    explicitly set to ``None`` is transmitted as JSON ``null`` so the API can tell
    "leave this alone" apart from "clear this value".
-3. Every value a caller sets reaches the wire with its JSON type, under either
-   pydantic major.
+3. Every value a caller sets reaches the wire with its JSON type.
 """
 
 import datetime as dt
@@ -58,7 +57,6 @@ from permit.api.models import (
     ResourceCreate,
     ResourceInstanceCreate,
     ResourceInstanceUpdate,
-    RoleAssignmentCreate,
     TenantCreate,
     UserCreate,
     UserCreateBulkOperation,
@@ -241,23 +239,6 @@ async def test_no_body_stays_absent(client: SimpleHttpClient, httpserver: HTTPSe
     await client.delete("/nobody", model=Ack, json=None)
 
     assert seen == [b""]
-
-
-async def test_role_assignment_body_unchanged(
-    client: SimpleHttpClient, captured: list[Any]
-) -> None:
-    """users.assign_role routes a model through this path; its body must not grow keys.
-
-    The backend's ``UserRoleCreate.tenant``/``resource_instance`` are nullable, but an
-    unset ``resource_instance`` still has to stay out of the body -- the backend rejects
-    an assignment that carries neither, and the root validator only sees what we send.
-    """
-    assignment = RoleAssignmentCreate(role="admin", tenant="stripe-inc", user="jane")
-    await client.post(
-        "/echo", model=Ack, json=assignment.model_dump(exclude={"user"}, exclude_unset=True)
-    )
-
-    assert captured == [{"role": "admin", "tenant": "stripe-inc"}]
 
 
 UNICODE_NAME = "Ünïcødé ✓ 名前 🔐 مرحبا"

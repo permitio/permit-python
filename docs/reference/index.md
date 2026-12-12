@@ -22,5 +22,3 @@ for the endpoints behind `permit.api`, the [REST API reference](https://api.perm
 - `ModelInput[X]` is a model `X` or a dict with its fields, such as
   `{"key": "user"}` for a `UserCreate`. The dict is validated into `X` at runtime.
   `ModelListInput[X]` is a sequence of either.
-- A method with the `deprecated` label still works and issues a `DeprecationWarning`. Its
-  docstring ends with what to use instead and the release that removes it.

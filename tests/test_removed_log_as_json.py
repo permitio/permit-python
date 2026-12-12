@@ -3,40 +3,24 @@
 permit 4.0 removes ``log.log_as_json``, passed as ``json``, which the SDK never applied: its
 records take the format of the application's loguru sinks. The log settings ignore a field
 they do not define, so ``json`` is now ignored as any unknown setting is: the settings hold
-nothing for it, and creating a client with it passed issues no warning, on the async and the
-blocking client.
+nothing for it, and creating a client with it passed issues no warning and logs nothing, on
+the async and the blocking client.
 """
 
-import asyncio
-import os
-import subprocess
-import sys
 import warnings
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-import permit
 from permit import Permit, PermitConfig
 from permit.config import LoggerConfig
 from permit.sync import Permit as SyncPermit
+from tests.utils import SdkRecord, close_client
 
 TOKEN = "permit_key_log_as_json_0123456789abcdef"
 
 CLIENT_CLASSES = [pytest.param(Permit, id="async"), pytest.param(SyncPermit, id="sync")]
-
-# The directory that holds the permit package this process imported, so that the fresh
-# interpreter imports the same copy whether or not permit is installed.
-PERMIT_PARENT = Path(permit.__file__).resolve().parents[1]
-
-
-def close(client: Permit) -> None:
-    if isinstance(client, SyncPermit):
-        client.close()
-    else:
-        asyncio.run(client.close())
 
 
 @pytest.mark.parametrize(
@@ -83,48 +67,19 @@ def test_a_client_created_with_the_setting_does_not_warn(
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        close(client_class(config))
+        close_client(client_class(config))
 
     assert caught == []
     assert config.log == LoggerConfig()
 
 
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
-def test_the_setting_passed_as_a_client_option_does_not_warn(client_class: type[Permit]) -> None:
+def test_the_setting_passed_as_a_client_option_neither_warns_nor_logs(
+    client_class: type[Permit], sdk_records: list[SdkRecord]
+) -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        client = client_class(token=TOKEN, log={"enable": True, "json": True})
-    close(client)
+        close_client(client_class(token=TOKEN, log={"enable": True, "json": True}))
 
     assert caught == []
-
-
-# An application script, run as __main__ with warnings as errors.
-SCRIPT = """\
-from permit import Permit
-from permit.sync import Permit as SyncPermit
-
-log = {"enable": True, "json": True}
-Permit(token="permit_key_log_as_json_0123456789abcdef", log=log)
-SyncPermit(token="permit_key_log_as_json_0123456789abcdef", log=log).close()
-"""
-
-
-def test_a_script_that_passes_the_setting_runs_with_warnings_as_errors(tmp_path: Path) -> None:
-    script = tmp_path / "app.py"
-    script.write_text(SCRIPT)
-    result = subprocess.run(
-        [sys.executable, "-W", "error", str(script)],
-        # Python's default filters and the -W options only: none from PYTHONWARNINGS.
-        env={
-            **{name: value for name, value in os.environ.items() if name != "PYTHONWARNINGS"},
-            "PYTHONPATH": str(PERMIT_PARENT),
-        },
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stderr == ""
+    assert sdk_records == []

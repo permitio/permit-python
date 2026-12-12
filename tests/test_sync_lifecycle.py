@@ -17,7 +17,6 @@ import sys
 import threading
 import time
 import traceback
-import types
 import warnings
 import weakref
 from collections.abc import Callable, Iterator
@@ -34,7 +33,6 @@ from pytest_httpserver import HTTPServer
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError, PermitConnectionError
 from permit.sync import Permit as SyncPermit
-from permit.utils.deprecation import deprecated
 from permit.utils.http_sessions import LoopSessions
 from permit.utils.sync import SyncClass, _background_loop_of, _BackgroundLoop, _LoopThread
 from tests.keepalive_server import KeepAliveServer
@@ -645,22 +643,6 @@ def test_close_without_a_call_closes_no_sessions(server: KeepAliveServer) -> Non
 # --- a client that is never closed -----------------------------------------------------
 
 
-def test_a_client_that_is_garbage_collected_stops_its_thread(
-    server: KeepAliveServer,
-) -> None:
-    client = SyncPermit(offline_config(server.url))
-    check(client)
-    thread = loop_thread(client)
-
-    del client
-    gc.collect()
-
-    assert thread is not None
-    wait_until_stopped(thread)
-    assert not thread.is_alive()
-    assert server.wait_until_closed(1) == 1
-
-
 def test_an_api_object_outliving_its_client_keeps_working() -> None:
     with KeepAliveServer() as server:
         server.respond("/local/role_assignments", [])
@@ -679,10 +661,11 @@ def test_an_api_object_outliving_its_client_keeps_working() -> None:
         assert not running.thread.is_alive()
 
 
-def test_a_client_freed_by_the_cycle_collector_closes_its_connection_without_a_warning(
-    server: KeepAliveServer,
+@pytest.mark.parametrize("in_a_cycle", [False, True], ids=["unreferenced", "in-a-cycle"])
+def test_a_client_never_closed_stops_its_thread_and_closes_its_connection_without_a_warning(
+    server: KeepAliveServer, *, in_a_cycle: bool
 ) -> None:
-    """A client held in a reference cycle, as an exception it raised can hold it, is freed by gc.
+    """A client in a reference cycle, as an exception it raised can hold it, is freed by gc.
 
     The client's sessions must not be collected with it while they are open, or aiohttp
     reports them unclosed.
@@ -692,9 +675,11 @@ def test_a_client_freed_by_the_cycle_collector_closes_its_connection_without_a_w
         client = SyncPermit(offline_config(server.url))
         check(client)
         thread = loop_thread(client)
-        cycle: list[object] = [client]
-        cycle.append(cycle)
-        del client, cycle
+        if in_a_cycle:
+            cycle: list[object] = [client]
+            cycle.append(cycle)
+            del cycle
+        del client
         gc.collect()
         assert thread is not None
         wait_until_stopped(thread)
@@ -703,21 +688,6 @@ def test_a_client_freed_by_the_cycle_collector_closes_its_connection_without_a_w
     assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
     assert not thread.is_alive()
     assert server.wait_until_closed(1) == 1
-
-
-def test_a_client_never_closed_issues_no_warning(server: KeepAliveServer) -> None:
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        client = SyncPermit(offline_config(server.url))
-        check(client)
-        thread = loop_thread(client)
-        del client
-        gc.collect()
-        assert thread is not None
-        wait_until_stopped(thread)
-        gc.collect()
-
-    assert [f"{w.category.__name__}: {w.message}" for w in caught] == []
 
 
 def run_script(script: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
@@ -844,14 +814,18 @@ atexit.register(report_the_caller)
 def test_ctrl_c_while_waiting_cancels_the_call() -> None:
     script = """\
 import asyncio
+import concurrent.futures
 import os
 import signal
+import sys
 import threading
+import time
 
 from permit.utils.sync import SyncClass, _BackgroundLoop
 
 started = threading.Event()
 cancelled = threading.Event()
+interrupted = threading.Event()
 
 
 class Api(metaclass=SyncClass):
@@ -864,13 +838,43 @@ class Api(metaclass=SyncClass):
             raise
 
 
+def waits_for_the_result(frame) -> bool:
+    while frame is not None:
+        if frame.f_code is concurrent.futures.Future.result.__code__:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def interrupt() -> None:
     started.wait(10)
-    os.kill(os.getpid(), signal.SIGINT)
+    # The loop thread can start the coroutine while the main thread is still submitting it,
+    # before it waits.
+    main_thread = threading.main_thread().ident
+    deadline = time.monotonic() + 10
+    while not waits_for_the_result(sys._current_frames().get(main_thread)):
+        if time.monotonic() > deadline:
+            return
+        time.sleep(0.001)
+    # Python acts on a SIGINT in the main thread's bytecode, or when it interrupts a blocking
+    # wait. One that arrives after the main thread's last check, but before it blocks, is
+    # acted on only when the wait ends, so it is sent again until the main thread has it.
+    for _ in range(10):
+        os.kill(os.getpid(), signal.SIGINT)
+        if interrupted.wait(1):
+            return
 
 
-# A process started with SIGINT ignored, as a shell's background job is, inherits that.
-signal.signal(signal.SIGINT, signal.default_int_handler)
+def on_sigint(signum, frame) -> None:
+    # Only the first SIGINT raises: a second one may arrive before interrupt() sees the first
+    # was handled.
+    if not interrupted.is_set():
+        interrupted.set()
+        raise KeyboardInterrupt
+
+
+# Set even in a process started with SIGINT ignored, as a shell's background job is.
+signal.signal(signal.SIGINT, on_sigint)
 background_loop = _BackgroundLoop()
 api = Api()
 background_loop.bind(api)
@@ -971,10 +975,6 @@ class Probe(metaclass=SyncClass):
 
     async def thread(self) -> threading.Thread:
         return threading.current_thread()
-
-    @deprecated("old_fetch() is deprecated")
-    async def old_fetch(self) -> None:
-        await asyncio.sleep(0)
 
     async def time_out(self) -> None:
         await asyncio.sleep(0)
@@ -1145,32 +1145,6 @@ def test_the_caller_context_reaches_the_call(probe: Probe) -> None:
 
     assert inside == "r-1"
     assert blocking(probe.request_id) == "<unset>"
-
-
-def test_concurrent_calls_each_warn_at_their_own_line(probe: Probe) -> None:
-    both_calling = threading.Barrier(2)
-
-    def first_caller() -> None:
-        both_calling.wait(timeout=10)
-        _ = probe.old_fetch()  # Blocking; mypy sees the async def it converts.
-
-    def second_caller() -> None:
-        both_calling.wait(timeout=10)
-        _ = probe.old_fetch()  # Blocking; mypy sees the async def it converts.
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            for future in [executor.submit(first_caller), executor.submit(second_caller)]:
-                future.result()
-
-    def call_line(function: Callable[..., object]) -> tuple[str, int]:
-        assert isinstance(function, types.FunctionType)
-        return function.__code__.co_filename, function.__code__.co_firstlineno + 2
-
-    assert sorted((w.filename, w.lineno) for w in caught) == sorted(
-        [call_line(first_caller), call_line(second_caller)]
-    )
 
 
 # --- connection reuse ------------------------------------------------------------------

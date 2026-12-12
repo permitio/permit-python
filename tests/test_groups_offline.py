@@ -28,14 +28,9 @@ from permit.api.models import (
     PaginatedResultGroupReadSchema,
 )
 from permit.config import PermitConfig
-from permit.exceptions import (
-    PermitAlreadyExistsError,
-    PermitApiError,
-    PermitContextError,
-    PermitNotFoundError,
-)
+from permit.exceptions import PermitApiError, PermitContextError
 from permit.sync import Permit as SyncPermit
-from tests.utils import ORG, PROJECT, SCHEMA, Call, call, sent
+from tests.utils import DUPLICATE, NOT_FOUND, ORG, PROJECT, SCHEMA, ApiError, Call, call, sent
 
 GROUPS = f"{SCHEMA}/groups"
 GROUP_ID = "00000000-0000-4000-8000-000000000010"
@@ -311,18 +306,7 @@ def test_request_and_response(
         assert result == case.model.model_validate(case.response)
 
 
-class ApiError(NamedTuple):
-    """An error status, the error code the API sends with it, and what the SDK raises."""
-
-    status: int
-    error_code: str
-    raises: type[PermitApiError]
-
-
-API_ERRORS = {
-    "404": ApiError(404, "NOT_FOUND", PermitNotFoundError),
-    "409": ApiError(409, "DUPLICATE_ENTITY", PermitAlreadyExistsError),
-}
+API_ERRORS = {"404": NOT_FOUND, "409": DUPLICATE}
 
 
 @pytest.mark.parametrize("flavour", ["async", "sync"])
@@ -331,14 +315,8 @@ API_ERRORS = {
 def test_an_api_error_raises_the_matching_permit_api_error(
     httpserver: HTTPServer, config: PermitConfig, case: Case, error: ApiError, flavour: str
 ) -> None:
-    detail = {
-        "id": "request-1",
-        "title": f"status {error.status}",
-        "error_code": error.error_code,
-        "message": f"status {error.status}",
-    }
     httpserver.expect_request(case.path, method=case.method).respond_with_json(
-        detail, status=error.status
+        error.body, status=error.status
     )
 
     with pytest.raises(PermitApiError) as raised:
@@ -346,7 +324,7 @@ def test_an_api_error_raises_the_matching_permit_api_error(
 
     assert type(raised.value) is error.raises
     assert raised.value.status_code == error.status
-    assert raised.value.details == detail
+    assert raised.value.details == error.body
     assert len(httpserver.log) == 1
 
 

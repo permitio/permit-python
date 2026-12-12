@@ -23,7 +23,7 @@ reverse order of registration, and a 404 there counts as success.
 
 import functools
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from contextlib import AsyncExitStack, ExitStack
 from typing import Any, Final, TypeVar
 
@@ -57,13 +57,6 @@ POLL_INTERVAL: Final[float] = 0.5
 settled = functools.partial(poll_for, timeout=PROPAGATION_TIMEOUT, interval=POLL_INTERVAL)
 
 T = TypeVar("T")
-
-
-@pytest.fixture
-async def teardown() -> AsyncIterator[AsyncExitStack]:
-    """The deletes a test registers, run once the test ends."""
-    async with AsyncExitStack() as stack:
-        yield stack
 
 
 async def create_tenant(

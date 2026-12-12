@@ -23,7 +23,6 @@ from typing import Any
 
 import aiohttp
 import pytest
-from loguru import logger
 from pytest_httpserver import HTTPServer
 from yarl import URL
 
@@ -34,10 +33,9 @@ from permit.pdp_api.base import BasePdpPermitApi
 from permit.sync import Permit as SyncPermit
 from permit.utils import http_sessions
 from permit.utils.http_sessions import LoopSessions
-from permit.utils.sdk_logger import sdk_logger
 from tests.facts_methods import USER
 from tests.keepalive_server import KeepAliveServer, ServedRequest
-from tests.utils import FACTS, offline_config
+from tests.utils import FACTS, SdkRecord, closed_port, offline_config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 USERS_PAGE = {"data": [], "total_count": 0, "page_count": 0}
@@ -161,10 +159,20 @@ async def test_the_connections_are_not_capped_in_number(client: Permit) -> None:
     assert session.connector.limit == 0
 
 
-async def test_a_cookie_the_server_sets_is_not_sent_back(server: KeepAliveServer) -> None:
+async def test_a_cookie_the_server_sets_is_not_sent_back(
+    server: KeepAliveServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The shared session keeps no cookies, so each request carries the headers it did alone."""
     server.respond("/allowed", {"allow": True}, headers={"Set-Cookie": "balancer=a1; Path=/"})
-    # By a host name: aiohttp's cookie jar ignores cookies from an IP address.
+    # By a host name: aiohttp's cookie jar ignores cookies from an IP address. The name
+    # resolves to the server's 127.0.0.1 only: "localhost" resolves to ::1 first, where nothing
+    # listens, and a ::1 socket the OS gives the server's port connects to itself.
+    resolve = socket.getaddrinfo
+
+    def resolve_to_the_server(host: bytes | str | None, *args: Any, **kwargs: Any) -> list[Any]:
+        return resolve("127.0.0.1" if host == "localhost" else host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve_to_the_server)
     client = Permit(offline_config(server.url.replace("127.0.0.1", "localhost")))
 
     assert await check(client)
@@ -299,6 +307,17 @@ async def test_a_client_whose_call_got_an_answer_that_is_not_json_is_freed_by_re
 async def test_a_client_whose_api_call_lost_its_connection_is_freed_by_reference_counting() -> None:
     with KeepAliveServer(answers_per_connection=0) as server:
         await assert_freed_after_raising(offline_config(server.url), get_user)
+
+
+async def test_a_client_whose_api_call_timed_out_is_freed_by_reference_counting() -> None:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        # Takes connections into its backlog, and never answers them.
+        listener.listen()
+        config = offline_config(f"http://127.0.0.1:{listener.getsockname()[1]}")
+        config.api_timeout = 1
+
+        await assert_freed_after_raising(config, get_user)
 
 
 async def test_a_client_freed_by_the_cycle_collector_closes_its_connection_without_a_warning(
@@ -528,23 +547,6 @@ DECISION_QUERIES = [
 ]
 
 
-@pytest.fixture
-def sdk_debug_records() -> Iterator[list[str]]:
-    """The messages of the records the SDK logs during the test, at DEBUG and above.
-
-    The SDK logs DEBUG records only for a client created with ``debug_config()``. The SDK's
-    log settings are process-wide, so they are put back afterwards.
-    """
-    saved = vars(sdk_logger).copy()
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda message: messages.append(message.record["message"]), level="DEBUG", filter="permit"
-    )
-    yield messages
-    logger.remove(sink_id)
-    vars(sdk_logger).update(saved)
-
-
 def debug_config(url: str) -> PermitConfig:
     config = offline_config(url)
     config.log = config.log.model_copy(update={"level": "debug", "enable": True})
@@ -553,7 +555,7 @@ def debug_config(url: str) -> PermitConfig:
 
 @pytest.mark.parametrize("query", DECISION_QUERIES)
 async def test_a_decision_query_is_sent_again_when_the_server_closes_its_connection_on_it(
-    query: Callable[[Permit], Coroutine[Any, Any, object]], sdk_debug_records: list[str]
+    query: Callable[[Permit], Coroutine[Any, Any, object]], sdk_records: list[SdkRecord]
 ) -> None:
     """A query that goes out on a kept connection just as the server closes it gets an answer.
 
@@ -572,7 +574,7 @@ async def test_a_decision_query_is_sent_again_when_the_server_closes_its_connect
 
     assert second == first
     assert (len(server.requests), server.opened) == (3, 2)
-    assert len([message for message in sdk_debug_records if RETRY_RECORD in message]) == 1
+    assert len([record for record in sdk_records if RETRY_RECORD in record.message]) == 1
 
 
 def test_a_check_after_the_server_closed_the_idle_connection_gets_an_answer() -> None:
@@ -636,23 +638,16 @@ async def test_a_query_sent_again_gets_only_the_time_left_of_its_timeout() -> No
 
 
 async def test_a_query_to_a_server_that_refuses_the_connection_is_not_sent_again(
-    sdk_debug_records: list[str],
+    sdk_records: list[SdkRecord],
 ) -> None:
-    client = Permit(debug_config(f"http://127.0.0.1:{unused_port()}"))
+    client = Permit(debug_config(f"http://127.0.0.1:{closed_port()}"))
 
     with pytest.raises(PermitConnectionError) as raised:
         await check(client)
     await client.close()
 
     assert isinstance(raised.value.original_error, aiohttp.ClientConnectorError)
-    assert [message for message in sdk_debug_records if RETRY_RECORD in message] == []
-
-
-def unused_port() -> int:
-    """A port on 127.0.0.1 that nothing listens on, so a connection to it is refused."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+    assert [record for record in sdk_records if RETRY_RECORD in record.message] == []
 
 
 async def test_a_write_to_the_api_is_sent_once() -> None:
@@ -974,6 +969,8 @@ async def test_close_returns_when_a_loop_in_another_thread_stops_before_closing_
     """The stopped loop closes the session as it shuts down its async generators."""
     assert await check(client)
     loop = asyncio.new_event_loop()
+    # In debug mode, asyncio would log the callback that keeps this loop busy on purpose as slow.
+    loop.slow_callback_duration = THREAD_TIMEOUT_SECONDS
 
     def run_then_shut_down() -> None:
         loop.run_forever()

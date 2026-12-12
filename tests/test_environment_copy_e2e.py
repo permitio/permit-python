@@ -20,7 +20,6 @@ run kills pytest before its teardown, and a later step of the job deletes both b
 import functools
 import os
 import time
-from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from typing import Final
 
@@ -68,13 +67,6 @@ async def project_config() -> PermitConfig:
             "Set PROJECT_PDP_API_KEY to a project-level key to run this test."
         )
     return config
-
-
-@pytest.fixture
-async def teardown() -> AsyncIterator[AsyncExitStack]:
-    """The deletes a test registers, run once the test ends."""
-    async with AsyncExitStack() as stack:
-        yield stack
 
 
 def environment_keys() -> tuple[str, str]:

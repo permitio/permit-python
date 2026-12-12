@@ -7,17 +7,11 @@ Each call goes through the async and the blocking client, and every request woul
 by a local ``pytest_httpserver``, so no API key or PDP is needed.
 """
 
-import asyncio
-import inspect
-from operator import attrgetter
-
 import pytest
 from pytest_httpserver import HTTPServer
 
-from permit import Permit
 from permit.config import PermitConfig
-from permit.sync import Permit as SyncPermit
-from tests.utils import Call, call
+from tests.utils import Call, call, invoke_permit
 
 FLAVOURS = ["async", "sync"]
 INVALID = "document:readme:extra"
@@ -37,28 +31,13 @@ CALLS = {
 }
 
 
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on a new async or blocking client, then close it."""
-    if flavour == "async":
-
-        async def run() -> object:
-            async with Permit(config) as permit:
-                return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-
-        return asyncio.run(run())
-    with SyncPermit(config) as permit:
-        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
-
-
 @pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize("target", CALLS.values(), ids=CALLS.keys())
 def test_a_resource_string_with_too_many_parts_raises_naming_the_method_called(
     httpserver: HTTPServer, config: PermitConfig, target: Call, flavour: str
 ) -> None:
     with pytest.raises(ValueError, match="invalid resource string") as raised:
-        invoke(config, flavour, target)
+        invoke_permit(config, flavour, target)
 
     assert str(raised.value) == f"permit.{target.path}() got invalid resource string: {INVALID}"
     assert httpserver.log == []

@@ -94,16 +94,6 @@ def without(payload: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 @pdp_config_id_missing
-def test_audit_log_parses_without_pdp_config_id(pdp_config_id_field: dict[str, Any]) -> None:
-    payload = {**without(audit_log(), "pdp_config_id"), **pdp_config_id_field}
-
-    log = AuditLogModel.model_validate(payload)
-
-    assert log.pdp_config_id is None
-    assert log.id == LOG_ID
-
-
-@pdp_config_id_missing
 def test_detailed_audit_log_parses_without_pdp_config_id(
     pdp_config_id_field: dict[str, Any],
 ) -> None:

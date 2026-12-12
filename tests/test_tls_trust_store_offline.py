@@ -728,8 +728,8 @@ def _changed_after_the_config_was_created(spoil: Spoil) -> PermitConfig:
 
 
 # Ways a config comes to hold a context its validator did not check: PermitConfig does not
-# validate on assignment, copy(update=...) and construct() skip the validators, and the
-# context is kept by reference.
+# validate on assignment, model_copy(update=...) and model_construct() skip the validators,
+# and the context is kept by reference.
 UNCHECKED_CONFIGS: dict[str, Callable[[Spoil], PermitConfig]] = {
     "assigned": _assigned,
     "copied with update": _copied,

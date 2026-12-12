@@ -14,24 +14,18 @@ Each call goes through the async and the blocking client, and every request is s
 local ``pytest_httpserver``, so no API key or PDP is needed.
 """
 
-import asyncio
-import inspect
 import json
-from collections.abc import Callable, Iterator
-from operator import attrgetter
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import pytest
-from loguru import logger
 from pytest_httpserver import HTTPServer
 
-from permit import Permit
 from permit.config import LoggerConfig, PermitConfig
 from permit.enforcement.enforcer import Enforcer
 from permit.exceptions import PermitConnectionError
-from permit.sync import Permit as SyncPermit
-from permit.utils.sdk_logger import REDACTED, sdk_logger
-from tests.utils import Call, call
+from permit.utils.sdk_logger import REDACTED
+from tests.utils import Call, SdkRecord, call, invoke_permit
 
 FLAVOURS = ["async", "sync"]
 CHECK = "/allowed"
@@ -59,26 +53,15 @@ def json_answer(value: object) -> Answer:
 NOT_JSON = {
     "empty-body": Answer(""),
     "not-json": Answer("allow: true"),
-    "truncated-json": Answer('{"allow": tr'),
     "invalid-utf-8": Answer(b'{"allow": "\xff"}'),
     "html-page": Answer("<html><body>allow: true</body></html>", "text/html"),
     "json-as-text": Answer('{"allow": true}', "text/plain"),
 }
-
-
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on a new async or blocking client, then close it."""
-    if flavour == "async":
-
-        async def run() -> object:
-            async with Permit(config) as permit:
-                return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-
-        return asyncio.run(run())
-    with SyncPermit(config) as permit:
-        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
+# The ones tests/test_unreadable_answers_offline.py does not serve to every PDP route: it serves
+# bodies that are labelled JSON and do not decode.
+EMPTY_OR_NOT_LABELLED_JSON = {
+    name: NOT_JSON[name] for name in ("empty-body", "html-page", "json-as-text")
+}
 
 
 def serve(httpserver: HTTPServer, path: str, answer: Answer) -> None:
@@ -92,7 +75,7 @@ def assert_unreadable(
 ) -> PermitConnectionError:
     """Call ``target``, which must raise PermitConnectionError after exactly one request."""
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, target)
+        invoke_permit(config, flavour, target)
 
     assert UNREADABLE in str(raised.value)
     assert raised.value.original_error is None
@@ -147,7 +130,7 @@ NOT_A_DECISION = {
 }
 CHECK_UNREADABLE = {
     **{name: json_answer(body) for name, body in NOT_A_DECISION.items()},
-    **NOT_JSON,
+    **EMPTY_OR_NOT_LABELLED_JSON,
 }
 
 
@@ -168,7 +151,7 @@ def test_check_returns_the_boolean_the_pdp_answered(
 ) -> None:
     serve(httpserver, path, answer)
 
-    assert invoke(config, flavour, target) is decision
+    assert invoke_permit(config, flavour, target) is decision
     assert len(httpserver.log) == 1
 
 
@@ -243,7 +226,7 @@ NOT_TWO_DECISIONS = {
 }
 BULK_UNREADABLE = {
     **{name: json_answer(body) for name, body in NOT_TWO_DECISIONS.items()},
-    **NOT_JSON,
+    **EMPTY_OR_NOT_LABELLED_JSON,
 }
 
 
@@ -260,7 +243,7 @@ def test_bulk_check_returns_the_booleans_the_pdp_answered_in_query_order(
 ) -> None:
     serve(httpserver, BULK, answer)
 
-    result = invoke(config, flavour, BULK_CALL)
+    result = invoke_permit(config, flavour, BULK_CALL)
 
     assert result == decisions
     assert isinstance(result, list)
@@ -274,7 +257,7 @@ def test_bulk_check_of_no_queries_returns_an_empty_list(
 ) -> None:
     serve(httpserver, BULK, json_answer({"allow": []}))
 
-    assert invoke(config, flavour, call("bulk_check", [])) == []
+    assert invoke_permit(config, flavour, call("bulk_check", [])) == []
     assert len(httpserver.log) == 1
 
 
@@ -369,9 +352,10 @@ FILTER_CALL = call("filter_objects", "alice", "read", {}, RESOURCES)
 def test_filter_objects_keeps_only_the_objects_the_pdp_allowed(
     httpserver: HTTPServer, config: PermitConfig, flavour: str
 ) -> None:
+    """On the blocking client, filter_objects() awaits bulk_check(), which it also converted."""
     serve(httpserver, BULK, json_answer({"allow": [ALLOW, DENY, ALLOW]}))
 
-    assert invoke(config, flavour, FILTER_CALL) == [RESOURCES[0], RESOURCES[2]]
+    assert invoke_permit(config, flavour, FILTER_CALL) == [RESOURCES[0], RESOURCES[2]]
     assert len(httpserver.log) == 1
 
 
@@ -437,7 +421,7 @@ class DataQuery(NamedTuple):
     """A data query, its PDP route, and 200 answers whose shape it must reject.
 
     ``as_data`` turns the query's result into plain JSON data, reading a model through its
-    ``dict()``, so a result that is not the documented model fails.
+    ``model_dump()``, so a result that is not the documented model fails.
     """
 
     call: Call
@@ -516,7 +500,7 @@ DATA_UNREADABLE = [
 ] + [
     pytest.param(query, answer, id=f"{method}-{name}")
     for method, query in DATA_QUERIES.items()
-    for name, answer in NOT_JSON.items()
+    for name, answer in EMPTY_OR_NOT_LABELLED_JSON.items()
 ]
 
 
@@ -540,7 +524,7 @@ def test_a_data_query_returns_the_data_of_an_answer_of_the_shape_it_documents(
 ) -> None:
     serve(httpserver, query.path, json_answer(body))
 
-    assert query.as_data(invoke(config, flavour, query.call)) == data
+    assert query.as_data(invoke_permit(config, flavour, query.call)) == data
     assert len(httpserver.log) == 1
 
 
@@ -569,7 +553,6 @@ def test_every_case_table_holds_the_cases_the_decision_lists() -> None:
     assert {"item-string-allow", "result-item-string-allow"} <= set(NOT_TWO_DECISIONS)
     assert set(DATA_QUERIES) == set(DATA_ANSWERS)
     assert all(query.wrong_shapes for query in DATA_QUERIES.values())
-    assert len(NOT_JSON) >= 5
 
 
 # --- the log record and the error message -------------------------------------------
@@ -603,29 +586,9 @@ def test_the_error_for_a_body_that_is_not_json_says_why(
 SECRET = "Zq7Xv9Kp2Lm4Nb6Wc8Rt0Ys3Hd5Jf1"
 
 
-@pytest.fixture
-def error_records() -> Iterator[list[str]]:
-    """The messages of the ERROR records the SDK logs during the test.
-
-    The client the test creates logs at ERROR and up; the SDK logger's settings and
-    loguru's switch for the package are put back afterwards.
-    """
-    saved = vars(sdk_logger).copy()
-    logger.enable("permit")
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda message: messages.append(message.record["message"]), level="ERROR", filter="permit"
-    )
-    yield messages
-    logger.remove(sink_id)
-    vars(sdk_logger).update(saved)
-    if saved["_disabled_package"]:
-        logger.disable("permit")
-
-
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_the_unreadable_answer_is_logged_at_error_and_raised_redacted_and_truncated(
-    httpserver: HTTPServer, error_records: list[str], flavour: str
+    httpserver: HTTPServer, sdk_records: list[SdkRecord], flavour: str
 ) -> None:
     """The API key is replaced before the body is cut, so no part of it shows."""
     url = httpserver.url_for("").rstrip("/")
@@ -641,7 +604,8 @@ def test_the_unreadable_answer_is_logged_at_error_and_raised_redacted_and_trunca
     error = assert_unreadable(httpserver, config, flavour, CHECK_CALL)
 
     message = str(error)
-    assert error_records == [f"[Permit] {message}"]
+    errors = [record.message for record in sdk_records if record.level == "ERROR"]
+    assert errors == [f"[Permit] {message}"]
     assert f"Response body: {prefix}{'x' * (985 - len(prefix))}{REDACTED}yyyyy" in message
     assert SECRET[:4] not in message
     assert "y" * 6 not in message

@@ -1,4 +1,4 @@
-"""Offline tests for the removal of ``PermitException`` in permit 4.0 (PER-20796).
+"""Offline tests of the names ``permit`` and ``permit.exceptions`` serve.
 
 permit 3.x deprecated ``PermitException``: reading the name warned, and the SDK raised it only as
 ``PermitConnectionError``, its one subclass. permit 4.0 removes it, so importing it from
@@ -8,6 +8,7 @@ binds every public name, now that no name is served apart from the module's attr
 """
 
 import asyncio
+import importlib
 import pickle
 from types import ModuleType
 
@@ -16,6 +17,7 @@ import pytest
 
 import permit
 from permit import exceptions
+from permit.api import models
 from permit.exceptions import PermitConnectionError, PermitError, handle_client_error
 
 # A pickle of PermitException("boom") as permit 3.x wrote it: the class, named by its module and
@@ -27,12 +29,6 @@ PERMIT_EXCEPTION_PICKLE = b"cpermit.exceptions\nPermitException\n(S'boom'\ntR."
 def test_importing_permit_exception_raises_import_error(module: str) -> None:
     with pytest.raises(ImportError, match="cannot import name 'PermitException'"):
         exec(f"from {module} import PermitException", {})  # noqa: S102 - the import under test
-
-
-@pytest.mark.parametrize("module", [permit, exceptions], ids=["permit", "permit.exceptions"])
-def test_neither_module_has_permit_exception(module: ModuleType) -> None:
-    assert not hasattr(module, "PermitException")
-    assert "PermitException" not in module.__all__
 
 
 @pytest.mark.parametrize("module", ["permit", "permit.exceptions"])
@@ -140,14 +136,11 @@ def public_names(module: ModuleType) -> set[str]:
 
     Importing a submodule binds it in its package, so which ones ``permit`` has depends on what
     the process imported: ``sync`` only after ``import permit.sync``. A star import binds none.
-    pydantic 2.14 and later also bind each parametrized model a module builds under its name,
-    such as ``RootModel[Union[...]]``, which no import statement can name: those are left out.
     """
     return {
         name
         for name, value in vars(module).items()
         if not name.startswith("_")
-        and name.isidentifier()
         and not (isinstance(value, ModuleType) and value.__name__ == f"{module.__name__}.{name}")
     }
 
@@ -172,3 +165,19 @@ def test_all_lists_only_names_the_module_serves(module: ModuleType) -> None:
     listed: list[str] = module.__all__
 
     assert sorted(set(listed) - public_names(module)) == []
+
+
+def test_a_model_name_no_import_statement_can_name_is_not_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pydantic 2.14 and later bind each parametrized model under such a name in its module.
+
+    The star import of permit.api.models would copy it into permit, whose ``dir()`` would then
+    list a name that ``__all__`` cannot hold and no import statement can name.
+    """
+    name = "RootModel[Union[str, int]]"
+    monkeypatch.setitem(vars(models), name, object())
+
+    importlib.reload(permit)
+
+    assert name not in vars(permit)

@@ -22,12 +22,9 @@ from permit.api.models import (
     UserInviteStatus,
 )
 from permit.exceptions import PermitApiError
+from tests.utils import print_break
 
 pytestmark = pytest.mark.e2e
-
-
-def print_break() -> None:
-    print("\n\n ----------- \n\n")
 
 
 class SetupUserInvites(NamedTuple):

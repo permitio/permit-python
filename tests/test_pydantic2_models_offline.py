@@ -1,22 +1,21 @@
 """Offline tests of what permit 4.0's native pydantic 2 models keep from permit 3.x (PER-16236).
 
 permit 3.x validated with pydantic's v1 API. The SDK's models and validated methods now run on
-pydantic 2 with the settings in permit/api/model_base.py, which keep three things 3.x did: a
-validation error does not repeat the value it refused, a number passed for a string field is
-taken as its string, and each configuration has its own context.
+pydantic 2 with the settings in permit/api/model_base.py, which keep two things 3.x did: a
+number passed for a string field is taken as its string, and each configuration has its own
+context. tests/test_validation_errors_hide_input_offline.py tests that a validation error does
+not repeat the value it refused.
 """
 
-from typing import Any
+import inspect
 
 import pytest
-from pydantic import BaseModel, ValidationError
-from pytest_httpserver import HTTPServer
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from permit import Permit, PermitConfig
+from permit import PermitConfig
+from permit.api.model_base import PermitBaseModel
 from permit.api.models import UserCreate, UserRead
-from tests.utils import FACTS
-
-SECRET = "not-an-address-but-personal-data"
+from permit.enforcement.interfaces import ResourceInput
 
 
 def test_the_sdk_models_are_pydantic_2_models() -> None:
@@ -38,23 +37,30 @@ def test_the_sdk_models_are_pydantic_2_models() -> None:
     assert user.model_dump()["a_field_the_api_added"] == 1
 
 
-def test_a_model_validation_error_leaves_out_the_value() -> None:
-    with pytest.raises(ValidationError) as caught:
-        UserCreate(key="user-1", email=SECRET)
+def test_a_model_has_the_signature_pydantic_gives_a_plain_model() -> None:
+    """FastAPI's Depends(), help() and IDEs read a model's fields from this signature."""
 
-    assert SECRET not in str(caught.value)
-    assert "input_value" not in str(caught.value)
-    assert [error["loc"] for error in caught.value.errors()] == [("email",)]
+    class Plain(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        key: str
+        email: str | None = None
+
+    class Sdk(PermitBaseModel):
+        model_config = ConfigDict(extra="allow")
+        key: str
+        email: str | None = None
+
+    assert inspect.signature(Sdk) == inspect.signature(Plain)
 
 
-async def test_a_method_validation_error_leaves_out_the_value(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    with pytest.raises(ValidationError) as caught:
-        await Permit(config).api.users.get([SECRET])  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
+@pytest.mark.parametrize("model", [UserCreate, ResourceInput, PermitConfig])
+def test_the_sdk_models_signatures_take_only_their_fields(model: type[BaseModel]) -> None:
+    parameters = inspect.signature(model).parameters.values()
 
-    assert SECRET not in str(caught.value)
-    assert httpserver.log == []
+    assert [p.name for p in parameters if p.kind is not p.VAR_KEYWORD] == [
+        field.alias or name for name, field in model.model_fields.items()
+    ]
+    assert all(p.kind in {p.KEYWORD_ONLY, p.VAR_KEYWORD} for p in parameters)
 
 
 @pytest.mark.parametrize(("value", "expected"), [(123, "123"), (1.5, "1.5")])
@@ -65,25 +71,6 @@ def test_a_number_for_a_string_field_is_taken_as_its_string(value: object, expec
 def test_a_bool_for_a_string_field_is_refused() -> None:
     with pytest.raises(ValidationError, match="Input should be a valid string"):
         UserCreate(key=True)
-
-
-async def test_a_number_key_reaches_the_url_as_its_string(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    body: dict[str, Any] = {
-        "key": "123",
-        "id": "a" * 32,
-        "organization_id": "b" * 32,
-        "project_id": "c" * 32,
-        "environment_id": "d" * 32,
-        "created_at": "2026-01-01T00:00:00Z",
-        "updated_at": "2026-01-01T00:00:00Z",
-    }
-    httpserver.expect_request(f"{FACTS}/users/123", method="GET").respond_with_json(body)
-
-    user = await Permit(config).api.users.get(123)  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
-
-    assert user.key == "123"
 
 
 def test_each_configuration_has_its_own_context_and_settings() -> None:

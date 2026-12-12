@@ -5,9 +5,7 @@ import threading
 from loguru import logger
 
 from permit.config import PermitConfig
-from permit.utils.sdk_logger import PACKAGE, sdk_logger
-
-PERMIT_MODULE = PACKAGE
+from permit.utils.sdk_logger import sdk_logger
 
 # The names Python's logging module also accepts, and the ones the Node SDK's logger uses.
 _LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}

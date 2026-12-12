@@ -1,13 +1,20 @@
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from loguru import logger
 
 from permit.exceptions import PermitApiError, PermitConnectionError
 from permit.sync import Permit as SyncPermit
-from tests.utils import handle_api_error, handle_cleanup_error, unique_key
+from tests.utils import (
+    PER_PAGE,
+    KeyedT,
+    handle_api_error,
+    handle_cleanup_error,
+    print_break,
+    unique_key,
+)
 
 if TYPE_CHECKING:
     from permit import RoleAssignmentRead
@@ -16,14 +23,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.e2e
 
 
-def print_break() -> None:
-    print("\n\n ----------- \n\n")
-
-
 # Every object below is created with a key derived from unique_key(): the whole
 # e2e suite shares one environment, so a fixed key like "document" or "admin" is
 # shared mutable state that other tests create, assert on and delete.
-PER_PAGE: Final[int] = 100
 PROPAGATION_TIMEOUT: Final[float] = 30.0
 PROPAGATION_INTERVAL: Final[float] = 0.5
 
@@ -47,14 +49,6 @@ def wait_until(
         if time.monotonic() >= deadline:
             pytest.fail(f"timed out after {timeout}s waiting for {description}")
         time.sleep(interval)
-
-
-class _Keyed(Protocol):
-    @property
-    def key(self) -> str: ...
-
-
-KeyedT = TypeVar("KeyedT", bound=_Keyed)
 
 
 def find_by_key(list_page: Callable[[int], list[KeyedT]], key: str) -> KeyedT | None:

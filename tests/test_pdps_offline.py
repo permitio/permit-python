@@ -16,7 +16,6 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
-from werkzeug import Request
 
 from permit import Permit
 from permit.api.models import PDPDataRefreshResponse
@@ -27,6 +26,7 @@ from permit.sync import Permit as SyncPermit
 from tests.utils import (
     ENVIRONMENT,
     FORBIDDEN,
+    JSON_HEADERS,
     NOT_FOUND,
     ORG,
     PROJECT,
@@ -34,6 +34,7 @@ from tests.utils import (
     Call,
     call,
     sent,
+    sent_headers,
 )
 
 FLAVOURS = ["async", "sync"]
@@ -41,34 +42,79 @@ REFRESH = f"/v2/pdps/{PROJECT}/{ENVIRONMENT}/configs/refresh"
 PDP_ID = "00000000-0000-4000-8000-000000000043"
 REFRESH_PDP = f"/v2/pdps/{PROJECT}/{ENVIRONMENT}/configs/{PDP_ID}/refresh"
 
-# The headers the SDK sets. The wait-for-sync ones are listed so that sending one shows.
-HEADERS = ("Authorization", "Content-Type", "X-Wait-Timeout", "X-Timeout-Policy")
-JSON_HEADERS: dict[str, str | None] = {
-    "Authorization": "Bearer test-token",
-    "Content-Type": "application/json",
-    "X-Wait-Timeout": None,
-    "X-Timeout-Policy": None,
-}
-
 UPDATE_ID = "00000000-0000-4000-8000-000000000040"
 PDP_IDS = ["00000000-0000-4000-8000-000000000041", "00000000-0000-4000-8000-000000000042"]
-REFRESHED = {"update_id": UPDATE_ID, "pdp_ids": PDP_IDS}
+
+
+class Method(NamedTuple):
+    """A refresh method: a call with no reason, its route, and the PDPs the API says it targets."""
+
+    call: Call
+    path: str
+    pdp_ids: list[str]
+
+    def answer(self) -> dict[str, Any]:
+        return {"update_id": UPDATE_ID, "pdp_ids": self.pdp_ids}
+
+
+METHODS = {
+    # refresh() targets every PDP of the environment; refresh_pdp() the one it names.
+    "refresh": Method(call("refresh"), REFRESH, PDP_IDS),
+    "refresh_pdp": Method(call("refresh_pdp", PDP_ID), REFRESH_PDP, [PDP_ID]),
+}
+REFRESH_METHOD, REFRESH_PDP_METHOD = METHODS["refresh"], METHODS["refresh_pdp"]
 
 
 class Case(NamedTuple):
-    """One refresh() call and the JSON body it must send."""
+    """One call, the refresh method it calls, and the JSON body it must send."""
 
+    method: Method
     call: Call
     body: dict[str, Any]
 
 
 CASES = {
-    "no-reason": Case(call("refresh"), {}),
-    "reason": Case(call("refresh", "nightly import"), {"reason": "nightly import"}),
-    "reason-keyword": Case(call("refresh", reason="sync"), {"reason": "sync"}),
-    "reason-none": Case(call("refresh", reason=None), {}),
-    "reason-unicode": Case(call("refresh", "réimport ✓"), {"reason": "réimport ✓"}),
-    "reason-512-characters": Case(call("refresh", "r" * 512), {"reason": "r" * 512}),
+    "refresh-no-reason": Case(REFRESH_METHOD, call("refresh"), {}),
+    "refresh-reason": Case(
+        REFRESH_METHOD, call("refresh", "nightly import"), {"reason": "nightly import"}
+    ),
+    "refresh-reason-keyword": Case(
+        REFRESH_METHOD, call("refresh", reason="sync"), {"reason": "sync"}
+    ),
+    "refresh-reason-none": Case(REFRESH_METHOD, call("refresh", reason=None), {}),
+    "refresh-reason-unicode": Case(
+        REFRESH_METHOD, call("refresh", "réimport ✓"), {"reason": "réimport ✓"}
+    ),
+    "refresh-reason-512-characters": Case(
+        REFRESH_METHOD, call("refresh", "r" * 512), {"reason": "r" * 512}
+    ),
+    "refresh_pdp-no-reason": Case(REFRESH_PDP_METHOD, call("refresh_pdp", PDP_ID), {}),
+    "refresh_pdp-pdp-id-as-uuid": Case(REFRESH_PDP_METHOD, call("refresh_pdp", UUID(PDP_ID)), {}),
+    "refresh_pdp-pdp-id-upper-case-uuid": Case(
+        REFRESH_PDP_METHOD, call("refresh_pdp", UUID(PDP_ID.upper())), {}
+    ),
+    "refresh_pdp-reason": Case(
+        REFRESH_PDP_METHOD,
+        call("refresh_pdp", PDP_ID, "nightly import"),
+        {"reason": "nightly import"},
+    ),
+    "refresh_pdp-reason-keyword": Case(
+        REFRESH_PDP_METHOD, call("refresh_pdp", PDP_ID, reason="sync"), {"reason": "sync"}
+    ),
+    "refresh_pdp-reason-512-characters": Case(
+        REFRESH_PDP_METHOD, call("refresh_pdp", PDP_ID, "r" * 512), {"reason": "r" * 512}
+    ),
+    "refresh_pdp-shard": Case(
+        REFRESH_PDP_METHOD, call("refresh_pdp", PDP_ID, shard_id=0), {"shard_id": 0}
+    ),
+    "refresh_pdp-reason-and-shard": Case(
+        REFRESH_PDP_METHOD,
+        call("refresh_pdp", PDP_ID, "rebalance", shard_id=3),
+        {"reason": "rebalance", "shard_id": 3},
+    ),
+    "refresh_pdp-nones": Case(
+        REFRESH_PDP_METHOD, call("refresh_pdp", PDP_ID, reason=None, shard_id=None), {}
+    ),
 }
 
 
@@ -82,10 +128,6 @@ def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
     return result
 
 
-def sent_headers(request: Request) -> dict[str, str | None]:
-    return {name: request.headers.get(name) for name in HEADERS}
-
-
 def test_every_public_method_is_tested() -> None:
     public = {
         name
@@ -93,184 +135,86 @@ def test_every_public_method_is_tested() -> None:
         if not name.startswith("_") and callable(value)
     }
 
-    assert public == {"refresh", "refresh_pdp"}
+    assert public == set(METHODS)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
-def test_refresh_posts_the_reason_to_the_environment_refresh_route(
+def test_a_refresh_posts_the_reason_and_shard_to_its_route(
     httpserver: HTTPServer, config: PermitConfig, case: Case, flavour: str
 ) -> None:
-    httpserver.expect_request(REFRESH, method="POST").respond_with_json(REFRESHED)
+    httpserver.expect_request(case.method.path, method="POST").respond_with_json(
+        case.method.answer()
+    )
 
     invoke(config, flavour, case.call)
 
     assert [sent(request) for request, _ in httpserver.log] == [
-        {"method": "POST", "path": REFRESH, "query": [], "body": case.body}
+        {"method": "POST", "path": case.method.path, "query": [], "body": case.body}
     ]
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_returns_the_update_id_and_the_targeted_pdps(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
+@pytest.mark.parametrize("method", METHODS.values(), ids=METHODS.keys())
+def test_a_refresh_returns_the_update_id_and_the_targeted_pdps(
+    httpserver: HTTPServer, config: PermitConfig, method: Method, flavour: str
 ) -> None:
-    httpserver.expect_request(REFRESH, method="POST").respond_with_json(REFRESHED)
+    httpserver.expect_request(method.path, method="POST").respond_with_json(method.answer())
 
-    result = invoke(config, flavour, call("refresh"))
+    result = invoke(config, flavour, method.call)
 
     assert type(result) is PDPDataRefreshResponse
     assert result.update_id == UUID(UPDATE_ID)
-    assert result.pdp_ids == [UUID(pdp_id) for pdp_id in PDP_IDS]
+    assert result.pdp_ids == [UUID(pdp_id) for pdp_id in method.pdp_ids]
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_goes_to_the_api_even_with_proxy_facts_via_pdp(
-    httpserver: HTTPServer, httpserver_ipv4: HTTPServer, config: PermitConfig, flavour: str
+@pytest.mark.parametrize("method", METHODS.values(), ids=METHODS.keys())
+def test_a_refresh_goes_to_the_api_even_with_proxy_facts_via_pdp(
+    *,
+    httpserver: HTTPServer,
+    pdp_server: HTTPServer,
+    split_config: PermitConfig,
+    method: Method,
+    flavour: str,
 ) -> None:
     """The PDPs are refreshed by the Permit API, so the request never goes to a PDP."""
-    config.pdp = httpserver_ipv4.url_for("").rstrip("/")
-    config.proxy_facts_via_pdp = True
-    httpserver.expect_request(REFRESH, method="POST").respond_with_json(REFRESHED)
+    split_config.proxy_facts_via_pdp = True
+    httpserver.expect_request(method.path, method="POST").respond_with_json(method.answer())
 
-    invoke(config, flavour, call("refresh"))
+    invoke(split_config, flavour, method.call)
 
-    assert [sent(request)["path"] for request, _ in httpserver.log] == [REFRESH]
+    assert [sent(request)["path"] for request, _ in httpserver.log] == [method.path]
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
-    assert httpserver_ipv4.log == []
+    assert pdp_server.log == []
 
 
 API_ERRORS = {
-    "read-only-key": FORBIDDEN,
+    "refresh-read-only-key": (REFRESH_METHOD, FORBIDDEN),
     # The API answers with a plain detail, not a detailed error body.
-    "no-pdp-configuration": ApiError(
-        404, {"detail": "No PDP configurations found in this environment"}, PermitNotFoundError
+    "refresh-no-pdp-configuration": (
+        REFRESH_METHOD,
+        ApiError(
+            404, {"detail": "No PDP configurations found in this environment"}, PermitNotFoundError
+        ),
     ),
+    "refresh_pdp-read-only-key": (REFRESH_PDP_METHOD, FORBIDDEN),
+    "refresh_pdp-no-such-pdp-configuration": (REFRESH_PDP_METHOD, NOT_FOUND),
 }
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize("error", API_ERRORS.values(), ids=API_ERRORS.keys())
-def test_refresh_raises_the_matching_permit_api_error(
-    httpserver: HTTPServer, config: PermitConfig, error: ApiError, flavour: str
+@pytest.mark.parametrize(("method", "error"), API_ERRORS.values(), ids=API_ERRORS.keys())
+def test_a_refresh_raises_the_matching_permit_api_error(
+    httpserver: HTTPServer, config: PermitConfig, method: Method, error: ApiError, flavour: str
 ) -> None:
-    httpserver.expect_request(REFRESH, method="POST").respond_with_json(
+    httpserver.expect_request(method.path, method="POST").respond_with_json(
         error.body, status=error.status
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(config, flavour, call("refresh"))
-
-    assert type(raised.value) is error.raises
-    assert raised.value.status_code == error.status
-    assert raised.value.details == error.body
-    assert len(httpserver.log) == 1
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_rejects_a_reason_over_512_characters_before_sending(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    with pytest.raises(ValidationError):
-        invoke(config, flavour, call("refresh", "r" * 513))
-
-    assert httpserver.log == []
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_refuses_a_project_context_before_sending(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    """A project-level key needs the SDK's API context set to an environment first."""
-    config.api_context._save_api_key_accessible_scope(org=ORG, project=PROJECT)
-    config.api_context.set_project_level_context(ORG, PROJECT)
-
-    with pytest.raises(PermitContextError):
-        invoke(config, flavour, call("refresh"))
-
-    assert httpserver.log == []
-
-
-# --- refresh_pdp() ---------------------------------------------------------------------
-
-
-REFRESHED_ONE = {"update_id": UPDATE_ID, "pdp_ids": [PDP_ID]}
-
-REFRESH_PDP_CASES = {
-    "no-reason": Case(call("refresh_pdp", PDP_ID), {}),
-    "pdp-id-as-uuid": Case(call("refresh_pdp", UUID(PDP_ID)), {}),
-    "pdp-id-upper-case-uuid": Case(call("refresh_pdp", UUID(PDP_ID.upper())), {}),
-    "reason": Case(call("refresh_pdp", PDP_ID, "nightly import"), {"reason": "nightly import"}),
-    "reason-keyword": Case(call("refresh_pdp", PDP_ID, reason="sync"), {"reason": "sync"}),
-    "reason-512-characters": Case(call("refresh_pdp", PDP_ID, "r" * 512), {"reason": "r" * 512}),
-    "shard": Case(call("refresh_pdp", PDP_ID, shard_id=0), {"shard_id": 0}),
-    "reason-and-shard": Case(
-        call("refresh_pdp", PDP_ID, "rebalance", shard_id=3), {"reason": "rebalance", "shard_id": 3}
-    ),
-    "nones": Case(call("refresh_pdp", PDP_ID, reason=None, shard_id=None), {}),
-}
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize("case", REFRESH_PDP_CASES.values(), ids=REFRESH_PDP_CASES.keys())
-def test_refresh_pdp_posts_the_reason_and_shard_to_the_pdps_refresh_route(
-    httpserver: HTTPServer, config: PermitConfig, case: Case, flavour: str
-) -> None:
-    httpserver.expect_request(REFRESH_PDP, method="POST").respond_with_json(REFRESHED_ONE)
-
-    invoke(config, flavour, case.call)
-
-    assert [sent(request) for request, _ in httpserver.log] == [
-        {"method": "POST", "path": REFRESH_PDP, "query": [], "body": case.body}
-    ]
-    assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_pdp_returns_the_update_id_and_the_one_targeted_pdp(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    httpserver.expect_request(REFRESH_PDP, method="POST").respond_with_json(REFRESHED_ONE)
-
-    result = invoke(config, flavour, call("refresh_pdp", PDP_ID))
-
-    assert type(result) is PDPDataRefreshResponse
-    assert result.update_id == UUID(UPDATE_ID)
-    assert result.pdp_ids == [UUID(PDP_ID)]
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_pdp_goes_to_the_api_even_with_proxy_facts_via_pdp(
-    httpserver: HTTPServer, httpserver_ipv4: HTTPServer, config: PermitConfig, flavour: str
-) -> None:
-    config.pdp = httpserver_ipv4.url_for("").rstrip("/")
-    config.proxy_facts_via_pdp = True
-    httpserver.expect_request(REFRESH_PDP, method="POST").respond_with_json(REFRESHED_ONE)
-
-    invoke(config, flavour, call("refresh_pdp", PDP_ID))
-
-    assert [sent(request)["path"] for request, _ in httpserver.log] == [REFRESH_PDP]
-    assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
-    assert httpserver_ipv4.log == []
-
-
-REFRESH_PDP_ERRORS = {
-    "read-only-key": FORBIDDEN,
-    "no-such-pdp-configuration": NOT_FOUND,
-}
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize("error", REFRESH_PDP_ERRORS.values(), ids=REFRESH_PDP_ERRORS.keys())
-def test_refresh_pdp_raises_the_matching_permit_api_error(
-    httpserver: HTTPServer, config: PermitConfig, error: ApiError, flavour: str
-) -> None:
-    httpserver.expect_request(REFRESH_PDP, method="POST").respond_with_json(
-        error.body, status=error.status
-    )
-
-    with pytest.raises(PermitApiError) as raised:
-        invoke(config, flavour, call("refresh_pdp", PDP_ID))
+        invoke(config, flavour, method.call)
 
     assert type(raised.value) is error.raises
     assert raised.value.status_code == error.status
@@ -282,12 +226,17 @@ def test_refresh_pdp_raises_the_matching_permit_api_error(
 @pytest.mark.parametrize(
     "target",
     [
+        call("refresh", "r" * 513),
         call("refresh_pdp", PDP_ID, "r" * 513),
         call("refresh_pdp", PDP_ID, shard_id=-1),
     ],
-    ids=["reason-over-512-characters", "negative-shard"],
+    ids=[
+        "refresh-reason-over-512-characters",
+        "refresh_pdp-reason-over-512-characters",
+        "refresh_pdp-negative-shard",
+    ],
 )
-def test_refresh_pdp_rejects_an_invalid_refresh_before_sending(
+def test_a_refresh_rejects_an_invalid_refresh_before_sending(
     httpserver: HTTPServer, config: PermitConfig, target: Call, flavour: str
 ) -> None:
     with pytest.raises(ValidationError):
@@ -297,13 +246,15 @@ def test_refresh_pdp_rejects_an_invalid_refresh_before_sending(
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_refresh_pdp_refuses_a_project_context_before_sending(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
+@pytest.mark.parametrize("method", METHODS.values(), ids=METHODS.keys())
+def test_a_refresh_refuses_a_project_context_before_sending(
+    httpserver: HTTPServer, config: PermitConfig, method: Method, flavour: str
 ) -> None:
+    """A project-level key needs the SDK's API context set to an environment first."""
     config.api_context._save_api_key_accessible_scope(org=ORG, project=PROJECT)
     config.api_context.set_project_level_context(ORG, PROJECT)
 
     with pytest.raises(PermitContextError):
-        invoke(config, flavour, call("refresh_pdp", PDP_ID))
+        invoke(config, flavour, method.call)
 
     assert httpserver.log == []

@@ -25,12 +25,8 @@ import aiohttp
 import pytest
 
 from permit import Permit
-from permit.api.resources import ResourcesApi
-from permit.api.roles import RolesApi
-from permit.api.tenants import TenantsApi
-from permit.api.users import UsersApi
 from permit.sync import Permit as SyncPermit
-from tests.utils import delete_quietly, poll_for, unique_key
+from tests.utils import create, poll_for, unique_key
 
 pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("container_pdp")]
 
@@ -87,17 +83,6 @@ async def create_proxy_config(
     }
     status = await send(permit, "POST", url, body)
     assert status == 200, f"could not create the proxy config: {status}"
-
-
-async def create(
-    teardown: AsyncExitStack,
-    api: ResourcesApi | RolesApi | TenantsApi | UsersApi,
-    key: str,
-    data: dict[str, Any],
-) -> None:
-    """Create an object through ``api``, its delete registered first."""
-    teardown.push_async_callback(delete_quietly, functools.partial(api.delete, key), key)
-    await api.create({"key": key, **data})
 
 
 async def test_check_url_decides_on_the_resource_and_action_of_the_matching_rule(

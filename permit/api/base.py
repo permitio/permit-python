@@ -33,8 +33,6 @@ from permit.utils.sdk_logger import UrlSetting, sdk_logger, url_refusal, without
 
 # Whatever `parse_as` can build: a model, or e.g. `list[Model]` for list endpoints.
 TModel = TypeVar("TModel")
-# Unused by the SDK. Kept because it is importable from this module in 3.0.0.
-TData = TypeVar("TData", bound=BaseModel)
 
 
 def pagination_params(page: int, per_page: int) -> dict[str, str | int]:
@@ -326,8 +324,12 @@ class SimpleHttpClient:
             )
             error, cause = _request_timed_out(message, err, handled=handled)
         # Raised after the `except` block, so the timeout isn't its context when it isn't
-        # attached.
-        raise error from cause
+        # attached. The error's traceback will hold this frame: drop what would lead back to
+        # the error.
+        try:
+            raise error from cause
+        finally:
+            del error, cause
 
     @handle_client_error
     async def get(self, url: str, model: type[TModel], **kwargs: Any) -> TModel:
@@ -458,40 +460,31 @@ class BasePermitApi:
         sdk_logger.debug("Fetching api key scope")
         scope = await self.__api_keys.get("/scope", model=APIKeyScopeRead)
 
-        if scope.organization_id is not None:
-            # saves the permitted access level by that api key
-            self.config.api_context._save_api_key_accessible_scope(  # noqa: SLF001 - SDK-internal
-                org=str(scope.organization_id),
-                project=(str(scope.project_id) if scope.project_id is not None else None),
-                environment=(
-                    str(scope.environment_id) if scope.environment_id is not None else None
-                ),
-            )
+        # saves the permitted access level by that api key
+        self.config.api_context._save_api_key_accessible_scope(  # noqa: SLF001 - SDK-internal
+            org=str(scope.organization_id),
+            project=(str(scope.project_id) if scope.project_id is not None else None),
+            environment=(str(scope.environment_id) if scope.environment_id is not None else None),
+        )
 
-            if scope.project_id is not None:
-                if scope.environment_id is not None:
-                    # Set environment level context
-                    self.config.api_context.set_environment_level_context(
-                        str(scope.organization_id),
-                        str(scope.project_id),
-                        str(scope.environment_id),
-                    )
-                    return
-
-                # Set project level context
-                self.config.api_context.set_project_level_context(
-                    str(scope.organization_id), str(scope.project_id)
+        if scope.project_id is not None:
+            if scope.environment_id is not None:
+                # Set environment level context
+                self.config.api_context.set_environment_level_context(
+                    str(scope.organization_id),
+                    str(scope.project_id),
+                    str(scope.environment_id),
                 )
                 return
 
-            # Set org level context
-            self.config.api_context.set_organization_level_context(str(scope.organization_id))
+            # Set project level context
+            self.config.api_context.set_project_level_context(
+                str(scope.organization_id), str(scope.project_id)
+            )
             return
 
-        # Defensive: the schema makes organization_id required, so mypy knows this
-        # is unreachable for a well-formed response.
-        msg = "Could not set API context level"  # type: ignore[unreachable]
-        raise PermitContextError(msg)
+        # Set org level context
+        self.config.api_context.set_organization_level_context(str(scope.organization_id))
 
     async def _ensure_access_level(self, required_access_level: ApiKeyAccessLevel) -> None:
         """Ensure that the API Key has the access level the API endpoint requires.

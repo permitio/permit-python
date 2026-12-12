@@ -19,12 +19,18 @@ pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 import asyncio
 import gc
 import inspect
+import os
+import re
+import runpy
 import socket
+import subprocess
 import sys
+import traceback
 import warnings
 import weakref
 from collections.abc import Callable, Iterator
 from operator import attrgetter
+from pathlib import Path
 from typing import Any, Literal
 
 import aiohttp
@@ -39,7 +45,16 @@ from permit.sync import Permit as SyncPermit
 from permit.utils.cloud_pdp import container_pdp_only_message
 from permit.utils.sdk_logger import REDACTED
 from tests.facts_methods import CASES, NEW_USER, Case, on_pdp, page
-from tests.utils import CLOUD_PDP_URL, Call, call, sent
+from tests.utils import (
+    CLOUD_PDP_URL,
+    JSON_HEADERS,
+    Call,
+    call,
+    close_client,
+    invoke_permit,
+    sent,
+    sent_headers,
+)
 
 FLAVOURS = ["async", "sync"]
 CLOUD_PDP_HOST = "cloudpdp.api.permit.io"
@@ -49,34 +64,6 @@ USE_A_CONTAINER_PDP_FOR_FACTS = (
     "Point the SDK's `pdp` setting at a container PDP to use it, or turn proxy_facts_via_pdp "
     "off to send facts to the Permit REST API."
 )
-
-# The headers the SDK sets. The wait-for-sync ones are listed so that sending one shows.
-HEADERS = ("Authorization", "Content-Type", "X-Wait-Timeout", "X-Timeout-Policy")
-JSON_HEADERS: dict[str, str | None] = {
-    "Authorization": "Bearer test-token",
-    "Content-Type": "application/json",
-    "X-Wait-Timeout": None,
-    "X-Timeout-Policy": None,
-}
-
-
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on a new async or blocking client, and close the client."""
-    if flavour == "async":
-
-        async def call_awaiting() -> object:
-            async with Permit(config) as permit:
-                return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-
-        return asyncio.run(call_awaiting())
-    with SyncPermit(config) as permit:
-        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
-
-
-def sent_headers(request: Request) -> dict[str, str | None]:
-    return {name: request.headers.get(name) for name in HEADERS}
 
 
 def container_pdp_only(route: str, pdp_url: str, advice: str) -> str:
@@ -102,19 +89,6 @@ def container_pdp_only_elsewhere(route: str, pdp_url: str, advice: str) -> str:
         f"{advice}\n"
         f"Read more about setting up the PDP at {DOCS_LINK}"
     )
-
-
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
-@pytest.fixture
-def split_config(config: PermitConfig, pdp_server: HTTPServer) -> PermitConfig:
-    """The offline config with the API on ``httpserver`` and the PDP on ``pdp_server``."""
-    config.pdp = pdp_server.url_for("").rstrip("/")
-    return config
 
 
 @pytest.fixture
@@ -147,7 +121,7 @@ def test_get_user_tenants_raises_the_cloud_pdps_empty_404_with_its_status_and_bo
     pdp_server.expect_request("/user-tenants", method="POST").respond_with_data("", status=404)
 
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(split_config, flavour, call("get_user_tenants", "alice"))
+        invoke_permit(split_config, flavour, call("get_user_tenants", "alice"))
 
     assert str(raised.value) == (
         "permit.get_user_tenants() got an unexpected status code: 404 from the PDP at "
@@ -180,7 +154,7 @@ def test_a_facts_method_raises_the_cloud_pdp_404_as_an_api_error_that_asks_for_a
     pdp_server.expect_request(case.path, method=case.method).respond_with_data("", status=404)
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, case.call)
+        invoke_permit(split_config, flavour, case.call)
 
     message = container_pdp_only_elsewhere(
         f"{case.method} {case.path}", split_config.pdp, USE_A_CONTAINER_PDP_FOR_FACTS
@@ -224,7 +198,7 @@ def test_the_apis_404_through_a_container_pdp_keeps_its_not_found_error(
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, case.call)
+        invoke_permit(split_config, flavour, case.call)
 
     assert type(raised.value) is PermitNotFoundError
     assert str(raised.value) == (
@@ -267,7 +241,7 @@ def test_a_container_pdps_own_404_keeps_the_api_error_it_raised(
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, target)
+        invoke_permit(split_config, flavour, target)
 
     assert type(raised.value) is PermitApiError
     assert str(raised.value) == "404 API Error: {'detail': 'Not Found'}"
@@ -293,7 +267,7 @@ def test_a_404_whose_body_is_only_whitespace_keeps_the_api_error_it_raised(
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, target)
+        invoke_permit(split_config, flavour, target)
 
     assert type(raised.value) is PermitApiError
     assert str(raised.value) == "404 API Error: {'details': ' \\n'}"
@@ -310,7 +284,7 @@ def test_the_apis_empty_404_keeps_its_api_error_with_proxy_facts_via_pdp_off(
     httpserver.expect_request(path, method="POST").respond_with_data("", status=404)
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, CASES["users.create"].call)
+        invoke_permit(split_config, flavour, CASES["users.create"].call)
 
     assert type(raised.value) is PermitApiError
     assert str(raised.value) == "404 API Error: {'details': ''}"
@@ -335,7 +309,9 @@ def test_pdp_api_raises_the_cloud_pdp_404_as_an_api_error_that_asks_for_a_contai
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, call("pdp_api.role_assignments.list", user_key="alice"))
+        invoke_permit(
+            split_config, flavour, call("pdp_api.role_assignments.list", user_key="alice")
+        )
 
     message = container_pdp_only_elsewhere(
         f"GET {LOCAL_ROLE_ASSIGNMENTS}", split_config.pdp, USE_A_CONTAINER_PDP
@@ -363,7 +339,7 @@ def test_another_empty_error_status_keeps_the_api_error_it_raised(
     pdp_server.expect_request(LOCAL_ROLE_ASSIGNMENTS).respond_with_data("", status=status)
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, call("pdp_api.role_assignments.list"))
+        invoke_permit(split_config, flavour, call("pdp_api.role_assignments.list"))
 
     assert type(raised.value) is PermitApiError
     assert str(raised.value) == f"{status} API Error: {{'details': ''}}"
@@ -380,7 +356,7 @@ def test_any_404_from_the_cloud_pdps_host_asks_for_a_container_pdp(
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, call("pdp_api.role_assignments.list"))
+        invoke_permit(split_config, flavour, call("pdp_api.role_assignments.list"))
 
     message = container_pdp_only(
         f"GET {LOCAL_ROLE_ASSIGNMENTS}", cloud_pdp_url, USE_A_CONTAINER_PDP
@@ -402,7 +378,7 @@ def test_the_cloud_pdps_404_in_a_charset_that_is_not_a_text_encoding_asks_for_a_
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(split_config, flavour, call("pdp_api.role_assignments.list"))
+        invoke_permit(split_config, flavour, call("pdp_api.role_assignments.list"))
 
     message = container_pdp_only(
         f"GET {LOCAL_ROLE_ASSIGNMENTS}", cloud_pdp_url, USE_A_CONTAINER_PDP
@@ -459,7 +435,7 @@ def test_the_cloud_pdp_404_error_holds_no_key_its_body_echoes(
         pytest.warns(UserWarning, match="^proxy_facts_via_pdp is on"),
         pytest.raises(PermitApiError) as raised,
     ):
-        invoke(split_config, flavour, target)
+        invoke_permit(split_config, flavour, target)
 
     message = container_pdp_only(f"{method} {path}", cloud_pdp_url, advice)
     assert type(raised.value) is PermitApiError
@@ -499,7 +475,7 @@ def test_the_warning_hides_a_pdp_url_with_credentials(config: PermitConfig, flav
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         client = create(config, flavour)
-    close(client)
+    close_client(client)
 
     assert [str(w.message) for w in caught] == [
         facts_proxied_to_the_cloud_pdp("<url with credentials hidden>")
@@ -586,13 +562,6 @@ def create(config: PermitConfig, flavour: str) -> Permit:
     return Permit(config) if flavour == "async" else SyncPermit(config)
 
 
-def close(client: Permit) -> None:
-    if isinstance(client, SyncPermit):
-        client.close()
-    else:
-        asyncio.run(client.close())
-
-
 def caught_as_issued(caught: list[warnings.WarningMessage]) -> list[tuple[Any, ...]]:
     return [(w.category, str(w.message), w.filename, w.lineno) for w in caught]
 
@@ -608,11 +577,27 @@ def test_a_client_that_proxies_facts_to_the_cloud_pdp_warns_at_the_line_that_cre
         warnings.simplefilter("always")
         line = sys._getframe().f_lineno + 1
         client = Permit(config) if flavour == "async" else SyncPermit(config)
-    close(client)
+    close_client(client)
 
     assert caught_as_issued(caught) == [
         (UserWarning, facts_proxied_to_the_cloud_pdp(CLOUD_PDP_URL), __file__, line)
     ]
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_a_filter_for_the_module_that_created_the_client_applies_to_the_warning(
+    config: PermitConfig, flavour: str
+) -> None:
+    """The warning belongs to the creating module, as one `warnings.warn` issued there would."""
+    config.pdp = CLOUD_PDP_URL
+    config.proxy_facts_via_pdp = True
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("ignore")
+        warnings.filterwarnings("always", category=UserWarning, module=re.escape(__name__))
+        close_client(create(config, flavour))
+
+    assert [str(w.message) for w in caught] == [facts_proxied_to_the_cloud_pdp(CLOUD_PDP_URL)]
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -630,7 +615,7 @@ def test_no_warning_without_both_the_facts_proxy_and_the_cloud_pdp(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         client = create(config, flavour)
-    close(client)
+    close_client(client)
 
     assert caught == []
 
@@ -649,7 +634,7 @@ def test_any_address_on_the_cloud_pdps_host_warns(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         client = create(config, flavour)
-    close(client)
+    close_client(client)
 
     assert [(w.category, str(w.message)) for w in caught] == [
         (UserWarning, facts_proxied_to_the_cloud_pdp(pdp))
@@ -677,7 +662,7 @@ def test_an_address_on_another_host_does_not_warn(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         client = create(config, flavour)
-    close(client)
+    close_client(client)
 
     assert caught == []
 
@@ -693,7 +678,7 @@ def test_each_creation_warns_and_the_default_filter_shows_it_once_per_line(
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter(action)
         for _ in range(2):
-            close(create(config, flavour))
+            close_client(create(config, flavour))
 
     assert len(caught) == shown
 
@@ -709,9 +694,101 @@ def test_a_wait_for_sync_client_does_not_warn_again(config: PermitConfig, flavou
         warnings.simplefilter("always")
         with client.wait_for_sync(timeout=1.0) as waiting:
             assert waiting is not client
-    close(client)
+    close_client(client)
 
     assert caught == []
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_a_client_created_by_code_with_no_module_spec_warns_once(
+    tmp_path: Path, config: PermitConfig, flavour: str
+) -> None:
+    """runpy.run_path() runs a file whose globals hold neither ``__spec__`` nor ``__loader__``."""
+    config.pdp = CLOUD_PDP_URL
+    config.proxy_facts_via_pdp = True
+    script = tmp_path / "script.py"
+    script.write_text("client = Client(config)\n")
+    client_class = Permit if flavour == "async" else SyncPermit
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        namespace = runpy.run_path(
+            str(script), init_globals={"Client": client_class, "config": config}
+        )
+    close_client(namespace["client"])
+
+    assert caught_as_issued(caught) == [
+        (UserWarning, facts_proxied_to_the_cloud_pdp(CLOUD_PDP_URL), str(script), 1)
+    ]
+
+
+# A value of this module's globals, which the place a client is created at holds, to attribute
+# the warning as warnings.warn would.
+GLOBAL_OF_THE_CREATING_MODULE = "a_value_only_this_module_holds_5c1f0e"
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_a_traceback_of_the_warning_as_an_error_shows_no_global_of_the_creating_module(
+    config: PermitConfig, flavour: str
+) -> None:
+    """With warnings as errors, the warning raises from the client's ``__init__``.
+
+    A traceback that shows each frame's values, as loguru's and pytest's can, shows where the
+    client was created, not the values of the creating module's globals.
+    """
+    config.pdp = CLOUD_PDP_URL
+    config.proxy_facts_via_pdp = True
+    client_class = Permit if flavour == "async" else SyncPermit
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(UserWarning) as raised:
+            client_class(config)
+
+    shown = "".join(
+        traceback.TracebackException.from_exception(raised.value, capture_locals=True).format()
+    )
+    assert f"_CallSite(filename={__file__!r}, lineno=" in shown
+    assert GLOBAL_OF_THE_CREATING_MODULE not in shown
+
+
+NO_CALLER_SCRIPT = f"""\
+import atexit
+
+from permit import Permit, PermitConfig
+
+config = PermitConfig(token="test-token", pdp={CLOUD_PDP_URL!r}, proxy_facts_via_pdp=True)
+# At exit, the interpreter calls the class from C, with no Python frame above it.
+atexit.register(Permit, config)
+"""
+
+
+def test_a_client_created_with_no_python_caller_warns_where_warnings_warn_would() -> None:
+    """C code can create a client with no Python frame above it, as it calls an atexit hook.
+
+    ``warnings.warn`` blames ``<sys>``, line 0, when it has no frame to blame, and so does the
+    warning at creation instead of failing.
+    """
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("PYTHONWARNINGS", "PYTHONDEVMODE")
+    }
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+
+    result = subprocess.run(
+        [sys.executable, "-c", NO_CALLER_SCRIPT],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.startswith("<sys>:0: UserWarning: proxy_facts_via_pdp is on"), (
+        result.stderr
+    )
 
 
 def test_a_subclass_warns_at_the_line_that_created_it(config: PermitConfig) -> None:
@@ -726,7 +803,7 @@ def test_a_subclass_warns_at_the_line_that_created_it(config: PermitConfig) -> N
         warnings.simplefilter("always")
         line = sys._getframe().f_lineno + 1
         client = Subclass(config)
-    close(client)
+    close_client(client)
 
     assert [(w.filename, w.lineno) for w in caught] == [(__file__, line)]
 
@@ -767,7 +844,7 @@ def test_facts_through_the_cloud_pdps_host_warn_then_ask_for_a_container_pdp(
         pytest.warns(UserWarning, match="^proxy_facts_via_pdp is on") as caught,
         pytest.raises(PermitApiError) as raised,
     ):
-        invoke(split_config, flavour, CASES["users.create"].call)
+        invoke_permit(split_config, flavour, CASES["users.create"].call)
 
     assert [str(w.message) for w in caught] == [facts_proxied_to_the_cloud_pdp(cloud_pdp_url)]
     message = container_pdp_only("POST /facts/users", cloud_pdp_url, USE_A_CONTAINER_PDP_FOR_FACTS)

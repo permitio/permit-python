@@ -12,17 +12,12 @@ sends nothing. Every request is served by a local ``pytest_httpserver`` and the 
 is pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 """
 
-import asyncio
-import inspect
-from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
 from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
-from werkzeug import Request
 
-from permit import Permit
 from permit.api.models import (
     PaginatedResultRelationshipTupleDetailedRead,
     PaginatedResultResourceInstanceDetailedRead,
@@ -39,19 +34,19 @@ from permit.api.models import (
 )
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError, PermitContextError, PermitNotFoundError
-from permit.sync import Permit as SyncPermit
-from tests.utils import FACTS, ORG, PROJECT, Call, call, sent
+from tests.utils import (
+    FACTS,
+    JSON_HEADERS,
+    ORG,
+    PROJECT,
+    Call,
+    call,
+    invoke_permit,
+    sent,
+    sent_headers,
+)
 
 FLAVOURS = ["async", "sync"]
-
-# The headers the SDK sets. The wait-for-sync ones are listed so that sending one shows.
-HEADERS = ("Authorization", "Content-Type", "X-Wait-Timeout", "X-Timeout-Policy")
-JSON_HEADERS: dict[str, str | None] = {
-    "Authorization": "Bearer test-token",
-    "Content-Type": "application/json",
-    "X-Wait-Timeout": None,
-    "X-Timeout-Policy": None,
-}
 
 NOW = "2024-01-01T00:00:00+00:00"
 SCOPE = {
@@ -237,33 +232,6 @@ QUERY_CASES = {
 }
 
 
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on the async or the blocking client."""
-    permit = Permit(config) if flavour == "async" else SyncPermit(config)
-    result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    if flavour == "async":
-        return asyncio.run(result)
-    assert not inspect.isawaitable(result)
-    return result
-
-
-def sent_headers(request: Request) -> dict[str, str | None]:
-    return {name: request.headers.get(name) for name in HEADERS}
-
-
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
-@pytest.fixture
-def split_config(config: PermitConfig, pdp_server: HTTPServer) -> PermitConfig:
-    """The offline config with the API on ``httpserver`` and the PDP on ``pdp_server``."""
-    config.pdp = pdp_server.url_for("").rstrip("/")
-    return config
-
-
 # --- list_detailed() -------------------------------------------------------------------
 
 
@@ -278,8 +246,8 @@ def test_list_detailed_sends_the_query_of_list_to_the_detailed_route(
         MODULES[case.module].page
     )
 
-    invoke(config, flavour, call(f"api.{case.module}.list", **case.kwargs))
-    invoke(config, flavour, call(f"api.{case.module}.list_detailed", **case.kwargs))
+    invoke_permit(config, flavour, call(f"api.{case.module}.list", **case.kwargs))
+    invoke_permit(config, flavour, call(f"api.{case.module}.list_detailed", **case.kwargs))
 
     assert [sent(request) for request, _ in httpserver.log] == [
         {"method": "GET", "path": collection, "query": case.query, "body": None},
@@ -298,7 +266,7 @@ def test_list_detailed_returns_the_page_as_its_detailed_model(
     page, model = MODULES[module]
     httpserver.expect_request(f"{FACTS}/{module}/detailed", method="GET").respond_with_json(page)
 
-    result = invoke(config, flavour, call(f"api.{module}.list_detailed"))
+    result = invoke_permit(config, flavour, call(f"api.{module}.list_detailed"))
 
     assert type(result) is model
     assert result == model.model_validate(page)
@@ -314,7 +282,7 @@ def test_role_assignments_list_detailed_parses_the_objects_each_assignment_names
         page
     )
 
-    result = invoke(config, flavour, call("api.role_assignments.list_detailed"))
+    result = invoke_permit(config, flavour, call("api.role_assignments.list_detailed"))
 
     assert isinstance(result, PaginatedResultRoleAssignmentDetailedRead)
     assert (result.total_count, result.page_count) == (41, 3)
@@ -344,7 +312,7 @@ def test_resource_instances_list_detailed_parses_the_relationships(
         f"{FACTS}/resource_instances/detailed", method="GET"
     ).respond_with_json(page)
 
-    result = invoke(config, flavour, call("api.resource_instances.list_detailed"))
+    result = invoke_permit(config, flavour, call("api.resource_instances.list_detailed"))
 
     assert isinstance(result, PaginatedResultResourceInstanceDetailedRead)
     (instance,) = result.data
@@ -365,7 +333,7 @@ def test_relationship_tuples_list_detailed_parses_the_details(
         f"{FACTS}/relationship_tuples/detailed", method="GET"
     ).respond_with_json(page)
 
-    result = invoke(config, flavour, call("api.relationship_tuples.list_detailed"))
+    result = invoke_permit(config, flavour, call("api.relationship_tuples.list_detailed"))
 
     assert isinstance(result, PaginatedResultRelationshipTupleDetailedRead)
     (detailed,) = result.data
@@ -401,7 +369,7 @@ def test_list_detailed_follows_proxy_facts_via_pdp_as_list_does(
     server, other = (pdp_server, httpserver) if proxy_facts_via_pdp else (httpserver, pdp_server)
     server.expect_request(path, method="GET").respond_with_json(MODULES[module].page)
 
-    invoke(split_config, flavour, call(f"api.{module}.list_detailed", page=2))
+    invoke_permit(split_config, flavour, call(f"api.{module}.list_detailed", page=2))
 
     assert [sent(request) for request, _ in server.log] == [
         {"method": "GET", "path": path, "query": [("page", "2"), ("per_page", "100")], "body": None}
@@ -425,7 +393,7 @@ def test_list_detailed_raises_the_api_error(
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(config, flavour, call(f"api.{module}.list_detailed", tenant_key="missing"))
+        invoke_permit(config, flavour, call(f"api.{module}.list_detailed", tenant_key="missing"))
 
     assert type(raised.value) is PermitNotFoundError
     assert raised.value.status_code == 404
@@ -443,7 +411,7 @@ def test_list_detailed_refuses_a_project_context_before_sending(
     config.api_context.set_project_level_context(ORG, PROJECT)
 
     with pytest.raises(PermitContextError):
-        invoke(config, flavour, call(f"api.{module}.list_detailed"))
+        invoke_permit(config, flavour, call(f"api.{module}.list_detailed"))
 
     assert httpserver.log == []
 
@@ -495,7 +463,7 @@ def test_list_refuses_detailed_key_as_an_argument_it_never_had(
     flavour: str,
 ) -> None:
     with pytest.raises(ValidationError) as caught:
-        invoke(config, flavour, target)
+        invoke_permit(config, flavour, target)
 
     assert [(item["type"], item["loc"]) for item in caught.value.errors()] == [error]
     assert httpserver.log == []
@@ -507,7 +475,7 @@ def test_list_takes_its_first_four_arguments_by_position(
 ) -> None:
     httpserver.expect_request(INSTANCES, method="GET").respond_with_json([])
 
-    invoke(config, flavour, call("api.resource_instances.list", 2, 10, "t1", "document"))
+    invoke_permit(config, flavour, call("api.resource_instances.list", 2, 10, "t1", "document"))
 
     ((request, _),) = httpserver.log
     assert sorted(sent(request)["query"]) == sorted(

@@ -12,10 +12,10 @@ This extension makes the site show what a type checker sees:
   the full path of the name: ``permit.pdp_api.pdp_api_client`` and
   ``permit.api.sync_api_client`` both have a ``SyncRoleAssignmentsApi``, bound to different
   stub classes.
-- Deprecations. A function decorated with ``permit.utils.deprecation.deprecated`` gets the
-  ``deprecated`` label, and its docstring ends with the decorator's message, which names the
-  replacement and the release that removes it. The stub has no decorators, so each stub
-  method takes the deprecation of the async method it is generated from.
+- Members a class defines only at runtime, in the ``if`` branch of an
+  ``if not TYPE_CHECKING:``, are left out, as type checkers leave them out. This is how
+  ``PermitBaseModel``'s overrides of pydantic's ``__init__`` and validate and dump methods,
+  which take ``*args`` and ``**kwargs``, give no model a ``(*args, **data)`` signature.
 - Context managers. A generator function decorated with ``contextlib.contextmanager``, such
   as ``Permit.wait_for_sync()``, is annotated with the generator it is written as, but calling
   it returns a context manager: a type checker sees ``contextlib._GeneratorContextManager``.
@@ -39,7 +39,6 @@ from typing import Any
 
 import griffe
 
-_DEPRECATION_DECORATORS = frozenset({"permit.utils.deprecation.deprecated"})
 _PYDANTIC_FIELDS = frozenset({"pydantic.Field"})
 _CONTEXT_MANAGER_DECORATORS = frozenset({"contextlib.contextmanager"})
 # A code span, or what Python-Markdown passes through as an HTML tag: `<`, a letter, and no
@@ -68,46 +67,16 @@ def _in_type_checking_branch(node: ast.AST) -> bool:
     return isinstance(parent, ast.If) and node in parent.body and _is_type_checking(parent.test)
 
 
-def _evaluate_message(argument: ast.expr, module_path: str) -> str:
-    """Read a deprecation decorator's message argument.
-
-    Args:
-        argument: The argument: a string literal.
-        module_path: The path of the decorated object's module, named in the error.
-
-    Returns:
-        The message.
-
-    Raises:
-        ValueError: If the argument is not a string literal.
-    """
-    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
-        return argument.value
-    msg = (
-        f"Cannot read the deprecation message {ast.unparse(argument)!r} in {module_path}: "
-        "pass a string literal, or teach scripts/docs_griffe_extension.py the new form."
+def _in_runtime_only_branch(node: ast.AST) -> bool:
+    """Whether ``node`` is a statement of the ``if`` branch of an ``if not TYPE_CHECKING:``."""
+    parent = getattr(node, "parent", None)
+    return (
+        isinstance(parent, ast.If)
+        and node in parent.body
+        and isinstance(parent.test, ast.UnaryOp)
+        and isinstance(parent.test.op, ast.Not)
+        and _is_type_checking(parent.test.operand)
     )
-    raise ValueError(msg)
-
-
-def _mark_deprecated(
-    obj: griffe.Object, message: str, parser: griffe.DocstringStyle | griffe.Parser | None
-) -> None:
-    """Label ``obj`` deprecated and end its docstring with ``message``, as a warning box.
-
-    Args:
-        obj: The deprecated function.
-        message: The deprecation message.
-        parser: The docstring parser for a docstring this creates, the one the loader uses:
-            it is what turns the warning section into a box.
-    """
-    obj.deprecated = message
-    obj.labels.add("deprecated")
-    notice = f"Warning: Deprecated\n    {message}"
-    if obj.docstring is None:
-        obj.docstring = griffe.Docstring(notice, parent=obj, parser=parser)
-    else:
-        obj.docstring.value = f"{obj.docstring.value}\n\n{notice}"
 
 
 def _show_as_context_manager(func: griffe.Function) -> None:
@@ -191,8 +160,8 @@ class PermitDocs(griffe.Extension):
         super().__init__()
         # Full path of a name -> what the `if TYPE_CHECKING:` branch binds it to.
         self._checked_bindings: dict[str, griffe.Alias | griffe.Attribute] = {}
-        # Full path of a stub class -> full path of the async class it is generated from.
-        self._async_origins: dict[str, str] = {}
+        # Full path of a class member -> the member, defined in an `if not TYPE_CHECKING:`.
+        self._runtime_only: dict[str, griffe.Function | griffe.Attribute] = {}
 
     def on_alias_instance(
         self, *, alias: griffe.Alias, node: ast.AST | griffe.ObjectNode, **kwargs: Any
@@ -207,6 +176,8 @@ class PermitDocs(griffe.Extension):
         """Record an assignment in an ``if TYPE_CHECKING:`` branch; document pydantic fields."""
         if not isinstance(node, ast.AST):
             return
+        if _in_runtime_only_branch(node):
+            self._runtime_only[attr.path] = attr
         if _in_type_checking_branch(node):
             if isinstance(attr.value, griffe.ExprName):
                 # `Name = OtherName` makes Name another name for the class OtherName.
@@ -228,19 +199,24 @@ class PermitDocs(griffe.Extension):
             _document_pydantic_field(attr, field, call)
 
     def on_function_instance(
-        self,
-        *,
-        node: ast.AST | griffe.ObjectNode,
-        func: griffe.Function,
-        agent: griffe.Visitor | griffe.Inspector,
-        **kwargs: Any,
+        self, *, node: ast.AST | griffe.ObjectNode, func: griffe.Function, **kwargs: Any
     ) -> None:
-        """Label a function its decorator marks as deprecated; show a context manager's type."""
-        self._read_deprecation(node, func, agent)
+        """Record a runtime-only function; show a ``@contextmanager``'s as a context manager."""
+        if isinstance(node, ast.AST) and _in_runtime_only_branch(node):
+            self._runtime_only[func.path] = func
         if any(
             decorator.callable_path in _CONTEXT_MANAGER_DECORATORS for decorator in func.decorators
         ):
             _show_as_context_manager(func)
+
+    def on_class_members(self, *, cls: griffe.Class, **kwargs: Any) -> None:
+        """Leave out what the class defines only in an ``if not TYPE_CHECKING:`` branch.
+
+        A member that a later statement, such as the ``else`` branch, binds again stays.
+        """
+        for name, member in list(cls.members.items()):
+            if self._runtime_only.get(member.path) is member:
+                cls.del_member(name)
 
     def on_module_members(self, *, mod: griffe.Module, **kwargs: Any) -> None:
         """Put back what the ``if TYPE_CHECKING:`` branch binds where the runtime rebinds it.
@@ -252,39 +228,4 @@ class PermitDocs(griffe.Extension):
             runtime = mod.members.get(name) if parent_path == mod.path else None
             if runtime is None or runtime is checked or runtime.is_alias:
                 continue
-            if isinstance(runtime, griffe.Class) and isinstance(checked, griffe.Alias):
-                base = runtime.bases[0] if runtime.bases else None
-                if isinstance(base, griffe.Expr):
-                    self._async_origins[checked.target_path] = base.canonical_path
             mod.set_member(name, checked)
-
-    def on_package(self, *, pkg: griffe.Module, loader: griffe.GriffeLoader, **kwargs: Any) -> None:
-        """Give each stub method the deprecation of the async method it is generated from."""
-        collection = pkg.modules_collection
-        for stub_path, async_path in self._async_origins.items():
-            stub_class = collection.get_member(stub_path)
-            async_class = collection.get_member(async_path)
-            for name, method in stub_class.members.items():
-                origin = async_class.all_members.get(name)
-                if origin is None or method.is_alias:
-                    continue
-                message = origin.final_target.deprecated if origin.is_alias else origin.deprecated
-                if isinstance(message, str):
-                    _mark_deprecated(method, message, loader.docstring_parser)
-
-    @staticmethod
-    def _read_deprecation(
-        node: ast.AST | griffe.ObjectNode,
-        obj: griffe.Function,
-        agent: griffe.Visitor | griffe.Inspector,
-    ) -> None:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return
-        for decorator, decorator_node in zip(obj.decorators, node.decorator_list, strict=True):
-            if (
-                decorator.callable_path in _DEPRECATION_DECORATORS
-                and isinstance(decorator_node, ast.Call)
-                and decorator_node.args
-            ):
-                message = _evaluate_message(decorator_node.args[0], obj.module.path)
-                _mark_deprecated(obj, message, agent.docstring_parser)

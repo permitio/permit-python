@@ -28,7 +28,21 @@ from permit.exceptions import (
 from permit.permit import Permit
 from permit.utils.context import Context
 
-# tests/test_fix_permit_exception_deprecation.py fails when a public name is missing.
+
+def _drop_unnamable_names(namespace: dict[str, object]) -> None:
+    """Drop the names no import statement can name, such as ``RootModel[Union[...]]``.
+
+    pydantic 2.14 and later bind each parametrized model that permit.api.models builds in
+    that module, under such a name, and the star import above copies it here.
+    """
+    for name in [name for name in namespace if not name.isidentifier()]:
+        del namespace[name]
+
+
+_drop_unnamable_names(globals())
+del _drop_unnamable_names
+
+# tests/test_public_names.py fails when a public name is missing.
 __all__ = [
     "APIHistoryEventFullRead",
     "APIHistoryEventRead",

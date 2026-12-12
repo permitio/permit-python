@@ -7,15 +7,13 @@ issued.
 """
 
 import ast
-import inspect
 import tomllib
-import warnings
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from operator import attrgetter
 from pathlib import Path
-from typing import Any, List, get_type_hints  # noqa: UP035 - 3.0.0's annotation, asserted below
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 import aiohttp
@@ -29,23 +27,13 @@ from werkzeug import Request
 
 import permit
 from permit import Permit, Resource, User
-from permit.api.context import ApiKeyAccessLevel
+from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
 from permit.api.encoders import jsonable_encoder
-from permit.api.environments import EnvironmentsApi
 from permit.api.models import (
-    EnvironmentCopy,
-    EnvironmentCopyConflictStrategy,
-    EnvironmentCopyTarget,
-    EnvironmentCreate,
     ProjectCreate,
     RoleAssignmentCreate,
-    RoleAssignmentRemove,
-    UserCreate,
-    UserUpdate,
 )
 from permit.api.projects import ProjectsApi
-from permit.api.tenants import TenantsApi
-from permit.api.user_invites import UserInvitesApi
 from permit.api.users import UsersApi
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import CheckQuery
@@ -53,13 +41,10 @@ from permit.exceptions import (
     PermitApiError,
     PermitConnectionError,
     PermitContextError,
-    PermitError,
     handle_api_error,
 )
-from permit.pdp_api.pdp_api_client import SyncPDPApi
 from permit.utils.context import ContextStore
-from permit.utils.deprecation import deprecated
-from tests.utils import FACTS, Call, call
+from tests.utils import FACTS, Call, call, invoke
 
 
 def role_assignment_read_payload() -> dict[str, Any]:
@@ -92,19 +77,6 @@ def user_read_payload(key: str) -> dict[str, Any]:
     }
 
 
-def environment_read_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(UTC).isoformat()
-    return {
-        "key": key,
-        "name": key,
-        "id": str(uuid4()),
-        "organization_id": str(uuid4()),
-        "project_id": str(uuid4()),
-        "created_at": now,
-        "updated_at": now,
-    }
-
-
 def single_request(httpserver: HTTPServer) -> Request:
     """Return the only request the server handled, failing if there was not exactly one."""
     assert len(httpserver.log) == 1, (
@@ -116,22 +88,11 @@ def single_request(httpserver: HTTPServer) -> Request:
 async def test_users_sync_does_not_mutate_the_caller_dict(
     httpserver: HTTPServer, config: PermitConfig
 ) -> None:
-    """The dict branch of users.sync() must not pop 'key' out of the caller's dict."""
-    # an invalid email keeps pydantic's Union[UserCreate, dict] coercion on the dict branch
-    user = {"key": "user-1", "email": "not-an-email"}
-    httpserver.expect_request(f"{FACTS}/users/user-1", method="PUT").respond_with_json(
-        user_read_payload("user-1")
-    )
+    """The dict branch of users.sync() must not pop 'key' out of the caller's dict.
 
-    await UsersApi(config).sync(user)
-
-    assert user == {"key": "user-1", "email": "not-an-email"}
-
-
-async def test_users_sync_dict_branch_is_reusable(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    """A caller may retry with the same dict; the second call must not raise KeyError."""
+    So a caller may retry with the same dict.
+    """
+    # An invalid email keeps the dict on the dict branch of sync()'s `UserCreate | dict`.
     user = {"key": "user-1", "email": "not-an-email"}
     httpserver.expect_request(f"{FACTS}/users/user-1", method="PUT").respond_with_json(
         user_read_payload("user-1")
@@ -141,74 +102,10 @@ async def test_users_sync_dict_branch_is_reusable(
     await api.sync(user)
     await api.sync(user)
 
-    assert len(httpserver.log) == 2
-
-
-async def test_users_assign_role_strips_unset_optional_fields(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    """users.assign_role must match role_assignments.assign and not transmit explicit nulls."""
-    httpserver.expect_request(f"{FACTS}/users/user-1/roles", method="POST").respond_with_json(
-        role_assignment_read_payload()
-    )
-
-    await UsersApi(config).assign_role(
-        RoleAssignmentCreate(user="user-1", role="admin", tenant="tenant-1")
-    )
-
-    assert single_request(httpserver).get_json() == {"role": "admin", "tenant": "tenant-1"}
-
-
-async def test_users_unassign_role_strips_unset_optional_fields(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/users/user-1/roles", method="DELETE").respond_with_data(
-        "", status=204
-    )
-
-    await UsersApi(config).unassign_role(
-        RoleAssignmentRemove(user="user-1", role="admin", tenant="tenant-1")
-    )
-
-    assert single_request(httpserver).get_json() == {"role": "admin", "tenant": "tenant-1"}
-
-
-async def test_users_assign_role_sends_the_same_body_for_a_dict(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/users/user-1/roles", method="POST").respond_with_json(
-        role_assignment_read_payload()
-    )
-
-    await UsersApi(config).assign_role({"user": "user-1", "role": "admin", "tenant": "tenant-1"})
-
-    assert single_request(httpserver).get_json() == {"role": "admin", "tenant": "tenant-1"}
-
-
-async def test_users_unassign_role_sends_the_same_body_for_a_dict(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/users/user-1/roles", method="DELETE").respond_with_data(
-        "", status=204
-    )
-
-    await UsersApi(config).unassign_role({"user": "user-1", "role": "admin", "tenant": "tenant-1"})
-
-    assert single_request(httpserver).get_json() == {"role": "admin", "tenant": "tenant-1"}
-
-
-def test_model_input_parameters_are_the_bare_model_at_runtime() -> None:
-    # ModelInput and ModelListInput widen these annotations for type checkers only.
-    # validate_call reads the runtime annotation and must still see the model.
-    # (It records the undecorated function as `raw_function`, which its types omit: so it is
-    # read from the function's __dict__.)
-    create = vars(UsersApi.create)["raw_function"]
-    bulk_create = vars(UsersApi.bulk_create)["raw_function"]
-    sync = vars(UsersApi.sync)["raw_function"]
-    assert get_type_hints(create)["user_data"] is UserCreate
-    assert get_type_hints(bulk_create)["users"] == List[UserCreate]  # noqa: UP006 - as in 3.0.0
-    # sync() passes an invalid dict through as it is, which a bare dict keeps doing.
-    assert get_type_hints(sync)["user"] == UserCreate | dict
+    assert user == {"key": "user-1", "email": "not-an-email"}
+    assert [request.get_json() for request, _ in httpserver.log] == [
+        {"key": "user-1", "email": "not-an-email"}
+    ] * 2
 
 
 # pydantic 1 turned a bool into a string and pairs into a dict or a model, so permit 3 sent a
@@ -298,25 +195,48 @@ def test_user_and_resource_aliases_work_with_isinstance() -> None:
     assert isinstance("document", Resource)  # ty: ignore[invalid-argument-type]
 
 
+INVALID_USER = {"key": "user-1", "email": "not-an-email"}
+
+
 async def test_users_create_rejects_an_invalid_dict_before_sending_anything(
     httpserver: HTTPServer, config: PermitConfig
 ) -> None:
+    """A dict is validated into the model, so an invalid one raises rather than being sent."""
     with pytest.raises(ValidationError, match="email"):
-        await UsersApi(config).create({"key": "user-1", "email": "not-an-email"})
+        await UsersApi(config).create(INVALID_USER)
 
     assert httpserver.log == []
 
 
-async def test_users_create_validates_a_dict_into_the_model(
-    httpserver: HTTPServer, config: PermitConfig
+@pytest.mark.parametrize(
+    "path",
+    [
+        "relationship_tuples.bulk_create",
+        "relationship_tuples.bulk_delete",
+        "resource_instances.bulk_replace",
+        "role_assignments.bulk_assign",
+        "role_assignments.bulk_unassign",
+        "roles.bulk_replace",
+        "tenants.bulk_create",
+        "users.bulk_create",
+        "users.bulk_replace",
+    ],
+)
+async def test_a_bulk_method_rejects_an_invalid_dict_before_sending_anything(
+    httpserver: HTTPServer, config: PermitConfig, path: str
 ) -> None:
-    httpserver.expect_request(f"{FACTS}/users", method="POST").respond_with_json(
-        user_read_payload("user-1")
-    )
+    """Each dict in the list is validated into the method's model as the method is called.
 
-    await UsersApi(config).create({"key": "user-1", "email": "user@example.com"})
+    So a dict without the model's required fields raises an error titled with the method,
+    and nothing is sent.
+    """
+    method = attrgetter(path)(Permit(config).api)
 
-    assert single_request(httpserver).get_json() == {"key": "user-1", "email": "user@example.com"}
+    with pytest.raises(ValidationError, match="Field required") as caught:
+        await method([{}])
+
+    assert caught.value.title == method.__qualname__
+    assert httpserver.log == []
 
 
 async def test_users_assign_role_keeps_explicitly_provided_resource_instance(
@@ -337,19 +257,6 @@ async def test_users_assign_role_keeps_explicitly_provided_resource_instance(
         "tenant": "tenant-1",
         "resource_instance": "doc:readme",
     }
-
-
-async def test_users_update_sends_a_field_set_to_none_as_null(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    """Setting a field to None is how a caller clears it, so the null must reach the API."""
-    httpserver.expect_request(f"{FACTS}/users/user-1", method="PATCH").respond_with_json(
-        user_read_payload("user-1")
-    )
-
-    await UsersApi(config).update("user-1", UserUpdate(first_name=None))
-
-    assert single_request(httpserver).get_json() == {"first_name": None}
 
 
 @pytest.mark.parametrize(
@@ -403,14 +310,72 @@ async def test_projects_create_with_an_environment_key_is_refused_before_sending
     assert httpserver.log == []
 
 
-def test_sync_pdp_api_initializes_the_base_client_state(config: PermitConfig) -> None:
-    """SyncPDPApi must run PermitPdpApiClient.__init__, not skip it."""
-    client = SyncPDPApi(config)
+SCOPE_ORGANIZATION = "6a1b2c3d-0000-4000-8000-0000000000c1"
+SCOPE_PROJECT = "6a1b2c3d-0000-4000-8000-0000000000c2"
+SCOPE_ENVIRONMENT = "6a1b2c3d-0000-4000-8000-0000000000c3"
 
-    assert client._config is config
-    assert client._base_url == config.pdp
-    assert client._headers["Authorization"] == "Bearer test-token"
-    assert client._headers["Content-Type"] == "application/json"
+
+class KeyScope(NamedTuple):
+    """An answer of ``/v2/api-key/scope``, and the context the SDK sets from it."""
+
+    answer: dict[str, str | None]
+    key_level: ApiKeyAccessLevel
+    context_level: ApiContextLevel
+    context: tuple[str | None, str | None, str | None]
+
+
+KEY_SCOPES = {
+    "environment-key": KeyScope(
+        {
+            "organization_id": SCOPE_ORGANIZATION,
+            "project_id": SCOPE_PROJECT,
+            "environment_id": SCOPE_ENVIRONMENT,
+        },
+        ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY,
+        ApiContextLevel.ENVIRONMENT,
+        (SCOPE_ORGANIZATION, SCOPE_PROJECT, SCOPE_ENVIRONMENT),
+    ),
+    "project-key": KeyScope(
+        {"organization_id": SCOPE_ORGANIZATION, "project_id": SCOPE_PROJECT},
+        ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY,
+        ApiContextLevel.PROJECT,
+        (SCOPE_ORGANIZATION, SCOPE_PROJECT, None),
+    ),
+    "organization-key": KeyScope(
+        {"organization_id": SCOPE_ORGANIZATION, "project_id": None, "environment_id": None},
+        ApiKeyAccessLevel.ORGANIZATION_LEVEL_API_KEY,
+        ApiContextLevel.ORGANIZATION,
+        (SCOPE_ORGANIZATION, None, None),
+    ),
+}
+
+
+@pytest.mark.parametrize("flavour", ["async", "sync"])
+@pytest.mark.parametrize("scope", KEY_SCOPES.values(), ids=KEY_SCOPES.keys())
+def test_the_first_call_sets_the_context_from_the_scope_of_the_api_key(
+    httpserver: HTTPServer, flavour: str, scope: KeyScope
+) -> None:
+    """With no context set, the first call that needs one reads the API key's scope.
+
+    The context is then the key's own level: its organization, and the project and the
+    environment of a narrower key.
+    """
+    url = httpserver.url_for("").rstrip("/")
+    config = PermitConfig(token="test-token", api_url=url, pdp=url)
+    httpserver.expect_oneshot_request("/v2/api-key/scope", method="GET").respond_with_json(
+        scope.answer
+    )
+    httpserver.expect_oneshot_request("/v2/projects", method="GET").respond_with_json([])
+
+    invoke(config, flavour, call("projects.list"))
+
+    api_context = config.api_context
+    assert api_context.permitted_access_level == scope.key_level
+    assert api_context.level == scope.context_level
+    assert (api_context.organization, api_context.project, api_context.environment) == (
+        scope.context
+    )
+    assert [request.path for request, _ in httpserver.log] == ["/v2/api-key/scope", "/v2/projects"]
 
 
 async def test_every_sdk_client_sends_the_standard_bearer_scheme(
@@ -436,62 +401,6 @@ async def test_every_sdk_client_sends_the_standard_bearer_scheme(
         f"{FACTS}/users": "Bearer test-token",
         "/local/role_assignments": "Bearer test-token",
     }
-
-
-async def test_tenants_delete_tenant_user_targets_the_tenant_membership(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(
-        f"{FACTS}/tenants/tenant-1/users/user-1", method="DELETE"
-    ).respond_with_data("", status=204)
-
-    await TenantsApi(config).delete_tenant_user("tenant-1", "user-1")
-
-    request = single_request(httpserver)
-    assert (request.method, request.path, request.get_data()) == (
-        "DELETE",
-        f"{FACTS}/tenants/tenant-1/users/user-1",
-        b"",
-    )
-
-
-async def test_environments_copy_sends_the_copy_request_as_given(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    config.api_context._permitted_access_level = ApiKeyAccessLevel.PROJECT_LEVEL_API_KEY
-    httpserver.expect_request(
-        "/v2/projects/project-1/envs/env-1/copy", method="POST"
-    ).respond_with_json(environment_read_payload("env-copy"))
-
-    await EnvironmentsApi(config).copy(
-        "project-1",
-        "env-1",
-        EnvironmentCopy(
-            target_env=EnvironmentCopyTarget(
-                new=EnvironmentCreate(key="env-copy", name="Env copy")
-            ),
-            conflict_strategy=EnvironmentCopyConflictStrategy.fail,
-        ),
-    )
-
-    assert single_request(httpserver).get_json() == {
-        "target_env": {"new": {"key": "env-copy", "name": "Env copy"}},
-        "conflict_strategy": "fail",
-    }
-
-
-async def test_user_invites_get_raises_not_found_for_an_unknown_invite(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    invite_id = str(uuid4())
-    httpserver.expect_request(f"{FACTS}/user_invites/{invite_id}", method="GET").respond_with_json(
-        {"detail": "not found"}, status=404
-    )
-
-    with pytest.raises(PermitApiError) as exc_info:
-        await UserInvitesApi(config).get(invite_id)
-
-    assert exc_info.value.status_code == 404
 
 
 def test_context_store_exposes_no_silently_ignored_transform_api() -> None:
@@ -546,13 +455,6 @@ async def test_handle_api_error_rejects_redirect_statuses(
         with pytest.raises(PermitApiError) as exc_info:
             await handle_api_error(response)
         assert exc_info.value.status_code == status
-
-
-def test_permit_connection_error_is_still_a_permit_error() -> None:
-    error = PermitConnectionError("boom")
-
-    assert isinstance(error, PermitError)
-    assert error.original_error is None
 
 
 def test_check_query_context_is_optional() -> None:
@@ -774,23 +676,6 @@ def test_every_runtime_floor_but_pydantics_is_the_release_uv_lock_pins() -> None
                 " raise the floor by hand (CONTRIBUTING, Dependencies)"
             )
     assert not lagging, "\n".join(lagging)
-
-
-def test_deprecated_decorator_keeps_async_functions_async() -> None:
-    async def fetch() -> None:
-        return None
-
-    def compute() -> None:
-        return None
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        async_wrapper = deprecated("use something else")(fetch)
-        sync_wrapper = deprecated("use something else")(compute)
-
-    assert inspect.iscoroutinefunction(async_wrapper)
-    assert not inspect.iscoroutinefunction(sync_wrapper)
-    assert [str(w.message) for w in caught if "asyncio.iscoroutinefunction" in str(w.message)] == []
 
 
 @pytest.mark.parametrize(

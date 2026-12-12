@@ -24,7 +24,7 @@ from permit import Permit
 from permit.api.models import GroupAddRole, GroupAssignment, GroupRead, GroupReadSchema, UserRead
 from permit.exceptions import PermitApiError
 from permit.sync import Permit as SyncPermit
-from tests.utils import delete_quietly, delete_quietly_blocking, poll_for, unique_key
+from tests.utils import PER_PAGE, delete_quietly, delete_quietly_blocking, poll_for, unique_key
 
 pytestmark = pytest.mark.e2e
 
@@ -36,7 +36,6 @@ MEMBER: Final[str] = "member"
 DEFAULT_GROUP_TYPE: Final[str] = "group"
 FIRST_DOCUMENT: Final[str] = "doc-1"
 SECOND_DOCUMENT: Final[str] = "doc-2"
-PER_PAGE: Final[int] = 100
 NOT_FOUND: Final[int] = 404
 CONFLICT: Final[int] = 409
 

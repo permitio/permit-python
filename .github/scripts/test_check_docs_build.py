@@ -69,7 +69,7 @@ STRICT_ABORT = (
 )
 # What Zensical 0.1.4 prints when the Griffe extension raises: its own traceback, which ends
 # with the extension's exception, then the extension's, which ends at a blank line.
-PLUGIN_ERROR = "RuntimeError: Python error: ValueError: Cannot read the deprecation message 'M'"
+PLUGIN_ERROR = "RuntimeError: Python error: ValueError: Cannot read what api.session yields"
 PLUGIN_CRASH = (
     "Traceback (most recent call last):\n"
     '  File "/venv/bin/zensical", line 10, in <module>\n'
@@ -82,7 +82,7 @@ PLUGIN_CRASH = (
     '  File "/venv/lib/zensical/markdown/render.py", line 103, in render\n'
     "    content = md.convert(content)\n"
     "              ^^^^^^^^^^^^^^^^^^^\n"
-    '  File "/repo/scripts/docs_griffe_extension.py", line 78, in _evaluate_message\n'
+    '  File "/repo/scripts/docs_griffe_extension.py", line 82, in _show_as_context_manager\n'
     "    raise ValueError(msg)\n"
     "\n"
 )

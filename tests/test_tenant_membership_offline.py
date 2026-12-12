@@ -6,39 +6,33 @@ response parses into. Every request is served by a local ``pytest_httpserver`` a
 context is pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 """
 
-import asyncio
-import inspect
-from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
 from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
-from werkzeug import Request
 
 from permit import Permit, TenantDetails, UserCreate, UserRead
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Enforcer
-from permit.exceptions import (
-    PermitAlreadyExistsError,
-    PermitApiError,
-    PermitConnectionError,
-    PermitContextError,
-    PermitNotFoundError,
-)
+from permit.exceptions import PermitApiError, PermitConnectionError, PermitContextError
 from permit.sync import Permit as SyncPermit
-from tests.utils import FACTS, ORG, PROJECT, Call, call, sent
+from tests.utils import (
+    DUPLICATE,
+    FACTS,
+    JSON_HEADERS,
+    NOT_FOUND,
+    ORG,
+    PROJECT,
+    ApiError,
+    Call,
+    call,
+    invoke_permit,
+    sent,
+    sent_headers,
+)
 
 FLAVOURS = ["async", "sync"]
-
-# The headers the SDK sets. The wait-for-sync ones are listed so that sending one shows.
-HEADERS = ("Authorization", "Content-Type", "X-Wait-Timeout", "X-Timeout-Policy")
-JSON_HEADERS: dict[str, str | None] = {
-    "Authorization": "Bearer test-token",
-    "Content-Type": "application/json",
-    "X-Wait-Timeout": None,
-    "X-Timeout-Policy": None,
-}
 
 
 class Case(NamedTuple):
@@ -47,20 +41,6 @@ class Case(NamedTuple):
     call: Call
     path: str
     body: Any
-
-
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on the async or the blocking client."""
-    permit = Permit(config) if flavour == "async" else SyncPermit(config)
-    result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    if flavour == "async":
-        return asyncio.run(result)
-    assert not inspect.isawaitable(result)
-    return result
-
-
-def sent_headers(request: Request) -> dict[str, str | None]:
-    return {name: request.headers.get(name) for name in HEADERS}
 
 
 # --- get_user_tenants() -----------------------------------------------------------
@@ -126,7 +106,7 @@ def test_get_user_tenants_posts_the_user_and_context_to_the_pdp(
 ) -> None:
     httpserver.expect_request(case.path, method="POST").respond_with_json(PDP_TENANTS)
 
-    invoke(config, flavour, case.call)
+    invoke_permit(config, flavour, case.call)
 
     assert [sent(request) for request, _ in httpserver.log] == [
         {"method": "POST", "path": case.path, "query": [], "body": case.body}
@@ -141,7 +121,7 @@ def test_get_user_tenants_returns_the_pdp_tenants_as_tenant_details(
     """A tenant the PDP sends without attributes gets an empty dict."""
     httpserver.expect_request(USER_TENANTS, method="POST").respond_with_json(PDP_TENANTS)
 
-    result = invoke(config, flavour, call("get_user_tenants", "alice"))
+    result = invoke_permit(config, flavour, call("get_user_tenants", "alice"))
 
     assert type(result) is list
     assert [type(tenant) for tenant in result] == [TenantDetails] * 3
@@ -158,7 +138,7 @@ def test_get_user_tenants_returns_an_empty_list_for_a_user_in_no_tenant(
 ) -> None:
     httpserver.expect_request(USER_TENANTS, method="POST").respond_with_json([])
 
-    assert invoke(config, flavour, call("get_user_tenants", "nobody")) == []
+    assert invoke_permit(config, flavour, call("get_user_tenants", "nobody")) == []
 
 
 async def test_get_user_tenants_merges_the_query_context_over_the_context_store(
@@ -204,7 +184,7 @@ def test_a_404_raises_a_connection_error_with_its_status_and_body(
     )
 
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, call("get_user_tenants", "alice"))
+        invoke_permit(config, flavour, call("get_user_tenants", "alice"))
 
     message = str(raised.value)
     assert f"got an unexpected status code: 404 from the PDP at {config.pdp}" in message
@@ -238,7 +218,7 @@ def test_another_pdp_error_status_raises_a_connection_error_as_get_user_permissi
     )
 
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, target)
+        invoke_permit(config, flavour, target)
 
     message = str(raised.value)
     assert f"got an unexpected status code: {status}" in message
@@ -256,7 +236,7 @@ def test_get_user_tenants_puts_the_pdp_error_body_in_the_error(
     )
 
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, call("get_user_tenants", "alice"))
+        invoke_permit(config, flavour, call("get_user_tenants", "alice"))
 
     assert "Response body: {'detail': 'policy engine unavailable'}" in str(raised.value)
 
@@ -270,7 +250,7 @@ def test_get_user_tenants_raises_a_connection_error_when_the_pdp_is_unreachable(
     with pytest.raises(
         PermitConnectionError, match="cannot connect to the PDP container"
     ) as raised:
-        invoke(config, flavour, call("get_user_tenants", "alice"))
+        invoke_permit(config, flavour, call("get_user_tenants", "alice"))
 
     assert raised.value.original_error is not None
 
@@ -283,7 +263,7 @@ def test_get_user_tenants_rejects_a_user_without_a_key_before_sending(
     httpserver: HTTPServer, config: PermitConfig, user: dict[str, Any], flavour: str
 ) -> None:
     with pytest.raises(ValidationError):
-        invoke(config, flavour, call("get_user_tenants", user))
+        invoke_permit(config, flavour, call("get_user_tenants", user))
 
     assert httpserver.log == []
 
@@ -336,19 +316,6 @@ CREATE_USER_CASES = {
 }
 
 
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
-@pytest.fixture
-def split_config(config: PermitConfig, pdp_server: HTTPServer) -> PermitConfig:
-    """The offline config with the API on ``httpserver`` and the PDP on ``pdp_server``."""
-    config.pdp = pdp_server.url_for("").rstrip("/")
-    return config
-
-
 @pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize("proxy_facts_via_pdp", [False, True], ids=["api", "proxy-via-pdp"])
 @pytest.mark.parametrize("case", CREATE_USER_CASES.values(), ids=CREATE_USER_CASES.keys())
@@ -365,7 +332,7 @@ def test_create_user_posts_the_user_to_the_api(
     split_config.proxy_facts_via_pdp = proxy_facts_via_pdp
     httpserver.expect_request(case.path, method="POST").respond_with_json(USER_READ)
 
-    result = invoke(split_config, flavour, case.call)
+    result = invoke_permit(split_config, flavour, case.call)
 
     assert [sent(request) for request, _ in httpserver.log] == [
         {"method": "POST", "path": case.path, "query": [], "body": case.body}
@@ -414,7 +381,7 @@ def test_delete_tenant_user_still_follows_proxy_facts_via_pdp(
     server, other = (pdp_server, httpserver) if proxy_facts_via_pdp else (httpserver, pdp_server)
     server.expect_request(path, method="DELETE").respond_with_data("", status=204)
 
-    invoke(split_config, flavour, call("api.tenants.delete_tenant_user", "t1", "alice"))
+    invoke_permit(split_config, flavour, call("api.tenants.delete_tenant_user", "t1", "alice"))
 
     assert [sent(request) for request, _ in server.log] == [
         {"method": "DELETE", "path": path, "query": [], "body": None}
@@ -422,18 +389,7 @@ def test_delete_tenant_user_still_follows_proxy_facts_via_pdp(
     assert other.log == []
 
 
-class ApiError(NamedTuple):
-    """An error status, the error code the API sends with it, and what the SDK raises."""
-
-    status: int
-    error_code: str
-    raises: type[PermitApiError]
-
-
-API_ERRORS = {
-    "tenant-not-found": ApiError(404, "NOT_FOUND", PermitNotFoundError),
-    "user-exists": ApiError(409, "DUPLICATE_ENTITY", PermitAlreadyExistsError),
-}
+API_ERRORS = {"tenant-not-found": NOT_FOUND, "user-exists": DUPLICATE}
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -441,22 +397,16 @@ API_ERRORS = {
 def test_create_user_raises_the_matching_permit_api_error(
     httpserver: HTTPServer, config: PermitConfig, error: ApiError, flavour: str
 ) -> None:
-    detail = {
-        "id": "request-1",
-        "title": f"status {error.status}",
-        "error_code": error.error_code,
-        "message": f"status {error.status}",
-    }
     httpserver.expect_request(TENANT_USERS, method="POST").respond_with_json(
-        detail, status=error.status
+        error.body, status=error.status
     )
 
     with pytest.raises(PermitApiError) as raised:
-        invoke(config, flavour, call("api.tenants.create_user", "t1", {"key": "alice"}))
+        invoke_permit(config, flavour, call("api.tenants.create_user", "t1", {"key": "alice"}))
 
     assert type(raised.value) is error.raises
     assert raised.value.status_code == error.status
-    assert raised.value.details == detail
+    assert raised.value.details == error.body
     assert len(httpserver.log) == 1
 
 
@@ -469,7 +419,7 @@ def test_create_user_refuses_a_project_context_before_sending(
     config.api_context.set_project_level_context(ORG, PROJECT)
 
     with pytest.raises(PermitContextError):
-        invoke(config, flavour, call("api.tenants.create_user", "t1", {"key": "alice"}))
+        invoke_permit(config, flavour, call("api.tenants.create_user", "t1", {"key": "alice"}))
 
     assert httpserver.log == []
 
@@ -484,6 +434,6 @@ def test_create_user_rejects_an_invalid_user_before_sending(
     httpserver: HTTPServer, config: PermitConfig, user_data: dict[str, Any], flavour: str
 ) -> None:
     with pytest.raises(ValidationError):
-        invoke(config, flavour, call("api.tenants.create_user", "t1", user_data))
+        invoke_permit(config, flavour, call("api.tenants.create_user", "t1", user_data))
 
     assert httpserver.log == []

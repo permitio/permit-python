@@ -24,6 +24,7 @@ from typing import (
 
 from typing_extensions import ParamSpec
 
+from permit.exceptions import PermitConnectionError
 from permit.utils.sdk_logger import sdk_logger
 
 P = ParamSpec("P")
@@ -42,7 +43,7 @@ into the coroutine function such a wrapper consumes.
 
 
 class _CallSite(NamedTuple):
-    """The line that called a blocking method, as `warnings.warn` records a frame."""
+    """A line of code that a warning is attributed to, as `warnings.warn` records a frame."""
 
     filename: str
     lineno: int
@@ -57,8 +58,8 @@ class _CallSite(NamedTuple):
     def from_frame(cls, frame: FrameType | None) -> "_CallSite":
         """The line `frame` is running, or, with no frame, the place `warnings.warn` blames then.
 
-        There is no frame when C code calls the blocking method directly, as it does an
-        atexit hook or a function started with `_thread.start_new_thread`.
+        There is no frame when C code makes the call directly, as it does an atexit hook or a
+        function started with `_thread.start_new_thread`.
         """
         if frame is None:
             return cls("<sys>", 0, sys.__dict__)
@@ -118,28 +119,26 @@ def creation_site(instance: object) -> _CallSite:
         del here, frame
 
 
-_blocking_call_site: ContextVar[_CallSite | None] = ContextVar(
-    "permit_blocking_call_site", default=None
-)
-"""The line that made the blocking call whose coroutine runs in this context, otherwise None.
+_in_blocking_call: ContextVar[bool] = ContextVar("permit_in_blocking_call", default=False)
+"""True in the context of a coroutine that a blocking call runs.
 
-The coroutine runs under asyncio, whose frames stand between it and that line, so code in it
-reads this to attribute a warning to the caller.
+The converted methods that coroutine calls hand back their coroutines for it to await,
+rather than block.
 """
 
 
-def _run_in_new_event_loop(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
-    token = _blocking_call_site.set(call_site)
+def _run_in_new_event_loop(coroutine: Coroutine[Any, Any, T]) -> T:
+    token = _in_blocking_call.set(True)
     try:
         return asyncio.run(coroutine)
     finally:
-        _blocking_call_site.reset(token)
+        _in_blocking_call.reset(token)
 
 
-def _run_blocking(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
-    """Run `coroutine` to completion for the blocking call made at `call_site`.
+def _run_blocking(coroutine: Coroutine[Any, Any, T]) -> T:
+    """Run `coroutine` to completion for a blocking call, with `_in_blocking_call` set.
 
-    The coroutine sees `call_site` in `_blocking_call_site`, even when it runs in another thread.
+    It is set for the coroutine even when it runs in another thread.
     """
     try:
         asyncio.get_running_loop()
@@ -150,28 +149,26 @@ def _run_blocking(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
     # Outside the `except` block, or every exception the coroutine raises would carry the
     # RuntimeError of this check as its context.
     if not in_running_loop:
-        return _run_in_new_event_loop(coroutine, call_site)
+        return _run_in_new_event_loop(coroutine)
 
     # This thread already drives a running event loop, which cannot be reused:
     # `loop.run_until_complete()` refuses to re-enter it and scheduling onto it
     # from here would deadlock, since we have to block until the result is in.
     # A dedicated thread with an event loop of its own is the only way out.
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="permit-sync") as executor:
-        return executor.submit(_run_in_new_event_loop, coroutine, call_site).result()
+        return executor.submit(_run_in_new_event_loop, coroutine).result()
 
 
 def run_coroutine_sync(coroutine: Coroutine[Any, Any, T]) -> T:
     """Run `coroutine` to completion and return its result.
 
     Args:
-        coroutine: The coroutine to run. A method marked with `deprecated` that it awaits
-            warns at the line that called this function.
+        coroutine: The coroutine to run.
 
     Returns:
         Whatever the coroutine returns.
     """
-    caller = sys._getframe(0).f_back  # noqa: SLF001 - the documented way to read a caller's frame
-    return _run_blocking(coroutine, _CallSite.from_frame(caller))
+    return _run_blocking(coroutine)
 
 
 _CALL_ON_LOOP_THREAD = (
@@ -243,11 +240,11 @@ class _LoopThread:
                 task.cancel()
             await asyncio.wait(others)
 
-    async def _track(self, coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T | _Raised:
-        """Await `coroutine` as a tracked task that runs for the blocking call made at `call_site`.
+    async def _track(self, coroutine: Coroutine[Any, Any, T]) -> T | _Raised:
+        """Await `coroutine` as a tracked task that runs for a blocking call.
 
         The task runs in a copy of the context of the thread that submitted it, as
-        `call_soon_threadsafe` documents, and `_blocking_call_site` is set in that copy.
+        `call_soon_threadsafe` documents, and `_in_blocking_call` is set in that copy.
 
         Returns:
             What the coroutine returns, or the exception it raises, as a `_Raised`. A
@@ -257,7 +254,7 @@ class _LoopThread:
         task = cast("asyncio.Task[Any]", asyncio.current_task())
         self._tasks.add(task)
         try:
-            _blocking_call_site.set(call_site)
+            _in_blocking_call.set(True)
             return await coroutine
         except Exception as error:  # noqa: BLE001 - the blocking caller raises it
             return _Raised(error)
@@ -268,14 +265,11 @@ class _LoopThread:
             # coroutine's objects until the cyclic garbage collector runs.
             del task
 
-    def submit(
-        self, coroutine: Coroutine[Any, Any, T], call_site: _CallSite
-    ) -> concurrent.futures.Future[T | _Raised]:
-        """Start `coroutine` on the loop, for the blocking call made at `call_site`.
+    def submit(self, coroutine: Coroutine[Any, Any, T]) -> concurrent.futures.Future[T | _Raised]:
+        """Start `coroutine` on the loop, for a blocking call.
 
         Args:
             coroutine: The coroutine to run.
-            call_site: The line that made the blocking call.
 
         Returns:
             The future of the coroutine's result, or of the exception it raised, as a
@@ -284,7 +278,7 @@ class _LoopThread:
         Raises:
             RuntimeError: If the loop is closed. `coroutine` is closed, never started.
         """
-        tracked = self._track(coroutine, call_site)
+        tracked = self._track(coroutine)
         try:
             return asyncio.run_coroutine_threadsafe(tracked, self.loop)
         except BaseException:
@@ -302,18 +296,16 @@ class _LoopThread:
             await asyncio.wait(pending)
 
     async def _drain_and_close(
-        self, close_sessions: CloseSessions | None, *, cancel_calls: bool, call_site: _CallSite
+        self, close_sessions: CloseSessions | None, *, cancel_calls: bool
     ) -> None:
         # The sessions' close() may await the client's own converted methods, which must hand
         # back their coroutines rather than block, as they do in any blocking call's coroutine.
-        _blocking_call_site.set(call_site)
+        _in_blocking_call.set(True)
         await self.drain(cancel=cancel_calls)
         if close_sessions is not None:
             await close_sessions()
 
-    def close(
-        self, close_sessions: CloseSessions | None, *, cancel_calls: bool, call_site: _CallSite
-    ) -> None:
+    def close(self, close_sessions: CloseSessions | None, *, cancel_calls: bool) -> None:
         """Wait for (or cancel) the tracked tasks, run `close_sessions`, then stop and join.
 
         Args:
@@ -322,13 +314,10 @@ class _LoopThread:
             cancel_calls: Cancel the blocking calls in flight instead of waiting for them, as
                 the exit hook does. Each such call raises a PermitConnectionError that
                 says the client was closed as the interpreter exits.
-            call_site: The line that called close().
         """
         if cancel_calls:
             self.calls_cancelled = True
-        drained = self._drain_and_close(
-            close_sessions, cancel_calls=cancel_calls, call_site=call_site
-        )
+        drained = self._drain_and_close(close_sessions, cancel_calls=cancel_calls)
         try:
             asyncio.run_coroutine_threadsafe(drained, self.loop).result()
         finally:
@@ -399,12 +388,11 @@ class _BackgroundLoop:
         with self._lock:
             self._closer = close_sessions
 
-    def run(self, coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
-        """Run `coroutine` on the loop for the blocking call made at `call_site`, and wait.
+    def run(self, coroutine: Coroutine[Any, Any, T]) -> T:
+        """Run `coroutine` on the loop for a blocking call, and wait.
 
         Args:
             coroutine: The coroutine of the blocking call.
-            call_site: The line that made the blocking call.
 
         Returns:
             Whatever the coroutine returns.
@@ -419,7 +407,7 @@ class _BackgroundLoop:
         try:
             with self._lock:
                 loop_thread = self._thread_for_call()
-                future = loop_thread.submit(coroutine, call_site)
+                future = loop_thread.submit(coroutine)
             outcome = future.result()
         except concurrent.futures.CancelledError:
             if loop_thread is None or not loop_thread.calls_cancelled:
@@ -491,8 +479,6 @@ class _BackgroundLoop:
         Raises:
             RuntimeError: If called from the loop's own thread, which it would have to join.
         """
-        caller = sys._getframe(0).f_back  # noqa: SLF001 - see run_coroutine_sync
-        call_site = _CallSite.from_frame(caller)
         with self._lock:
             while self._closing is not None:
                 self._refuse_on(self._closing, _CLOSE_ON_LOOP_THREAD)
@@ -509,7 +495,7 @@ class _BackgroundLoop:
             _running_loops.discard(self)
             close_sessions = None if self._closer is None else self._closer()
         try:
-            loop_thread.close(close_sessions, cancel_calls=cancel_calls, call_site=call_site)
+            loop_thread.close(close_sessions, cancel_calls=cancel_calls)
         finally:
             with self._lock:
                 self._closing = None
@@ -560,9 +546,6 @@ def _close_at_exit(background_loop: _BackgroundLoop) -> None:
 
 def _cancelled_at_exit() -> Exception:
     """The error a blocking call raises when the exit hook cancelled it in flight."""
-    # permit.exceptions imports this module, through permit.utils.deprecation.
-    from permit.exceptions import PermitConnectionError  # noqa: PLC0415
-
     return PermitConnectionError(
         "A Permit sync client was closed as the interpreter exits, with this blocking call "
         "still waiting for its answer, so the call was cancelled. The server may or may not "
@@ -605,17 +588,14 @@ def async_to_sync(func: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, T]:
 
     @wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-        if _blocking_call_site.get() is not None:
+        if _in_blocking_call.get():
             # The coroutine itself, for the coroutine a blocking call drives to await.
             return func(*args, **kwargs)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
-        # Read in the caller's thread, while its frame is the one that called us.
-        caller = sys._getframe(0).f_back  # noqa: SLF001 - see run_coroutine_sync
-        call_site = _CallSite.from_frame(caller)
         background_loop = _background_loop_of(args[0]) if args else None
         coroutine = func(*args, **kwargs)
         if background_loop is None:
-            return _run_blocking(coroutine, call_site)
-        return background_loop.run(coroutine, call_site)
+            return _run_blocking(coroutine)
+        return background_loop.run(coroutine)
 
     setattr(wrapper, SYNC_WRAPPER_MARKER, True)
     return wrapper
@@ -626,12 +606,11 @@ def iscoroutine_func(
 ) -> TypeGuard[Callable[..., Awaitable[object]]]:
     """Whether calling `callable` produces an awaitable.
 
-    `inspect.iscoroutinefunction` on its own is not enough: a decorator may wrap
-    an `async def` in a plain function that returns the inner coroutine (pydantic 1's
-    `validate_arguments` does), so the chain of `functools.wraps`
-    targets and `functools.partial` objects has to be walked. The walk stops at
-    wrappers produced by `async_to_sync`, which consume the coroutine they wrap
-    and therefore are not async themselves.
+    `inspect.iscoroutinefunction` on its own is not enough: a decorator may wrap an `async def`
+    in a plain function that returns the inner coroutine, so the chain of `functools.wraps`
+    targets and `functools.partial` objects has to be walked. The walk stops at wrappers
+    produced by `async_to_sync`, which consume the coroutine they wrap and therefore are not
+    async themselves.
 
     Args:
         callable: The callable to inspect.

@@ -378,8 +378,8 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "permit.api.model_base.P
 # Where validated_call and parse_as wrap pydantic's validate_call and TypeAdapter.
 "permit/api/model_base.py" = ["TID251"]
 # __all__ lists the API models, which the package gets from `from permit.api.models import *`
-# and ruff cannot follow. tests/test_fix_permit_exception_deprecation.py checks that the
-# package serves every name in __all__.
+# and ruff cannot follow. tests/test_public_names.py checks that the package serves every name
+# in __all__.
 "permit/__init__.py" = ["F405"]
 # These are standalone CLI programs, not library code: writing the rendered
 # report to stdout IS their interface, so the "no print" rule does not apply.
@@ -471,7 +471,7 @@ warn_unused_ignores = false
 # methods blocking at runtime. mypy sees only the `async def` signatures, so every
 # call looks like it returns a coroutine.
 module = ["tests.test_fix_sync"]
-disable_error_code = ["comparison-overlap", "unused-coroutine"]
+disable_error_code = ["comparison-overlap"]
 
 # ty runs alongside mypy (PER-19237), as the ty hook in .pre-commit-config.yaml, with its
 # default rules. Both must pass.

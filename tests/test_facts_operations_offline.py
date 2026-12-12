@@ -1,15 +1,17 @@
 """Offline wire tests for the bulk and single-object facts methods of ``permit.api`` (PER-16177).
 
-They cover the bulk user, tenant and resource instance methods, the resource instance,
-relationship tuple and role assignment methods that write or read one object, the bulk
-relationship tuple and role assignment methods, ``tenants.list_tenant_users()`` and the user
-invite methods. Each is called through the async and the blocking client, each closed once
-the call returns, on both routings: with ``proxy_facts_via_pdp`` off, which sends the
-request to the API, and on, which sends it to the PDP's ``/facts`` route (the user invite
-methods send it to the API either way). The test checks the request it puts on the wire
-(method, path, query string, headers and JSON body), what the response parses into, and
-that the API's error response raises the matching ``PermitApiError``. The API and the PDP
-are each served by a local ``pytest_httpserver`` of their own and the API context is
+They cover the bulk user, tenant and resource instance methods, the user, tenant, resource
+instance, relationship tuple and role assignment methods that write or read one object, the
+bulk relationship tuple and role assignment methods, ``users.get_assigned_roles()``,
+``tenants.list()``, ``tenants.list_tenant_users()`` and the user invite methods. The user and
+tenant methods include those that replace the flat methods permit 4.0 removed (PER-20795),
+such as ``permit.api.get_user()``. Each is called through the async and the blocking client,
+each closed once the call returns, on both routings: with ``proxy_facts_via_pdp`` off, which
+sends the request to the API, and on, which sends it to the PDP's ``/facts`` route (the user
+invite methods send it to the API either way). The test checks the request it puts on the
+wire (method, path, query string, headers and JSON body), what the response parses into, and
+that the API's error response raises the matching ``PermitApiError``. The API and the PDP are
+each served by a local ``pytest_httpserver`` of their own and the API context is
 pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 """
 
@@ -34,7 +36,11 @@ from permit.api.models import (
     ResourceInstanceRead,
     RoleAssignmentRead,
     RoleAssignmentRemove,
+    TenantCreate,
+    TenantCreateBulkOperationResult,
     TenantDeleteBulkOperationResult,
+    TenantRead,
+    TenantUpdate,
     UserCreate,
     UserCreateBulkOperationResult,
     UserDeleteBulkOperationResult,
@@ -48,8 +54,10 @@ from tests.facts_methods import (
     ASSIGNMENT,
     INSTANCE,
     INSTANCE_ID,
+    NEW_TENANT,
     RESOURCE_INSTANCE,
     ROLE_ASSIGNMENT,
+    TENANT,
     TENANT_ID,
     TUPLE,
     TUPLE_IDENT,
@@ -108,6 +116,11 @@ INVALID_INVITE = ApiError(
     {"detail": [{"loc": ["body", "role_id"], "msg": "value is not a valid uuid", "type": "uuid"}]},
     PermitValidationError,
 )
+INVALID_EMAIL = ApiError(
+    422,
+    {"detail": [{"loc": ["body", "email"], "msg": "not a valid email", "type": "value_error"}]},
+    PermitValidationError,
+)
 
 
 class Case(NamedTuple):
@@ -117,7 +130,8 @@ class Case(NamedTuple):
     path on the API, and ``pdp_path`` its path on the PDP with ``proxy_facts_via_pdp`` on, or
     None for a method that sends it to the API either way. ``response`` is the JSON the
     server answers with, or None for an empty 204, and ``model`` is what the method returns,
-    or None when it returns nothing. ``error`` is the API error the error test answers with.
+    or what each item is when it returns a list, or None when it returns nothing. ``error`` is
+    the API error the error test answers with.
     """
 
     call: Call
@@ -134,9 +148,14 @@ class Case(NamedTuple):
 DEFAULT_PAGE = [("page", "1"), ("per_page", "100")]
 SECOND_PAGE = [("page", "2"), ("per_page", "10")]
 
+SYNCED_USER = {"key": "alice", "email": "alice@example.com"}
+# users.assign_role() and unassign_role() send the assignment's user in the path, not the body.
+USER_ROLE = {"role": "editor", "tenant": "default"}
 USERS_PAGE = {"data": [USER], "total_count": 1, "page_count": 1}
 NEW_USERS = [UserCreate(key="alice", email="alice@example.com"), {"key": "bob"}]
 NEW_USERS_SENT = [{"key": "alice", "email": "alice@example.com"}, {"key": "bob"}]
+NEW_TENANTS = [TenantCreate(key="acme", name="Acme"), {"key": "globex", "name": "Globex"}]
+NEW_TENANTS_SENT = [{"key": "acme", "name": "Acme"}, {"key": "globex", "name": "Globex"}]
 OTHER_ASSIGNMENT = {"user": "bob", "role": "viewer", "tenant": "default"}
 
 INVITE_ID = "6a1b2c3d-0000-4000-8000-000000000040"
@@ -166,6 +185,173 @@ APPROVAL = {"email": "bob@example.com", "key": "bob", "attributes": {"dept": "en
 INVITES = f"{FACTS}/user_invites"
 
 CASES = {
+    # users
+    "users.get": Case(
+        call=call("users.get", "alice"),
+        method="GET",
+        api_path=f"{FACTS}/users/alice",
+        pdp_path="/facts/users/alice",
+        query=[],
+        body=None,
+        response=USER,
+        model=UserRead,
+        error=NOT_FOUND,
+    ),
+    "users.sync": Case(
+        call=call("users.sync", SYNCED_USER),
+        method="PUT",
+        api_path=f"{FACTS}/users/alice",
+        pdp_path="/facts/users/alice",
+        query=[],
+        body=SYNCED_USER,
+        response=USER,
+        model=UserRead,
+        error=INVALID_EMAIL,
+    ),
+    "users.sync-model": Case(
+        call=call("users.sync", UserCreate(key="alice", email="alice@example.com", last_name=None)),
+        method="PUT",
+        api_path=f"{FACTS}/users/alice",
+        pdp_path="/facts/users/alice",
+        query=[],
+        body={**SYNCED_USER, "last_name": None},
+        response=USER,
+        model=UserRead,
+        error=INVALID_EMAIL,
+    ),
+    "users.delete": Case(
+        call=call("users.delete", "alice"),
+        method="DELETE",
+        api_path=f"{FACTS}/users/alice",
+        pdp_path="/facts/users/alice",
+        query=[],
+        body=None,
+        response=None,
+        model=None,
+        error=NOT_FOUND,
+    ),
+    "users.assign_role": Case(
+        call=call("users.assign_role", ASSIGNMENT),
+        method="POST",
+        api_path=f"{FACTS}/users/alice/roles",
+        pdp_path="/facts/users/alice/roles",
+        query=[],
+        body=USER_ROLE,
+        response=ROLE_ASSIGNMENT,
+        model=RoleAssignmentRead,
+        error=DUPLICATE,
+    ),
+    "users.unassign_role": Case(
+        call=call("users.unassign_role", RoleAssignmentRemove(**ASSIGNMENT)),
+        method="DELETE",
+        api_path=f"{FACTS}/users/alice/roles",
+        pdp_path="/facts/users/alice/roles",
+        query=[],
+        body=USER_ROLE,
+        response=None,
+        model=None,
+        error=NOT_FOUND,
+    ),
+    "users.get_assigned_roles": Case(
+        call=call("users.get_assigned_roles", "alice", tenant="default", page=2, per_page=10),
+        method="GET",
+        api_path=f"{FACTS}/role_assignments",
+        pdp_path="/facts/role_assignments",
+        query=[*SECOND_PAGE, ("tenant", "default"), ("user", "alice")],
+        body=None,
+        response=[ROLE_ASSIGNMENT],
+        model=RoleAssignmentRead,
+        error=FORBIDDEN,
+    ),
+    "users.get_assigned_roles-every-tenant": Case(
+        call=call("users.get_assigned_roles", "alice"),
+        method="GET",
+        api_path=f"{FACTS}/role_assignments",
+        pdp_path="/facts/role_assignments",
+        query=[*DEFAULT_PAGE, ("user", "alice")],
+        body=None,
+        response=[ROLE_ASSIGNMENT],
+        model=RoleAssignmentRead,
+        error=FORBIDDEN,
+    ),
+    # tenants
+    "tenants.list": Case(
+        call=call("tenants.list", page=2, per_page=10),
+        method="GET",
+        api_path=f"{FACTS}/tenants",
+        pdp_path="/facts/tenants",
+        query=SECOND_PAGE,
+        body=None,
+        response=[TENANT],
+        model=TenantRead,
+        error=FORBIDDEN,
+    ),
+    "tenants.get": Case(
+        call=call("tenants.get", "acme"),
+        method="GET",
+        api_path=f"{FACTS}/tenants/acme",
+        pdp_path="/facts/tenants/acme",
+        query=[],
+        body=None,
+        response=TENANT,
+        model=TenantRead,
+        error=NOT_FOUND,
+    ),
+    "tenants.create": Case(
+        call=call("tenants.create", NEW_TENANT),
+        method="POST",
+        api_path=f"{FACTS}/tenants",
+        pdp_path="/facts/tenants",
+        query=[],
+        body=NEW_TENANT,
+        response=TENANT,
+        model=TenantRead,
+        error=DUPLICATE,
+    ),
+    "tenants.create-model": Case(
+        call=call("tenants.create", TenantCreate(key="acme", name="Acme", description=None)),
+        method="POST",
+        api_path=f"{FACTS}/tenants",
+        pdp_path="/facts/tenants",
+        query=[],
+        body={**NEW_TENANT, "description": None},
+        response=TENANT,
+        model=TenantRead,
+        error=DUPLICATE,
+    ),
+    "tenants.update": Case(
+        call=call("tenants.update", "acme", {"name": "Acme Inc"}),
+        method="PATCH",
+        api_path=f"{FACTS}/tenants/acme",
+        pdp_path="/facts/tenants/acme",
+        query=[],
+        body={"name": "Acme Inc"},
+        response=TENANT,
+        model=TenantRead,
+        error=NOT_FOUND,
+    ),
+    "tenants.update-model": Case(
+        call=call("tenants.update", "acme", TenantUpdate(description=None)),
+        method="PATCH",
+        api_path=f"{FACTS}/tenants/acme",
+        pdp_path="/facts/tenants/acme",
+        query=[],
+        body={"description": None},
+        response=TENANT,
+        model=TenantRead,
+        error=NOT_FOUND,
+    ),
+    "tenants.delete": Case(
+        call=call("tenants.delete", "acme"),
+        method="DELETE",
+        api_path=f"{FACTS}/tenants/acme",
+        pdp_path="/facts/tenants/acme",
+        query=[],
+        body=None,
+        response=None,
+        model=None,
+        error=NOT_FOUND,
+    ),
     # bulk users and tenants
     "users.bulk_create": Case(
         call=call("users.bulk_create", NEW_USERS),
@@ -198,6 +384,17 @@ CASES = {
         body={"idents": ["alice", USER_ID]},
         response={},
         model=UserDeleteBulkOperationResult,
+        error=INVALID,
+    ),
+    "tenants.bulk_create": Case(
+        call=call("tenants.bulk_create", NEW_TENANTS),
+        method="POST",
+        api_path=f"{FACTS}/bulk/tenants",
+        pdp_path="/facts/bulk/tenants",
+        query=[],
+        body={"operations": NEW_TENANTS_SENT},
+        response={},
+        model=TenantCreateBulkOperationResult,
         error=INVALID,
     ),
     "tenants.bulk_delete": Case(
@@ -509,12 +706,6 @@ CASES = {
 }
 
 
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
 def make_config(api: HTTPServer, pdp: HTTPServer, routing: Routing) -> PermitConfig:
     """An offline config for the API on ``api`` and the PDP on ``pdp``, routed by ``routing``."""
     offline = offline_config(api.url_for("").rstrip("/"))
@@ -580,6 +771,10 @@ def test_request_and_response(
     assert other.log == []
     if case.model is None:
         assert result is None
+    elif isinstance(case.response, list):
+        assert type(result) is list
+        assert [type(item) for item in result] == [case.model] * len(case.response)
+        assert result == [case.model.model_validate(item) for item in case.response]
     else:
         assert type(result) is case.model
         assert result == case.model.model_validate(case.response)

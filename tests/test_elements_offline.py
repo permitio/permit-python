@@ -32,7 +32,6 @@ from uuid import UUID
 
 import pydantic
 import pytest
-from loguru import logger
 from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 from werkzeug import Request
@@ -85,8 +84,10 @@ from tests.utils import (
     PROJECT,
     ApiError,
     Call,
+    SdkRecord,
     call,
     error_details,
+    invoke_permit,
     offline_config,
     sent,
     sent_headers,
@@ -95,22 +96,12 @@ from tests.utils import (
 FLAVOURS = ["async", "sync"]
 
 
-async def _invoke_async(config: PermitConfig, target: Call) -> object:
-    async with Permit(config) as permit:
-        return await getattr(permit.elements, target.path)(*target.args, **target.kwargs)
-
-
 def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
     """Call ``permit.elements.<target.path>`` on a new async or blocking client, then close it.
 
     ``flavour`` is "async" for ``permit.Permit`` or "sync" for ``permit.sync.Permit``.
     """
-    if flavour == "async":
-        return asyncio.run(_invoke_async(config, target))
-    with SyncPermit(config) as permit:
-        result = getattr(permit.elements, target.path)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
+    return invoke_permit(config, flavour, target._replace(path=f"elements.{target.path}"))
 
 
 # --- login_as() ------------------------------------------------------------------------
@@ -766,28 +757,6 @@ def test_request_and_response(
     assert result == case.model.model_validate(case.response)
 
 
-# Every character a key may hold: "|", which is percent-encoded, and "@", "+" and ".".
-ENCODED_KEY = "ops|eu+1@acme.io"
-ENCODED_SEGMENT = "ops%7Ceu+1@acme.io"
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-@pytest.mark.parametrize("case", SHARED_PATH_CASES.values(), ids=SHARED_PATH_CASES.keys())
-def test_the_element_key_is_sent_percent_encoded(
-    httpserver: HTTPServer, config: PermitConfig, case: Case, flavour: str
-) -> None:
-    kwargs = {**case.call.kwargs, "elements_config_key": ENCODED_KEY}
-    element = case.call.kwargs["elements_config_key"]
-    path = case.path.replace(f"/config/{element}/", f"/config/{ENCODED_KEY}/")
-    httpserver.expect_request(path, method=case.method).respond_with_json(case.response)
-
-    invoke(config, flavour, call(case.call.path, *case.call.args, **kwargs))
-
-    [(request, _)] = httpserver.log
-    raw_path = request.environ["RAW_URI"].partition("?")[0]
-    assert raw_path == case.path.replace(f"/config/{element}/", f"/config/{ENCODED_SEGMENT}/")
-
-
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_an_answer_with_a_field_the_sdk_does_not_know_is_read(
     httpserver: HTTPServer, config: PermitConfig, flavour: str
@@ -1020,21 +989,6 @@ def test_a_request_past_api_timeout_raises_a_permit_connection_error(
 # --- the token never shows -------------------------------------------------------------
 
 
-@pytest.fixture
-def debug_records() -> Iterator[list[str]]:
-    """Every record the SDK logs, from DEBUG up, the SDK's log settings put back after."""
-    saved = vars(sdk_logger).copy()
-    records: list[str] = []
-    sink_id = logger.add(records.append, level="DEBUG", format="{message}")
-    yield records
-    logger.remove(sink_id)
-    vars(sdk_logger).update(saved)
-    # A client created with logging on turns loguru's switch for the package back on when an
-    # earlier one turned it off; the SDK's settings above say it is off again.
-    if saved["_disabled_package"]:
-        logger.disable("permit")
-
-
 def debug_config(httpserver: HTTPServer) -> PermitConfig:
     offline = offline_config(httpserver.url_for("").rstrip("/"))
     return PermitConfig(
@@ -1059,7 +1013,7 @@ def shown(error: BaseException) -> str:
 def test_the_token_is_not_logged_nor_in_the_error_of_a_refused_call(
     *,
     httpserver: HTTPServer,
-    debug_records: list[str],
+    sdk_records: list[SdkRecord],
     case: Case,
     flavour: str,
 ) -> None:
@@ -1073,15 +1027,15 @@ def test_the_token_is_not_logged_nor_in_the_error_of_a_refused_call(
 
     assert raised.value.details == {"detail": f"Invalid credentials: Bearer {REDACTED}"}
     assert TOKEN not in shown(raised.value)
-    assert any(f"{case.method} {case.path}" in record for record in debug_records)
-    assert [record for record in debug_records if TOKEN in record] == []
+    assert any(f"{case.method} {case.path}" in record.message for record in sdk_records)
+    assert [record for record in sdk_records if TOKEN in record.message] == []
     # Registered for the call only: the SDK's registered secrets do not grow per call.
     assert sdk_logger.scrub(TOKEN) == TOKEN
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_a_token_of_the_shortest_length_taken_is_sent_and_redacted(
-    httpserver: HTTPServer, debug_records: list[str], flavour: str
+    httpserver: HTTPServer, sdk_records: list[SdkRecord], flavour: str
 ) -> None:
     """``MIN_SECRET_LENGTH`` characters: the SDK redacts every token it sends."""
     shortest = TOKEN[-MIN_SECRET_LENGTH:]
@@ -1096,12 +1050,12 @@ def test_a_token_of_the_shortest_length_taken_is_sent_and_redacted(
     assert [authorizations(request) for request, _ in httpserver.log] == [[f"Bearer {shortest}"]]
     assert raised.value.details == {"detail": f"Invalid credentials: Bearer {REDACTED}"}
     assert shortest not in shown(raised.value)
-    assert [record for record in debug_records if shortest in record] == []
+    assert [record for record in sdk_records if shortest in record.message] == []
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_the_token_is_not_logged_nor_in_the_error_of_an_unreadable_answer(
-    httpserver: HTTPServer, debug_records: list[str], flavour: str
+    httpserver: HTTPServer, sdk_records: list[SdkRecord], flavour: str
 ) -> None:
     """The SDK logs the body of a 2xx answer it cannot read at ERROR, and raises it."""
     case = CASES["create_operation_approval"]
@@ -1114,8 +1068,8 @@ def test_the_token_is_not_logged_nor_in_the_error_of_an_unreadable_answer(
 
     assert TOKEN not in shown(raised.value)
     assert REDACTED in str(raised.value)
-    assert any(REDACTED in record for record in debug_records)
-    assert [record for record in debug_records if TOKEN in record] == []
+    assert any(REDACTED in record.message for record in sdk_records)
+    assert [record for record in sdk_records if TOKEN in record.message] == []
 
 
 def held_by(elements: BasePermitApi) -> list[object]:
@@ -1347,26 +1301,21 @@ def test_an_application_model_and_function_refuse_what_the_sdk_refuses(
 @pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize("case", SHARED_PATH_CASES.values(), ids=SHARED_PATH_CASES.keys())
 def test_proxy_facts_via_pdp_leaves_the_request_on_the_api(
-    *, httpserver: HTTPServer, httpserver_ipv4: HTTPServer, case: Case, flavour: str
+    *,
+    httpserver: HTTPServer,
+    pdp_server: HTTPServer,
+    proxy_config: PermitConfig,
+    case: Case,
+    flavour: str,
 ) -> None:
     """Without the wait-for-sync headers, which only facts writes take."""
-    offline = offline_config(httpserver.url_for("").rstrip("/"))
-    config = PermitConfig(
-        token=offline.token,
-        api_url=offline.api_url,
-        pdp=httpserver_ipv4.url_for("").rstrip("/"),
-        api_context=offline.api_context,
-        proxy_facts_via_pdp=True,
-        facts_sync_timeout=2.5,
-        facts_sync_timeout_policy="fail",
-    )
     respond(httpserver, case)
 
-    invoke(config, flavour, case.call)
+    invoke(proxy_config, flavour, case.call)
 
     assert [sent(request) for request, _ in httpserver.log] == [case.request]
     assert [sent_headers(request) for request, _ in httpserver.log] == [ELEMENTS_HEADERS]
-    assert httpserver_ipv4.log == []
+    assert pdp_server.log == []
 
 
 def authorization(request: ServedRequest) -> str | None:

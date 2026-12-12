@@ -630,23 +630,25 @@ Regenerating overwrites those edits, so they have to be re-applied by hand.
 
 2. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
    whose reason says "by hand", the block of old class names at the end of the file when there
-   is one (step 4), and the `_missing_` method of `ErrorCode`, which makes a code the API adds
-   later parse instead of failing the error body. The schema drift check sees neither the
-   block nor the method, but `tests/test_fix_permit_exception_deprecation.py` fails while
-   `__all__` lists a name the models no longer define, and
-   `tests/test_regenerated_models_offline.py` fails without the method.
+   is one (step 4), the `_missing_` method of `ErrorCode`, which makes a code the API adds
+   later parse instead of failing the error body, and `PermitBaseModel` as the first base of
+   `EmailConfigurationCreate` and `EmailConfigurationRead`, without which their validation
+   errors show the refused value, an SMTP password or a Mailgun API key. The schema drift
+   check sees none of the three, but `tests/test_public_names.py` fails while `__all__` lists
+   a name the models no longer define, `tests/test_regenerated_models_offline.py` fails
+   without the method, and `tests/test_validation_errors_hide_input_offline.py` fails without
+   the base.
 
 3. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
    in `pyproject.toml` and keeps the generator's formatting, so the diff shows only API changes.
 
 4. Add each new model to `__all__` in `permit/__init__.py`: `from permit import *` binds only
    the names `__all__` lists, and type checkers treat only those as exported.
-   `tests/test_fix_permit_exception_deprecation.py` fails until the list matches. A name the
-   models import for their own use, such as one from `typing`, goes in that test's
-   `NOT_EXPORTED` instead. Keep every name a release exported until the next major: when the
-   schema renames a class, add the old name to the block at the end of the file as an alias of
-   the new class; when it drops one, keep the class by hand with an allowlist entry. Add
-   either to the README's Deprecations list.
+   `tests/test_public_names.py` fails until the list matches. A name the models import for
+   their own use, such as one from `typing`, goes in that test's `NOT_EXPORTED` instead. Keep
+   every name a release exported until the next major: when the schema renames a class, add the
+   old name to the block at the end of the file as an alias of the new class; when it drops one,
+   keep the class by hand with an allowlist entry. Add either to the README's Deprecations list.
 
 5. Run the schema drift check, the offline tests and `uv run prek run --all-files`.
 
@@ -868,8 +870,7 @@ makes the build log a warning, so `tests/test_docs_griffe_extension.py` checks e
 docstring, the stub's and the models' included, and names each one it finds.
 
 `scripts/docs_griffe_extension.py` makes the pages show what a type checker sees: the blocking
-classes come from `permit/_sync_types.pyi`, a method decorated as deprecated gets a
-`deprecated` label and its decorator's message, a `@contextmanager` method returns an
+classes come from `permit/_sync_types.pyi`, a `@contextmanager` method returns an
 `AbstractContextManager` of what it yields, and a pydantic field's `Field(description=...)`
 becomes its docstring, with each placeholder the API spec writes in it put in backticks.
 `tests/test_docs_griffe_extension.py`, part of the offline suite, checks it.

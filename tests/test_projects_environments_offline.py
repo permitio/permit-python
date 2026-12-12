@@ -661,10 +661,10 @@ def test_a_wait_that_is_negative_or_not_finite_is_refused_before_sending(
     ids=["copy_async", "get_copy_result"],
 )
 def test_a_copy_task_call_goes_to_the_api_even_with_proxy_facts_via_pdp(
-    httpserver: HTTPServer, httpserver_ipv4: HTTPServer, target: Call, flavour: str
+    httpserver: HTTPServer, pdp_server: HTTPServer, target: Call, flavour: str
 ) -> None:
     config = project_config(httpserver.url_for("").rstrip("/"))
-    config.pdp = httpserver_ipv4.url_for("").rstrip("/")
+    config.pdp = pdp_server.url_for("").rstrip("/")
     config.proxy_facts_via_pdp = True
     httpserver.expect_request(COPY_TASK, method="POST").respond_with_json(TASK_PROCESSING)
     httpserver.expect_request(COPY_RESULT, method="GET").respond_with_json(TASK_PROCESSING)
@@ -673,4 +673,4 @@ def test_a_copy_task_call_goes_to_the_api_even_with_proxy_facts_via_pdp(
 
     assert len(httpserver.log) == 1
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
-    assert httpserver_ipv4.log == []
+    assert pdp_server.log == []

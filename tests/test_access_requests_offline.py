@@ -50,7 +50,6 @@ from tests.utils import (
     call,
     error_details,
     invoke,
-    offline_config,
     sent,
     sent_headers,
 )
@@ -599,27 +598,6 @@ def test_an_invalid_argument_is_rejected_before_sending(
 
 
 # --- proxy_facts_via_pdp ---------------------------------------------------------------
-
-
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
-@pytest.fixture
-def proxy_config(httpserver: HTTPServer, pdp_server: HTTPServer) -> PermitConfig:
-    """The offline config with ``proxy_facts_via_pdp`` on and the PDP on ``pdp_server``."""
-    offline = offline_config(httpserver.url_for("").rstrip("/"))
-    return PermitConfig(
-        token=offline.token,
-        api_url=offline.api_url,
-        pdp=pdp_server.url_for("").rstrip("/"),
-        api_context=offline.api_context,
-        proxy_facts_via_pdp=True,
-        facts_sync_timeout=2.5,
-        facts_sync_timeout_policy="fail",
-    )
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
