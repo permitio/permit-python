@@ -60,9 +60,6 @@ from permit.api.models import (
     UserInviteStatus,
 )
 from permit.enforcement.enforcer import CheckQuery
-
-# Deprecated: permit 4.0 removes PermitException (see mistakes_stay_errors).
-from permit.exceptions import PermitException  # type: ignore[deprecated]
 from permit.pdp_api.models import RoleAssignment
 from permit.sync import Permit as SyncPermit
 
@@ -549,13 +546,6 @@ async def mistakes_stay_errors() -> None:
         pass
     async with sync_permit:  # type: ignore[misc]
         pass
-    # PermitException still catches connection errors, but importing it stays an error.
-    try:
-        await permit.check("user", "read", "document")
-    except PermitException as error:
-        assert_type(error, PermitException)
-    # The package re-exports it for type checkers, so reading it there is deprecated too.
-    _ = permit_package.PermitException  # type: ignore[deprecated]
-    # A name the modules lack stays an error: type checkers do not see their __getattr__.
-    _ = permit_package.PermitExceptions  # type: ignore[attr-defined]
-    _ = permit_package.exceptions.PermitExceptions  # type: ignore[attr-defined]
+    # permit 4.0 removed PermitException: catch PermitConnectionError (PermitError catches more).
+    _ = permit_package.PermitException  # type: ignore[attr-defined]
+    _ = permit_package.exceptions.PermitException  # type: ignore[attr-defined]

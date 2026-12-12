@@ -12,11 +12,10 @@ This extension makes the site show what a type checker sees:
   the full path of the name: ``permit.pdp_api.pdp_api_client`` and
   ``permit.api.sync_api_client`` both have a ``SyncRoleAssignmentsApi``, bound to different
   stub classes.
-- Deprecations. A function or class decorated with ``permit.utils.deprecation.deprecated``
-  or a PEP 702 ``deprecated`` gets the ``deprecated`` label, and its docstring ends with the
-  decorator's message, which names the replacement and the release that removes it. The
-  stub has no decorators, so each stub method takes the deprecation of the async method it
-  is generated from.
+- Deprecations. A function decorated with ``permit.utils.deprecation.deprecated`` gets the
+  ``deprecated`` label, and its docstring ends with the decorator's message, which names the
+  replacement and the release that removes it. The stub has no decorators, so each stub
+  method takes the deprecation of the async method it is generated from.
 - Context managers. A generator function decorated with ``contextlib.contextmanager``, such
   as ``Permit.wait_for_sync()``, is annotated with the generator it is written as, but calling
   it returns a context manager: a type checker sees ``contextlib._GeneratorContextManager``.
@@ -40,13 +39,7 @@ from typing import Any
 
 import griffe
 
-_DEPRECATION_DECORATORS = frozenset(
-    {
-        "permit.utils.deprecation.deprecated",
-        "typing_extensions.deprecated",
-        "warnings.deprecated",
-    }
-)
+_DEPRECATION_DECORATORS = frozenset({"permit.utils.deprecation.deprecated"})
 _PYDANTIC_FIELDS = frozenset({"pydantic.Field", "pydantic.v1.Field"})
 _CONTEXT_MANAGER_DECORATORS = frozenset({"contextlib.contextmanager"})
 # A code span, or what Python-Markdown passes through as an HTML tag: `<`, a letter, and no
@@ -103,7 +96,7 @@ def _mark_deprecated(
     """Label ``obj`` deprecated and end its docstring with ``message``, as a warning box.
 
     Args:
-        obj: The deprecated function or class.
+        obj: The deprecated function.
         message: The deprecation message.
         parser: The docstring parser for a docstring this creates, the one the loader uses:
             it is what turns the warning section into a box.
@@ -249,17 +242,6 @@ class PermitDocs(griffe.Extension):
         ):
             _show_as_context_manager(func)
 
-    def on_class_instance(
-        self,
-        *,
-        node: ast.AST | griffe.ObjectNode,
-        cls: griffe.Class,
-        agent: griffe.Visitor | griffe.Inspector,
-        **kwargs: Any,
-    ) -> None:
-        """Label a class its decorator marks as deprecated."""
-        self._read_deprecation(node, cls, agent)
-
     def on_module_members(self, *, mod: griffe.Module, **kwargs: Any) -> None:
         """Put back what the ``if TYPE_CHECKING:`` branch binds where the runtime rebinds it.
 
@@ -294,10 +276,10 @@ class PermitDocs(griffe.Extension):
     @staticmethod
     def _read_deprecation(
         node: ast.AST | griffe.ObjectNode,
-        obj: griffe.Function | griffe.Class,
+        obj: griffe.Function,
         agent: griffe.Visitor | griffe.Inspector,
     ) -> None:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             return
         for decorator, decorator_node in zip(obj.decorators, node.decorator_list, strict=True):
             if (

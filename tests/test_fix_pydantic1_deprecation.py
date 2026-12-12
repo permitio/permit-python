@@ -110,9 +110,7 @@ def test_the_pydantic_version_permit_checks_is_not_a_public_name() -> None:
     what ``from permit import *`` exports.
     """
     exported: dict[str, object] = {}
-    # The star import also binds the deprecated PermitException, which warns.
-    with pytest.warns(DeprecationWarning, match="PermitException is deprecated"):
-        exec("from permit import *", exported)  # noqa: S102 - the star import is the subject
+    exec("from permit import *", exported)  # noqa: S102 - the star import is the subject
 
     assert "PYDANTIC_VERSION" not in exported, "from permit import * exports PYDANTIC_VERSION"
     assert not hasattr(permit, "PYDANTIC_VERSION")

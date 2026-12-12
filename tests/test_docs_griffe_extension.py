@@ -225,7 +225,6 @@ def test_a_context_manager_it_cannot_read_fails_the_load() -> None:
     [
         ("api.tenants.TenantsApi.add_user", "use permit.api.tenants.create_user() instead."),
         ("api.sync_api_client.SyncTenantsApi.add_user", "use permit.api.tenants.create_user()"),
-        ("exceptions.PermitException", "catch PermitConnectionError instead"),
     ],
 )
 def test_deprecations_are_labelled_with_their_message(
