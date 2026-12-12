@@ -67,7 +67,6 @@ nav:
           - User attributes: reference/api/user-attributes.md
           - User invites: reference/api/user-invites.md
           - Users: reference/api/users.md
-          - Deprecated methods: reference/api/deprecated.md
       - PDP API (permit.pdp_api): reference/pdp-api.md
       - Elements (permit.elements): reference/elements.md
       - Models: reference/models.md

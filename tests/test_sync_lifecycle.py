@@ -1146,20 +1146,6 @@ def test_concurrent_calls_each_warn_at_their_own_line(probe: Probe) -> None:
     )
 
 
-def test_a_deprecated_method_of_the_client_warns_at_the_caller(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_oneshot_request(f"{FACTS}/users/u").respond_with_json(user_payload("u"))
-    with SyncPermit(config) as client, warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        line = sys._getframe().f_lineno + 1
-        client.api.get_user("u")
-
-    assert [(w.category, w.filename, w.lineno) for w in caught] == [
-        (DeprecationWarning, __file__, line)
-    ]
-
-
 # --- connection reuse ------------------------------------------------------------------
 
 

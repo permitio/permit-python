@@ -17,22 +17,19 @@ import types
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
-from uuid import uuid4
 
 import pytest
 from pytest_httpserver import HTTPServer
 
 import permit
-from permit.api.sync_api_client import SyncPermitApiClient, SyncUsersApi
+from permit.api.sync_api_client import SyncUsersApi
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import SyncEnforcer
 from permit.sync import Permit as SyncPermit
 from permit.utils.deprecation import deprecated
 from permit.utils.sync import SYNC_WRAPPER_MARKER, SyncClass, run_coroutine_sync
-from tests.utils import FACTS, SCHEMA
 
 
 def sync_wrapper_depth(func: Callable[..., object]) -> int:
@@ -46,20 +43,6 @@ def sync_wrapper_depth(func: Callable[..., object]) -> int:
             depth += 1
         candidate = getattr(candidate, "__wrapped__", None)
     return depth
-
-
-def user_payload(key: str) -> dict[str, Any]:
-    now = datetime.now(UTC).isoformat()
-    return {
-        "key": key,
-        "id": str(uuid4()),
-        "organization_id": str(uuid4()),
-        "project_id": str(uuid4()),
-        "environment_id": str(uuid4()),
-        "created_at": now,
-        "updated_at": now,
-        "email": f"{key}@example.com",
-    }
 
 
 # --- the metaclass itself -------------------------------------------------
@@ -126,53 +109,9 @@ def test_method_wrapped_by_a_plain_decorator_is_still_converted() -> None:
 
 
 def test_real_sdk_classes_are_wrapped_exactly_once() -> None:
-    assert sync_wrapper_depth(SyncPermitApiClient.get_user) == 1
     assert sync_wrapper_depth(SyncUsersApi.get) == 1
     assert sync_wrapper_depth(SyncEnforcer.check) == 1
     assert sync_wrapper_depth(SyncEnforcer.filter_objects) == 1
-
-
-def test_every_public_method_of_the_api_client_is_synchronous() -> None:
-    for name in dir(SyncPermitApiClient):
-        if name.startswith("_"):
-            continue
-        attr = getattr(SyncPermitApiClient, name)
-        if not callable(attr) or inspect.isclass(attr):
-            continue
-        assert not inspect.iscoroutinefunction(attr), f"{name} is still a coroutine function"
-        assert sync_wrapper_depth(attr) == 1, f"{name} is wrapped {sync_wrapper_depth(attr)} times"
-
-
-# --- the deprecated facade ------------------------------------------------
-
-
-def test_deprecated_facade_get_user_issues_a_request(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    payload = user_payload("user-1")
-    httpserver.expect_oneshot_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        payload
-    )
-
-    client = SyncPermitApiClient(config)
-    with pytest.warns(DeprecationWarning, match=r"permit\.api\.users\.get\(\)"):
-        user = client.get_user("user-1")
-
-    assert user.key == "user-1"
-    httpserver.check_assertions()
-
-
-def test_deprecated_facade_list_roles_issues_a_request(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_oneshot_request(f"{SCHEMA}/roles", method="GET").respond_with_json([])
-
-    client = SyncPermitApiClient(config)
-    with pytest.warns(DeprecationWarning, match=r"permit\.api\.roles\.list\(\)"):
-        roles = client.list_roles()
-
-    assert roles == []
-    httpserver.check_assertions()
 
 
 # --- warnings from a blocking call's coroutine ------------------------------
@@ -188,23 +127,22 @@ def first_line_of(func: Callable[..., object]) -> tuple[str, int]:
     return func.__code__.co_filename, func.__code__.co_firstlineno + 1
 
 
-def test_deprecated_facade_warns_at_a_call_made_inside_a_running_event_loop(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
+def test_a_deprecated_method_warns_at_a_call_made_inside_a_running_event_loop() -> None:
     """With a loop already running, the call's coroutine runs in a worker thread of its own."""
-    httpserver.expect_oneshot_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        user_payload("user-1")
-    )
-    client = SyncPermitApiClient(config)
 
+    class Api(metaclass=SyncClass):
+        @deprecated("old_fetch() is deprecated")
+        async def old_fetch(self) -> None:
+            pass
+
+    # SyncClass makes old_fetch() blocking; type checkers see the async def it converts.
     async def main() -> None:
-        client.get_user("user-1")
+        Api().old_fetch()  # ty: ignore[unused-awaitable]
 
-    with pytest.warns(DeprecationWarning, match=r"permit\.api\.get_user\(\)") as caught:
+    with pytest.warns(DeprecationWarning, match=r"old_fetch\(\) is deprecated") as caught:
         asyncio.run(main())
 
     assert deprecation_sites(caught.list) == [first_line_of(main)]
-    httpserver.check_assertions()
 
 
 def test_concurrent_blocking_calls_each_warn_at_their_own_call() -> None:

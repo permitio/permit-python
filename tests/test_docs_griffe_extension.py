@@ -223,8 +223,6 @@ def test_a_context_manager_it_cannot_read_fails_the_load() -> None:
 @pytest.mark.parametrize(
     ("path", "replacement"),
     [
-        ("api.deprecated.DeprecatedApi.get_user", "use permit.api.users.get() instead."),
-        ("api.sync_api_client.SyncDeprecatedApi.get_user", "use permit.api.users.get() instead."),
         ("api.tenants.TenantsApi.add_user", "use permit.api.tenants.create_user() instead."),
         ("api.sync_api_client.SyncTenantsApi.add_user", "use permit.api.tenants.create_user()"),
         ("exceptions.PermitException", "catch PermitConnectionError instead"),

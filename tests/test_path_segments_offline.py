@@ -52,7 +52,7 @@ from permit.utils.sdk_logger import MIN_SECRET_LENGTH
 from tests.keepalive_server import KeepAliveServer
 from tests.utils import ENVIRONMENT, FACTS, NOT_FOUND, ORG, PROJECT
 
-# The 3.0 facade methods of permit.api, such as get_user(), warn that they are deprecated.
+# permit.api.tenants.add_user() warns that it is deprecated.
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
 FLAVOURS = ["async", "sync"]
@@ -91,16 +91,11 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "action_groups.get_by_key": ("resource_key", "group_key"),
     "action_groups.list": ("resource_key",),
     "action_groups.update": ("resource_key", "group_key"),
-    "assign_role": ("user_key",),
     "condition_sets.delete": ("condition_set_key",),
     "condition_sets.get": ("condition_set_key",),
     "condition_sets.get_by_id": ("condition_set_id",),
     "condition_sets.get_by_key": ("condition_set_key",),
     "condition_sets.update": ("condition_set_key",),
-    "delete_resource": ("resource_key",),
-    "delete_role": ("role_key",),
-    "delete_tenant": ("tenant_key",),
-    "delete_user": ("user_key",),
     "elements.approve_access_request": ("access_request_id", "elements_config_key"),
     "elements.approve_operation_approval": ("operation_approval_id", "elements_config_key"),
     "elements.cancel_access_request": ("access_request_id", "elements_config_key"),
@@ -130,10 +125,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "environments.get_stats": ("project_key", "environment_key"),
     "environments.list": ("project_key",),
     "environments.update": ("project_key", "environment_key"),
-    "get_resource": ("resource_key",),
-    "get_role": ("role_key",),
-    "get_tenant": ("tenant_key",),
-    "get_user": ("user_key",),
     "groups.assign_group": ("group_instance_key",),
     "groups.assign_role": ("group_instance_key",),
     "groups.assign_user": ("group_instance_key", "user_key"),
@@ -198,7 +189,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "roles.get_by_key": ("role_key",),
     "roles.remove_permissions": ("role_key",),
     "roles.update": ("role_key",),
-    "sync_user": ("user.key",),
     "tenants.add_user": ("tenant_key",),
     "tenants.create_user": ("tenant_key",),
     "tenants.delete": ("tenant_key",),
@@ -208,10 +198,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "tenants.get_by_key": ("tenant_key",),
     "tenants.list_tenant_users": ("tenant_key",),
     "tenants.update": ("tenant_key",),
-    "unassign_role": ("user_key",),
-    "update_resource": ("resource_key",),
-    "update_role": ("role_key",),
-    "update_tenant": ("tenant_key",),
     "user_attributes.delete": ("attribute_key",),
     "user_attributes.get": ("attribute_key",),
     "user_attributes.update": ("attribute_key",),
@@ -231,20 +217,14 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
 
 # The methods of PATH_ARGUMENTS that send their requests to the PDP's facts proxy, at
 # "/facts/...", when proxy_facts_via_pdp is on: those of users, tenants and
-# resource_instances, and the deprecated methods that call them.
+# resource_instances.
 FACTS_PROXY_METHODS = frozenset(
     {
-        "assign_role",
-        "delete_tenant",
-        "delete_user",
-        "get_tenant",
-        "get_user",
         "resource_instances.delete",
         "resource_instances.get",
         "resource_instances.get_by_id",
         "resource_instances.get_by_key",
         "resource_instances.update",
-        "sync_user",
         "tenants.delete",
         "tenants.delete_tenant_user",
         "tenants.get",
@@ -252,8 +232,6 @@ FACTS_PROXY_METHODS = frozenset(
         "tenants.get_by_key",
         "tenants.list_tenant_users",
         "tenants.update",
-        "unassign_role",
-        "update_tenant",
         "users.assign_role",
         "users.delete",
         "users.get",

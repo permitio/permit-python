@@ -34,7 +34,6 @@ The async client needs nothing: Griffe labels every coroutine function ``async``
 from __future__ import annotations
 
 import ast
-import importlib
 import inspect
 import re
 from typing import Any
@@ -77,37 +76,25 @@ def _in_type_checking_branch(node: ast.AST) -> bool:
 
 
 def _evaluate_message(argument: ast.expr, module_path: str) -> str:
-    """Evaluate a deprecation decorator's message argument.
+    """Read a deprecation decorator's message argument.
 
     Args:
-        argument: The argument: a string literal, or a call with literal arguments to a
-            function of the decorated object's module.
-        module_path: The path of that module, imported to call the function.
+        argument: The argument: a string literal.
+        module_path: The path of the decorated object's module, named in the error.
 
     Returns:
         The message.
 
     Raises:
-        ValueError: If the argument has another shape, or does not evaluate to a string.
+        ValueError: If the argument is not a string literal.
     """
-    message: object = None
-    if isinstance(argument, ast.Constant):
-        message = argument.value
-    elif (
-        isinstance(argument, ast.Call)
-        and isinstance(argument.func, ast.Name)
-        and not argument.keywords
-    ):
-        function = getattr(importlib.import_module(module_path), argument.func.id)
-        message = function(*(ast.literal_eval(arg) for arg in argument.args))
-    if not isinstance(message, str):
-        msg = (
-            f"Cannot read the deprecation message {ast.unparse(argument)!r} in {module_path}: "
-            "pass a string literal, or a call with literal arguments to a function of the "
-            "same module, or teach scripts/docs_griffe_extension.py the new form."
-        )
-        raise ValueError(msg)  # noqa: TRY004 - a wrong value in the source, not a wrong type
-    return message
+    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+        return argument.value
+    msg = (
+        f"Cannot read the deprecation message {ast.unparse(argument)!r} in {module_path}: "
+        "pass a string literal, or teach scripts/docs_griffe_extension.py the new form."
+    )
+    raise ValueError(msg)
 
 
 def _mark_deprecated(

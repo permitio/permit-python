@@ -305,10 +305,6 @@ async def async_client() -> None:
     ]
     await permit.api.role_assignments.bulk_assign(assignments)
 
-    # The deprecated facade keeps the signatures of the methods it wraps.
-    assert_type(await permit.api.get_user("u"), UserRead)
-    assert_type(await permit.api.create_tenant({"key": "t4", "name": "T4"}), TenantRead)
-
     # Results are pydantic v1 models under either pydantic major.
     fetched = await permit.api.users.get("u")
     assert_type(fetched.dict(), dict[str, Any])
@@ -329,7 +325,6 @@ def dict_parameters(query: CheckQuery) -> None:
     assert_type(query["resource"], dict[str, Any] | str)
     assert_type(parameter_type(permit.api.users.sync), UserCreate | dict[str, Any])
     assert_type(parameter_type(sync_permit.api.users.sync), UserCreate | dict[str, Any])
-    assert_type(parameter_type(sync_permit.api.create_tenant), TenantCreate | dict[str, Any])
     assert_type(parameter_type(sync_permit.api.groups.create), GroupCreate | dict[str, Any])
     assert_type(
         parameter_type(sync_permit.api.user_attributes.create),
@@ -361,7 +356,6 @@ def sync_client() -> None:
     permit.api.users.bulk_create([UserCreate(key="u3"), {"key": "u4"}])
     users: list[UserCreate] = [UserCreate(key="u5")]
     permit.api.users.bulk_replace(users)
-    assert_type(permit.api.get_user("u"), UserRead)
     assert_type(permit.api.groups.list(), PaginatedResultGroupReadSchema)
     assert_type(
         permit.api.role_assignments.list_detailed(tenant_key="t1"),
@@ -525,6 +519,9 @@ async def mistakes_stay_errors() -> None:
     # So do a copy task's wait and a PDP refresh's shard.
     await permit.api.environments.get_copy_result("web", "dev", "t", 5)  # type: ignore[call-arg]
     sync_permit.api.pdps.refresh_pdp("pdp-config-id", None, 0)  # type: ignore[call-arg]
+    # permit 4.0 removed the flat methods of permit.api: each API has its own attribute.
+    await permit.api.get_user("u")  # type: ignore[attr-defined]
+    sync_permit.api.create_tenant({"key": "t4", "name": "T4"})  # type: ignore[attr-defined]
     # An access request's scope is keyword-only, so a user, a tenant and an element cannot
     # be swapped by position; and the request is named by its id, a UUID.
     access_requests = permit.api.access_requests

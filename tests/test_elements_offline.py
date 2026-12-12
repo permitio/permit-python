@@ -236,7 +236,7 @@ def test_login_as_response_repr_leaves_out_the_credentials(
 
 
 def test_login_ticket_repr_leaves_out_the_credentials() -> None:
-    """The model ``permit.api.elements_login_as()`` is typed to return hides them too."""
+    """``EmbeddedLoginRequestOutput``, which ``UserLoginAsResponse`` extends, hides them too."""
     ticket = EmbeddedLoginRequestOutput(**SECRET_TICKET)
 
     assert SECRET not in repr(ticket)

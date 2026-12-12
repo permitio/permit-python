@@ -1,7 +1,7 @@
 from permit.api.access_requests import AccessRequestsApi
+from permit.api.base import BasePermitApi
 from permit.api.condition_set_rules import ConditionSetRulesApi
 from permit.api.condition_sets import ConditionSetsApi
-from permit.api.deprecated import DeprecatedApi
 from permit.api.environments import EnvironmentsApi
 from permit.api.groups import GroupsApi
 from permit.api.pdps import PdpsApi
@@ -23,7 +23,7 @@ from permit.api.users import UsersApi
 from permit.config import PermitConfig
 
 
-class PermitApiClient(DeprecatedApi):
+class PermitApiClient(BasePermitApi):
     """Entry point to the Permit REST API; one attribute per API area.
 
     Every request of these APIs raises ``ValueError``, and is not sent, when ``api_url``

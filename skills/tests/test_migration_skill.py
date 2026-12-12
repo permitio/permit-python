@@ -4,7 +4,7 @@ These tests live apart from the SDK's own tests and run in their own CI job; see
 in this directory. The scanner is loaded from the skill folder, the way a customer runs it, and
 pointed at the sample apps in fixtures/: v2_app is written against permit 2.x, v3_app is the
 same app migrated to 3.0.0. The docs are checked against each other, against the scanner and
-against permit/api/deprecated.py, so a change to one that the others miss fails here.
+against the SDK, so a change to one that the others miss fails here.
 
 The sample apps' dependency files are stored as *.fixture, and sample_app() restores their real
 names in a temporary copy. Under their real names, GitHub's dependency graph would read v2_app's
@@ -1544,16 +1544,6 @@ def test_the_catalogue_contents_list_every_change() -> None:
         assert f"[{change}" in contents, change
 
 
-def deprecated_mapping() -> dict[str, str]:
-    source = (REPO_ROOT / "permit" / "api" / "deprecated.py").read_text()
-    mapping = {}
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_removal_notice":
-            old, new = (ast.literal_eval(arg) for arg in node.args)
-            mapping[old] = new
-    return mapping
-
-
 def doc_mapping(path: Path) -> dict[str, tuple[str, dict[str, str] | None]]:
     rows = re.findall(
         r"^\| `permit\.api\.(\w+)\(\)` \| `(permit\.[\w.]+)\(\)` \|(.*)\|$",
@@ -1569,40 +1559,50 @@ def doc_mapping(path: Path) -> dict[str, tuple[str, dict[str, str] | None]]:
 
 
 def test_the_21_method_mapping_matches_the_sdk_in_both_docs_and_the_scanner() -> None:
-    sdk = deprecated_mapping()
+    """The 21 flat methods are gone in permit 4.0, and each replacement is on both clients."""
     scanner = {
         old: (f"permit.{new}", renames) for old, (new, renames) in scan.DEPRECATED_METHODS.items()
     }
 
-    assert len(sdk) == 21
-    assert {old: new for old, (new, _) in scanner.items()} == sdk
+    assert len(scanner) == 21
     assert doc_mapping(CHANGES) == scanner
     assert doc_mapping(MIGRATION) == scanner
+    with SyncPermit(PermitConfig(token="permit_key_test")) as sync_client:
+        for client in (Permit(PermitConfig(token="permit_key_test")), sync_client):
+            for old, (new, _) in scanner.items():
+                assert not hasattr(client.api, old), f"permit.api.{old} still exists"
+                replacement: Any = client
+                for part in new.removeprefix("permit.").split("."):
+                    replacement = getattr(replacement, part)
+                assert callable(replacement), new
 
 
 def test_the_keyword_renames_match_the_sdk_signatures() -> None:
-    """A rename: the deprecated method and its replacement name one position differently."""
+    """A rename names a parameter of the replacement; one assignment takes the three arguments.
+
+    permit 4.0 removed the deprecated methods, so only the replacements' side is checked.
+    """
     client = Permit(PermitConfig(token="permit_key_test"))
     for old, (new, renames) in scan.DEPRECATED_METHODS.items():
         replacement: Any = client
         for part in new.split("."):
             replacement = getattr(replacement, part)
-        old_parameters = list(inspect.signature(getattr(client.api, old)).parameters)
         new_parameters = list(inspect.signature(replacement).parameters)
         if renames is None:
-            assert old_parameters == ["user_key", "role_key", "tenant_key"], old
+            assert len(new_parameters) == 1, old
             continue
-        expected = {
-            name: new_parameters[index]
-            for index, name in enumerate(old_parameters)
-            if index < len(new_parameters) and name != new_parameters[index]
-        }
-        assert renames == expected, old
-        assert len(old_parameters) == len(new_parameters), old
+        assert set(renames.values()) <= set(new_parameters), old
+
+
+# Modules permit 4.0 removed, and with them every name they held.
+REMOVED_MODULES = {"permit.api.deprecated"}
 
 
 def test_the_removed_names_really_are_gone() -> None:
     for module_name, name in scan.REMOVED:
+        if module_name in REMOVED_MODULES:
+            assert importlib.util.find_spec(module_name) is None, f"{module_name} still exists"
+            continue
         module = importlib.import_module(module_name)
         assert not hasattr(module, name), f"{module_name}.{name} still exists"
 
@@ -1790,6 +1790,16 @@ def test_flat_call():
 """
 
 
+# What the flat call raises on permit 4.0, which removed the flat methods.
+REMOVED_FLAT_METHOD = "AttributeError: 'SyncPermitApiClient' object has no attribute 'get_user'"
+
+# The warning permit 3.x issued for the flat call, which MIGRATION.md quotes.
+FLAT_METHOD_WARNING = (
+    "permit.api.get_user() is deprecated and will be removed in permit 4.0; "
+    "use permit.api.users.get() instead."
+)
+
+
 def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
     """Run a test that makes one flat permit.api call under the given -W options."""
     if PYDANTIC_VERSION < (2, 0):
@@ -1839,9 +1849,10 @@ def test_the_documented_warnings_as_errors_run_fails_on_a_flat_call(
 
     output = run_pytest_with(tmp_path, shlex.split(command.group(1)))
 
-    # permit imports, and the flat call fails before it sends anything: the -W run finds it.
+    # permit imports under the options, and the flat call fails before it sends anything:
+    # permit 4.0 removed the method its 3.x warning was about.
     assert "1 failed" in output, output
-    assert "DeprecationWarning: permit.api.get_user() is deprecated" in output, output
+    assert REMOVED_FLAT_METHOD in output, output
 
 
 def test_the_documented_narrow_filter_fails_only_on_the_flat_methods(tmp_path: Path) -> None:
@@ -1851,12 +1862,10 @@ def test_the_documented_narrow_filter_fails_only_on_the_flat_methods(tmp_path: P
     output = run_pytest_with(tmp_path, ["-W", "error:permit.api.:DeprecationWarning"])
 
     assert "1 failed" in output, output
-    assert "DeprecationWarning: permit.api.get_user() is deprecated" in output, output
+    assert REMOVED_FLAT_METHOD in output, output
 
 
-def test_the_documented_filter_silences_the_flat_methods(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
+def test_the_documented_filter_silences_the_flat_methods() -> None:
     text = MIGRATION.read_text()
     code = re.search(r"In code: `(warnings\.filterwarnings\(.+\))`\.", text)
     assert code, "MIGRATION.md has no in-code filter"
@@ -1865,17 +1874,14 @@ def test_the_documented_filter_silences_the_flat_methods(
     assert f'message=r"{ini_filter.group(1)}"' in code.group(1), (
         "the ini and in-code filters differ"
     )
-    httpserver.expect_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        user_json("user-1")
-    )
-    client = Permit(config)
+    assert FLAT_METHOD_WARNING in flat(text)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         with pytest.raises(DeprecationWarning):
-            asyncio.run(client.api.get_user("user-1"))
+            warnings.warn(FLAT_METHOD_WARNING, DeprecationWarning, stacklevel=1)
         exec(code.group(1), {"warnings": warnings})  # noqa: S102 - the guide's snippet under test
-        assert asyncio.run(client.api.get_user("user-1")).key == "user-1"
+        warnings.warn(FLAT_METHOD_WARNING, DeprecationWarning, stacklevel=1)
 
 
 def diff_sides(change: str) -> tuple[str, str]:
@@ -2059,7 +2065,7 @@ def test_the_guide_t2_diff_uses_the_pydantic_v1_method(
         run_snippet(before, {"permit": Permit(config)})
 
 
-def test_the_guide_d2_diff_sends_the_same_requests(
+def test_the_guide_d2_diff_sends_the_requests_and_its_removed_calls_fail(
     httpserver: HTTPServer, config: PermitConfig
 ) -> None:
     assignment = {
@@ -2081,16 +2087,14 @@ def test_the_guide_d2_diff_sends_the_same_requests(
     before, after = diff_sides("D2")
 
     run_snippet(after, {"permit": Permit(config)})
-    replacement = [sent(request) for request, _ in httpserver.log]
-    httpserver.clear_log()
-    with pytest.warns(DeprecationWarning, match="is deprecated and will be removed in permit 4.0"):
-        run_snippet(before, {"permit": Permit(config)})
 
-    assert [sent(request) for request, _ in httpserver.log] == replacement
-    assert [request["path"] for request in replacement] == [
+    assert [sent(request)["path"] for request, _ in httpserver.log] == [
         f"{FACTS}/users/user-1",
         f"{FACTS}/users/user-1/roles",
     ]
+    # permit 4.0 removed the flat methods the old side calls.
+    with pytest.raises(AttributeError, match="has no attribute 'get_user'"):
+        run_snippet(before, {"permit": Permit(config)})
 
 
 def safety_markers(section: str) -> set[str]:
