@@ -63,9 +63,6 @@ FACTS_APIS: dict[str, type] = {
     "relationship_tuples": RelationshipTuplesApi,
 }
 
-# Public methods with no case of their own: a deprecated alias calls the method named here.
-ALIASES = {"tenants.add_user": "tenants.create_user"}
-
 
 class Case(NamedTuple):
     """A facts method, called with ``proxy_facts_via_pdp`` on, and the one request it sends.

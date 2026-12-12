@@ -26,7 +26,6 @@ from permit.api.models import (
     UserCreate,
     UserRead,
 )
-from permit.utils.deprecation import deprecated
 from permit.utils.model_input import ModelInput, ModelListInput
 from permit.utils.path_segments import path_segment
 
@@ -156,24 +155,6 @@ class TenantsApi(BasePermitApi):
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__api_tenants.post(f"/{tenant}/users", model=UserRead, json=user_data)
-
-    @deprecated(
-        "permit.api.tenants.add_user() is deprecated and will be removed in permit 4.0; "
-        "use permit.api.tenants.create_user() instead."
-    )
-    async def add_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
-        """Deprecated: use ``create_user()`` instead, which this calls.
-
-        The route creates the user, so it cannot add an existing user to a tenant.
-
-        Args:
-            tenant_key: The key or id of the tenant.
-            user_data: The user to create, as a ``UserCreate`` or an equivalent dict.
-
-        Returns:
-            the created user, as ``create_user()`` returns it.
-        """
-        return await self.create_user(tenant_key, user_data)
 
     async def _get(self, tenant: str) -> TenantRead:
         return await self.__tenants.get(f"/{tenant}", model=TenantRead)

@@ -5319,17 +5319,6 @@ class PaginatedResultAccessRequestList(BaseModel):
     )
 
 
-class PaginatedResultAccessRequestRead(BaseModel):
-    class Config:
-        extra = Extra.allow
-
-    data: List[AccessRequestRead] = Field(
-        ..., description='List of Access Requests', title='Data'
-    )
-    total_count: conint(ge=0) = Field(..., title='Total Count')
-    page_count: Optional[conint(ge=0)] = Field(default=0, title='Page Count')
-
-
 class PaginatedResultActivityLogEventRead(BaseModel):
     class Config:
         extra = Extra.allow
@@ -7711,19 +7700,3 @@ class PaginatedResultResourceRead(BaseModel):
         description='The number of pages at the requested `per_page`: `ceil(total_count / per_page)`. Fetch pages 1 to `page_count` to read every result. It is 0 when there are no results, and on a page past the last one.',
         title='Page Count',
     )
-
-
-# Hand fix (PER-20583), re-applied after every regeneration: the old names of the classes the
-# API schema renamed. Each names the class that replaced it, so code that imports an old name
-# keeps working and its isinstance checks match the objects the models build now. Deprecated
-# for removal in permit 4.0 (README.md, "Deprecations"); they issue no warning.
-DataGeneratorLibSchemasSchemaOpalDataConditionSetData = ConditionSetData
-DataGeneratorLibSchemasSchemaOpalDataResourceInstanceAttributeData = ResourceInstanceAttributeData
-DataGeneratorLibSchemasSchemaOpalDataRoleData = RoleData
-DataGeneratorLibSchemasSchemaOpalDataTenantData = TenantData
-DataGeneratorLibSchemasSchemaOpalDataUserData = UserData
-PermitBackendSchemasSchemaOpalDataConditionSetData = ConditionSetData
-PermitBackendSchemasSchemaOpalDataResourceInstanceAttributeData = ResourceInstanceAttributeData
-PermitBackendSchemasSchemaOpalDataRoleData = RoleData
-PermitBackendSchemasSchemaOpalDataTenantData = TenantData
-PermitBackendSchemasSchemaOpalDataUserData = UserData

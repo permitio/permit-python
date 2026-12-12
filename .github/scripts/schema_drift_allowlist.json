@@ -1,12 +1,6 @@
 {
   "entries": [
     {
-      "id": "class_removed_from_spec:PaginatedResultAccessRequestRead",
-      "sdk": "model",
-      "spec": "(absent)",
-      "reason": "Kept by hand and deprecated for removal in 4.0: the API schema replaced it with PaginatedResultAccessRequestList, of another item model; no SDK method uses it (PER-20583)."
-    },
-    {
       "id": "field_required_changed:ElementsUserInviteRead.first_name",
       "sdk": "optional",
       "spec": "required",

@@ -57,15 +57,6 @@ class LoggerConfig(BaseModel):
         description="Put in square brackets before the message of every record the SDK logs, "
         "as in '[Permit] ...'. An empty string adds nothing. Read only when enable is True.",
     )
-    log_as_json: bool = Field(
-        default=False,
-        alias="json",
-        description="Deprecated, not applied, and removed in permit 4.0. A client created with "
-        "it set, to True or False, issues a DeprecationWarning at the line that creates it. The "
-        "format of the SDK's records is that of the loguru sinks they reach. For JSON, the "
-        "application replaces loguru's default sink with a serialized one: logger.remove(), "
-        "then logger.add(sys.stderr, serialize=True).",
-    )
 
 
 class MultiTenancyConfig(BaseModel):

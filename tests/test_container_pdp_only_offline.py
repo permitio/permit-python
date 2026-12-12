@@ -17,10 +17,12 @@ pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 """
 
 import asyncio
+import gc
 import inspect
 import socket
 import sys
 import warnings
+import weakref
 from collections.abc import Callable, Iterator
 from operator import attrgetter
 from typing import Any, Literal
@@ -36,7 +38,7 @@ from permit.exceptions import PermitApiError, PermitNotFoundError
 from permit.sync import Permit as SyncPermit
 from permit.utils.cloud_pdp import container_pdp_only_message
 from permit.utils.sdk_logger import REDACTED
-from tests.facts_methods import ALIASES, CASES, NEW_USER, Case, on_pdp, page
+from tests.facts_methods import CASES, NEW_USER, Case, on_pdp, page
 from tests.utils import CLOUD_PDP_URL, Call, call, sent
 
 FLAVOURS = ["async", "sync"]
@@ -510,9 +512,7 @@ def test_the_warning_hides_a_pdp_url_with_credentials(config: PermitConfig, flav
 # The facts methods that send their request to the PDP's /facts routes with
 # proxy_facts_via_pdp on, and those that always go to the Permit REST API.
 FACTS_METHODS = [f"api.{name}" for name in PDP_CASES]
-API_ONLY = [
-    f"api.{name}" for name in [*CASES, *ALIASES] if not on_pdp(CASES[ALIASES.get(name, name)])
-]
+API_ONLY = [f"api.{name}" for name, case in CASES.items() if not on_pdp(case)]
 FACTS_NOTE = (
     "Container PDP only with ``proxy_facts_via_pdp`` on: the request then goes to the PDP's "
     "``/facts`` routes, which the cloud PDP does not serve. It answers 404, which this method "
@@ -729,6 +729,27 @@ def test_a_subclass_warns_at_the_line_that_created_it(config: PermitConfig) -> N
     close(client)
 
     assert [(w.filename, w.lineno) for w in caught] == [(__file__, line)]
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+@pytest.mark.parametrize("proxy_facts_via_pdp", [True, False], ids=["warns", "does-not-warn"])
+def test_finding_the_line_that_created_a_client_leaves_nothing_that_holds_it(
+    *, config: PermitConfig, proxy_facts_via_pdp: bool, flavour: str
+) -> None:
+    """Reference counting alone frees a new client: no frame is left in a reference cycle."""
+    config.pdp = CLOUD_PDP_URL
+    config.proxy_facts_via_pdp = proxy_facts_via_pdp
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        client = create(config, flavour)
+    freed = weakref.ref(client)
+
+    gc.disable()
+    try:
+        del client
+        assert freed() is None
+    finally:
+        gc.enable()
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)

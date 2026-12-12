@@ -2,8 +2,8 @@
 
 ``permit/api/models.py`` is generated from https://api.permit.io/v2/openapi.json. These tests
 pin what the regeneration changed that callers can see: values the API sends that the old
-models rejected, the error codes it added, and the classes it renamed, whose old names stay
-importable until permit 4.0. They also pin the hand fixes a regeneration has to re-apply
+models rejected, the error codes it added, and the classes it renamed, whose old names
+permit 4.0 removed. They also pin the hand fixes a regeneration has to re-apply
 (CONTRIBUTING.md, "Regenerating the API models"), so a regeneration that drops one fails here.
 
 Each test parses a model directly: no SDK method returns these models, or the wire tests
@@ -11,6 +11,7 @@ already cover the method. No API key, PDP or network is involved.
 """
 
 from datetime import UTC, datetime
+from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
@@ -21,8 +22,8 @@ from permit.api import models
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).isoformat()
 
-# The old name of each class the spec renamed, and the name it has now. Each new name
-# replaces two old ones.
+# The old name of each class the spec renamed, and the name it has now: permit 3 kept the old
+# names, and 4.0 removed them. Each new OPAL data name replaces two old ones.
 RENAMED = {
     "DataGeneratorLibSchemasSchemaOpalDataConditionSetData": "ConditionSetData",
     "DataGeneratorLibSchemasSchemaOpalDataResourceInstanceAttributeData": (
@@ -38,6 +39,9 @@ RENAMED = {
     "PermitBackendSchemasSchemaOpalDataRoleData": "RoleData",
     "PermitBackendSchemasSchemaOpalDataTenantData": "TenantData",
     "PermitBackendSchemasSchemaOpalDataUserData": "UserData",
+    # Not an alias: permit 3 kept the class by hand after the spec replaced it, with another
+    # item model.
+    "PaginatedResultAccessRequestRead": "PaginatedResultAccessRequestList",
 }
 
 FULL_DATA_CLASSES = [
@@ -55,13 +59,21 @@ NEW_ERROR_CODES = [
 ]
 
 
-@pytest.mark.parametrize(("old", "new"), sorted(RENAMED.items()))
-def test_a_renamed_class_keeps_its_old_name_in_both_modules(old: str, new: str) -> None:
-    replacement = getattr(models, new)
+@pytest.mark.parametrize("module", [models, permit], ids=["models", "permit"])
+@pytest.mark.parametrize("name", [*sorted(RENAMED), "NoSuchModel"])
+def test_an_old_class_name_raises_attribute_error_as_a_name_never_defined(
+    module: ModuleType, name: str
+) -> None:
+    with pytest.raises(
+        AttributeError, match=rf"^module '{module.__name__}' has no attribute '{name}'$"
+    ):
+        getattr(module, name)
+    assert name not in permit.__all__
 
-    assert getattr(models, old) is replacement
-    assert getattr(permit, old) is replacement
-    assert old in permit.__all__
+
+@pytest.mark.parametrize("new", sorted(set(RENAMED.values())))
+def test_the_name_that_replaced_an_old_one_is_exported(new: str) -> None:
+    assert getattr(permit, new) is getattr(models, new)
     assert new in permit.__all__
 
 
@@ -104,16 +116,11 @@ def test_full_data_parses_the_nulls_the_api_sends(full_data_class: str) -> None:
     assert parsed.roles["viewer"].grants is None
     assert parsed.role_permissions["document"]["viewer"].grants is None
     assert parsed.mapping_rules["document"][0]["action"] is None
-    # What the old names read: objects of the renamed classes.
-    assert isinstance(parsed.users["alice"], models.DataGeneratorLibSchemasSchemaOpalDataUserData)
-    assert isinstance(parsed.roles["viewer"], models.PermitBackendSchemasSchemaOpalDataRoleData)
-    assert isinstance(
-        parsed.condition_sets["us"], models.PermitBackendSchemasSchemaOpalDataConditionSetData
-    )
-    assert isinstance(
-        parsed.resource_instances["document:1"],
-        models.DataGeneratorLibSchemasSchemaOpalDataResourceInstanceAttributeData,
-    )
+    # Objects of the classes the spec renamed.
+    assert isinstance(parsed.users["alice"], models.UserData)
+    assert isinstance(parsed.roles["viewer"], models.RoleData)
+    assert isinstance(parsed.condition_sets["us"], models.ConditionSetData)
+    assert isinstance(parsed.resource_instances["document:1"], models.ResourceInstanceAttributeData)
 
 
 @pytest.mark.parametrize("code", NEW_ERROR_CODES)
@@ -243,17 +250,6 @@ def test_elements_user_invite_read_parses_without_the_fields_the_api_omits() -> 
     assert parsed.first_name is None
     assert parsed.last_name is None
     assert parsed.resource_instance_id is None
-
-
-def test_the_access_request_page_the_spec_renamed_stays_importable() -> None:
-    """Hand fix: the spec replaced it with PaginatedResultAccessRequestList, of another item."""
-    page = permit.PaginatedResultAccessRequestRead.parse_obj(
-        {"data": [], "total_count": 0, "page_count": 0}
-    )
-
-    assert page.data == []
-    assert "PaginatedResultAccessRequestRead" in permit.__all__
-    assert models.PaginatedResultAccessRequestRead is permit.PaginatedResultAccessRequestRead
 
 
 def test_error_code_takes_a_code_the_models_do_not_declare() -> None:

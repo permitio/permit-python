@@ -52,9 +52,6 @@ from permit.utils.sdk_logger import MIN_SECRET_LENGTH
 from tests.keepalive_server import KeepAliveServer
 from tests.utils import ENVIRONMENT, FACTS, NOT_FOUND, ORG, PROJECT
 
-# permit.api.tenants.add_user() warns that it is deprecated.
-pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
-
 FLAVOURS = ["async", "sync"]
 
 # Every method that puts an argument in its URL path, and those arguments: a parameter by
@@ -189,7 +186,6 @@ PATH_ARGUMENTS: dict[str, tuple[str, ...]] = {
     "roles.get_by_key": ("role_key",),
     "roles.remove_permissions": ("role_key",),
     "roles.update": ("role_key",),
-    "tenants.add_user": ("tenant_key",),
     "tenants.create_user": ("tenant_key",),
     "tenants.delete": ("tenant_key",),
     "tenants.delete_tenant_user": ("tenant_key", "user_key"),

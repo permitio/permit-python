@@ -685,12 +685,12 @@ has to be restored by hand.
    imported under the private `_PYDANTIC_VERSION` alias.
 
 3. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
-   whose reason says "by hand", the block of old class names at the end of the file, and the
-   `_missing_` method of `ErrorCode`, which makes a code the API adds later parse instead of
-   failing the error body. The schema drift check sees neither the block nor the method, but
-   `tests/test_fix_permit_exception_deprecation.py` fails while `__all__` lists a name the
-   models no longer define, and `tests/test_regenerated_models_offline.py` fails without the
-   method.
+   whose reason says "by hand", the block of old class names at the end of the file when there
+   is one (step 5), and the `_missing_` method of `ErrorCode`, which makes a code the API adds
+   later parse instead of failing the error body. The schema drift check sees neither the
+   block nor the method, but `tests/test_fix_permit_exception_deprecation.py` fails while
+   `__all__` lists a name the models no longer define, and
+   `tests/test_regenerated_models_offline.py` fails without the method.
 
 4. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
    in `pyproject.toml` and keeps the generator's formatting, so the diff shows only API changes.

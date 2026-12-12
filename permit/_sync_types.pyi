@@ -2668,7 +2668,7 @@ class SyncResourceInstancesApi(BasePermitApi):
         per_page: int = 100,
         tenant_key: str | None = None,
         resource_key: str | None = None,
-        detailed_key: bool | None = None,
+        *,
         search_key: str | None = None,
     ) -> builtins.list[ResourceInstanceRead]:
         """Retrieves a list of resource instances.
@@ -2682,9 +2682,6 @@ class SyncResourceInstancesApi(BasePermitApi):
             per_page: How many items to fetch per page (default: 100).
             tenant_key: Only return instances that belong to this tenant.
             resource_key: Only return instances of this resource type.
-            detailed_key: Deprecated, to be removed in permit 4.0: use ``list_detailed()``.
-                Whether to return detailed instances. Passing True or False sends the API's
-                deprecated ``detailed`` query parameter and issues a ``DeprecationWarning``.
             search_key: Only return instances matching this search string.
 
         Returns:
@@ -2706,11 +2703,10 @@ class SyncResourceInstancesApi(BasePermitApi):
     ) -> PaginatedResultResourceInstanceDetailedRead:
         """Lists resource instances, each with the relationship tuples it is part of.
 
-        Takes the filters of ``list()``, as keyword arguments, and replaces
-        ``list(detailed_key=True)``. Each instance carries what ``list()`` returns, and
-        ``relationships`` lists the relationship tuples whose subject or object it is, each
-        as its subject, relation and object. ``search_key`` matches an instance key or id
-        exactly, where ``list()`` also matches part of a key.
+        Takes the filters of ``list()``, as keyword arguments. Each instance carries what
+        ``list()`` returns, and ``relationships`` lists the relationship tuples whose subject
+        or object it is, each as its subject, relation and object. ``search_key`` matches an
+        instance key or id exactly, where ``list()`` also matches part of a key.
 
         Needs an environment-level API key, or a project- or organization-level key with the
         SDK's API context set to the environment.
@@ -3833,18 +3829,6 @@ class SyncTenantsApi(BasePermitApi):
                 context.
             ValueError: If ``tenant_key`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
                 ``#``, ``%``, backslash or control character. Nothing is sent then.
-        """
-    def add_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
-        """Deprecated: use ``create_user()`` instead, which this calls.
-
-        The route creates the user, so it cannot add an existing user to a tenant.
-
-        Args:
-            tenant_key: The key or id of the tenant.
-            user_data: The user to create, as a ``UserCreate`` or an equivalent dict.
-
-        Returns:
-            the created user, as ``create_user()`` returns it.
         """
     def get(self, tenant_key: str) -> TenantRead:
         """Retrieves a tenant by its key.

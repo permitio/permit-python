@@ -24,14 +24,8 @@ from permit.api.models import (
     ResourceInstanceRead,
     ResourceInstanceUpdate,
 )
-from permit.utils.deprecation import _warn_deprecated
 from permit.utils.model_input import ModelInput, ModelListInput
 from permit.utils.path_segments import path_segment
-
-_DETAILED_KEY_DEPRECATION = (
-    "The detailed_key argument of permit.api.resource_instances.list() is deprecated and will "
-    "be removed in permit 4.0; use permit.api.resource_instances.list_detailed() instead."
-)
 
 
 def _filter_params(
@@ -40,7 +34,6 @@ def _filter_params(
     per_page: int,
     tenant_key: str | None,
     resource_key: str | None,
-    detailed_key: bool | None,
     search_key: str | None,
 ) -> dict[str, str | int]:
     """The query of a resource instances list: pagination, then the filters given."""
@@ -49,9 +42,6 @@ def _filter_params(
         params.update(tenant=tenant_key)
     if resource_key is not None:
         params.update(resource=resource_key)
-    if detailed_key is not None:
-        # yarl rejects bool query values, and the API parses these as booleans
-        params.update(detailed="true" if detailed_key else "false")
     if search_key is not None:
         params.update(search=search_key)
     return params
@@ -77,13 +67,13 @@ class ResourceInstancesApi(BasePermitApi):
         )
 
     @validate_arguments
-    async def list(  # noqa: PLR0917 - public signature; callers may pass these positionally
+    async def list(
         self,
         page: int = 1,
         per_page: int = 100,
         tenant_key: str | None = None,
         resource_key: str | None = None,
-        detailed_key: bool | None = None,  # noqa: FBT001 - public signature, positional callers
+        *,
         search_key: str | None = None,
     ) -> list[ResourceInstanceRead]:
         """Retrieves a list of resource instances.
@@ -97,9 +87,6 @@ class ResourceInstancesApi(BasePermitApi):
             per_page: How many items to fetch per page (default: 100).
             tenant_key: Only return instances that belong to this tenant.
             resource_key: Only return instances of this resource type.
-            detailed_key: Deprecated, to be removed in permit 4.0: use ``list_detailed()``.
-                Whether to return detailed instances. Passing True or False sends the API's
-                deprecated ``detailed`` query parameter and issues a ``DeprecationWarning``.
             search_key: Only return instances matching this search string.
 
         Returns:
@@ -110,8 +97,6 @@ class ResourceInstancesApi(BasePermitApi):
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
         """
-        if detailed_key is not None:
-            _warn_deprecated(_DETAILED_KEY_DEPRECATION)
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         params = _filter_params(
@@ -119,7 +104,6 @@ class ResourceInstancesApi(BasePermitApi):
             per_page=per_page,
             tenant_key=tenant_key,
             resource_key=resource_key,
-            detailed_key=detailed_key,
             search_key=search_key,
         )
 
@@ -141,11 +125,10 @@ class ResourceInstancesApi(BasePermitApi):
     ) -> PaginatedResultResourceInstanceDetailedRead:
         """Lists resource instances, each with the relationship tuples it is part of.
 
-        Takes the filters of ``list()``, as keyword arguments, and replaces
-        ``list(detailed_key=True)``. Each instance carries what ``list()`` returns, and
-        ``relationships`` lists the relationship tuples whose subject or object it is, each
-        as its subject, relation and object. ``search_key`` matches an instance key or id
-        exactly, where ``list()`` also matches part of a key.
+        Takes the filters of ``list()``, as keyword arguments. Each instance carries what
+        ``list()`` returns, and ``relationships`` lists the relationship tuples whose subject
+        or object it is, each as its subject, relation and object. ``search_key`` matches an
+        instance key or id exactly, where ``list()`` also matches part of a key.
 
         Needs an environment-level API key, or a project- or organization-level key with the
         SDK's API context set to the environment.
@@ -176,7 +159,6 @@ class ResourceInstancesApi(BasePermitApi):
             per_page=per_page,
             tenant_key=tenant_key,
             resource_key=resource_key,
-            detailed_key=None,
             search_key=search_key,
         )
         return await self.__resource_instances.get(

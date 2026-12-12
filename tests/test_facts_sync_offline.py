@@ -29,7 +29,7 @@ from werkzeug import Request
 from permit import Permit
 from permit.config import PermitConfig
 from permit.sync import Permit as SyncPermit
-from tests.facts_methods import ALIASES, CASES, FACTS_APIS, USER, Case, on_pdp
+from tests.facts_methods import CASES, FACTS_APIS, USER, Case, on_pdp
 from tests.utils import FACTS, Call, call, offline_config, sent
 
 FLAVOURS = ["async", "sync"]
@@ -250,8 +250,7 @@ def test_every_public_facts_method_has_a_case() -> None:
         if not name.startswith("_") and callable(value)
     }
 
-    assert set(CASES) == public - set(ALIASES)
-    assert set(ALIASES.values()) <= set(CASES)
+    assert set(CASES) == public
 
 
 def test_the_synced_routes_are_the_facts_operations_of_the_pdp_spec() -> None:

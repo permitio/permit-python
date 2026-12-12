@@ -164,7 +164,6 @@ async def async_client() -> None:
     assert_type(await permit.api.tenants.create(tenant), TenantRead)
     assert_type(await permit.api.tenants.create_user("t1", user), UserRead)
     assert_type(await permit.api.tenants.create_user("t1", {"key": "u6"}), UserRead)
-    assert_type(await permit.api.tenants.add_user("t1", {"key": "u6"}), UserRead)
     await permit.api.tenants.bulk_create([{"key": "t2", "name": "T2"}])
     assert_type(await permit.api.roles.create(role), RoleRead)
     await permit.api.resources.create(
@@ -347,7 +346,6 @@ def sync_client() -> None:
     assert_type(permit.api.tenants.list(), list[TenantRead])
     assert_type(permit.api.tenants.create_user("t1", {"key": "u6"}), UserRead)
     assert_type(permit.api.tenants.create_user("t1", UserCreate(key="u7")), UserRead)
-    assert_type(permit.api.tenants.add_user("t1", {"key": "u6"}), UserRead)
     assert_type(permit.api.users.create({"key": "u2"}), UserRead)
     permit.api.users.assign_role({"user": "u", "role": "admin", "tenant": "t1"})
     permit.api.users.bulk_create([UserCreate(key="u3"), {"key": "u4"}])
@@ -549,3 +547,16 @@ async def mistakes_stay_errors() -> None:
     # permit 4.0 removed PermitException: catch PermitConnectionError (PermitError catches more).
     _ = permit_package.PermitException  # type: ignore[attr-defined]
     _ = permit_package.exceptions.PermitException  # type: ignore[attr-defined]
+    # permit 4.0 removed tenants.add_user(): create_user() creates the user in the tenant.
+    await permit.api.tenants.add_user("t1", {"key": "u6"})  # type: ignore[attr-defined]
+    sync_permit.api.tenants.add_user("t1", {"key": "u6"})  # type: ignore[attr-defined]
+    # permit 4.0 removed the detailed_key argument of resource_instances.list(), and its
+    # search_key is keyword only: list_detailed() lists the detailed instances.
+    await permit.api.resource_instances.list(detailed_key=True)  # type: ignore[call-arg]
+    instances, detailed = sync_permit.api.resource_instances, True
+    instances.list(1, 100, None, None, detailed)  # type: ignore[call-arg, arg-type]
+    # permit 4.0 removed log.log_as_json (json): the SDK's records take the sinks' format.
+    _ = permit.config.log.log_as_json  # type: ignore[attr-defined]
+    # permit 4.0 removed the old names of the models the API schema renamed.
+    _ = permit_package.PermitBackendSchemasSchemaOpalDataUserData  # type: ignore[attr-defined]
+    _ = permit_package.PaginatedResultAccessRequestRead  # type: ignore[attr-defined]

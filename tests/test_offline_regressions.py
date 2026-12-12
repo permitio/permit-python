@@ -45,7 +45,6 @@ from permit.api.models import (
     UserUpdate,
 )
 from permit.api.projects import ProjectsApi
-from permit.api.resource_instances import ResourceInstancesApi
 from permit.api.tenants import TenantsApi
 from permit.api.user_invites import UserInvitesApi
 from permit.api.users import UsersApi
@@ -114,39 +113,6 @@ def single_request(httpserver: HTTPServer) -> Request:
         f"expected exactly one request, got {[r.url for r, _ in httpserver.log]}"
     )
     return httpserver.log[0][0]
-
-
-async def test_resource_instances_list_sends_detailed_filter_as_query_string(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    """detailed_key must reach the wire as a string: yarl rejects bool query values."""
-    httpserver.expect_request(f"{FACTS}/resource_instances", method="GET").respond_with_json([])
-
-    with pytest.warns(DeprecationWarning, match="detailed_key"):
-        await ResourceInstancesApi(config).list(detailed_key=True)
-
-    assert single_request(httpserver).args["detailed"] == "true"
-
-
-async def test_resource_instances_list_sends_detailed_false_as_query_string(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/resource_instances", method="GET").respond_with_json([])
-
-    with pytest.warns(DeprecationWarning, match="detailed_key"):
-        await ResourceInstancesApi(config).list(detailed_key=False)
-
-    assert single_request(httpserver).args["detailed"] == "false"
-
-
-async def test_resource_instances_list_omits_detailed_when_not_requested(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/resource_instances", method="GET").respond_with_json([])
-
-    await ResourceInstancesApi(config).list()
-
-    assert "detailed" not in single_request(httpserver).args
 
 
 async def test_users_sync_does_not_mutate_the_caller_dict(

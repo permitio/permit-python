@@ -376,33 +376,22 @@ def test_create_user_posts_the_user_to_the_api(
     assert result == UserRead.parse_obj(USER_READ)
 
 
-ADD_USER_WARNING = (
-    r"^permit\.api\.tenants\.add_user\(\) is deprecated and will be removed in permit 4\.0; "
-    r"use permit\.api\.tenants\.create_user\(\) instead\.$"
-)
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_add_user_warns_at_the_call_and_sends_what_create_user_sends(
-    httpserver: HTTPServer, config: PermitConfig, flavour: str
+@pytest.mark.parametrize("name", ["add_user", "no_such_method"])
+def test_add_user_raises_attribute_error_as_a_name_the_api_never_had(
+    httpserver: HTTPServer, config: PermitConfig, name: str
 ) -> None:
-    """add_user() is a deprecated alias of create_user(): one warning, then the same request."""
-    httpserver.expect_request(TENANT_USERS, method="POST").respond_with_json(USER_READ)
+    """Removed in permit 4.0: create_user() creates the user in the tenant, as it did."""
+    with pytest.raises(AttributeError, match=rf"^'TenantsApi' object has no attribute '{name}'$"):
+        getattr(Permit(config).api.tenants, name)
+    with (
+        SyncPermit(config) as client,
+        pytest.raises(
+            AttributeError, match=rf"^'SyncTenantsApi' object has no attribute '{name}'$"
+        ),
+    ):
+        getattr(client.api.tenants, name)
 
-    async def call_awaiting() -> UserRead:
-        return await Permit(config).api.tenants.add_user("t1", NEW_USER)
-
-    def call_blocking() -> UserRead:
-        return SyncPermit(config).api.tenants.add_user("t1", NEW_USER)
-
-    with pytest.warns(DeprecationWarning, match=ADD_USER_WARNING) as caught:
-        result = asyncio.run(call_awaiting()) if flavour == "async" else call_blocking()
-
-    assert [warning.filename for warning in caught] == [__file__]
-    assert [sent(request) for request, _ in httpserver.log] == [
-        {"method": "POST", "path": TENANT_USERS, "query": [], "body": NEW_USER}
-    ]
-    assert result == UserRead.parse_obj(USER_READ)
+    assert httpserver.log == []
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)

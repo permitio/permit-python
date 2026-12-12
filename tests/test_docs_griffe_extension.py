@@ -220,24 +220,56 @@ def test_a_context_manager_it_cannot_read_fails_the_load() -> None:
         pass
 
 
-@pytest.mark.parametrize(
-    ("path", "replacement"),
-    [
-        ("api.tenants.TenantsApi.add_user", "use permit.api.tenants.create_user() instead."),
-        ("api.sync_api_client.SyncTenantsApi.add_user", "use permit.api.tenants.create_user()"),
-    ],
-)
-def test_deprecations_are_labelled_with_their_message(
-    permit_package: griffe.Module, path: str, replacement: str
-) -> None:
-    obj = permit_package[path]
-    assert "deprecated" in obj.labels
-    sections = obj.docstring.parsed
-    notice = sections[-1]
-    assert notice.kind is griffe.DocstringSectionKind.admonition
-    assert notice.title == "Deprecated"
-    assert "will be removed in permit 4.0" in notice.value.contents
-    assert replacement in notice.value.contents
+# A deprecated async method, and the blocking class that a stub types, the way the SDK lays
+# out its blocking clients.
+DEPRECATION = "Api.old() is deprecated and will be removed in permit 5.0; use Api.new() instead."
+DEPRECATED_PACKAGE = {
+    "__init__.py": "",
+    "api.py": (
+        "from permit.utils.deprecation import deprecated\n"
+        "class Api:\n"
+        f"    @deprecated({DEPRECATION!r})\n"
+        "    async def old(self) -> None:\n"
+        '        """Old."""\n'
+        "    async def new(self) -> None:\n"
+        '        """New."""\n'
+    ),
+    "stubs.py": (
+        "class SyncApi:\n"
+        "    def old(self) -> None:\n"
+        '        """Old."""\n'
+        "    def new(self) -> None:\n"
+        '        """New."""\n'
+    ),
+    "sync.py": (
+        "from typing import TYPE_CHECKING\n"
+        "from deprecations.api import Api\n"
+        "if TYPE_CHECKING:\n"
+        "    from deprecations.stubs import SyncApi as SyncApi\n"
+        "else:\n"
+        "    class SyncApi(Api):\n"
+        "        pass\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("path", ["api.Api", "sync.SyncApi"], ids=["async", "stub"])
+def test_deprecations_are_labelled_with_their_message(path: str) -> None:
+    extensions = griffe.load_extensions(str(EXTENSION))
+    with griffe.temporary_visited_package(
+        "deprecations", DEPRECATED_PACKAGE, extensions=extensions, docstring_parser="google"
+    ) as package:
+        methods = package[path].members
+
+        assert "deprecated" in methods["old"].labels
+        notice = methods["old"].docstring.parsed[-1]
+        assert notice.kind is griffe.DocstringSectionKind.admonition
+        assert notice.title == "Deprecated"
+        assert notice.value.contents == DEPRECATION
+        assert "deprecated" not in methods["new"].labels
+        assert [section.kind for section in methods["new"].docstring.parsed] == [
+            griffe.DocstringSectionKind.text
+        ]
 
 
 def test_methods_that_are_not_deprecated_carry_no_label(permit_package: griffe.Module) -> None:
