@@ -278,7 +278,7 @@ See [skills/tests/README.md](skills/tests/README.md).
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
 API coverage report, the docs build gate, the skipped-test check, the secret scans (see
 [Secret scanning](#secret-scanning)), the coverage summary (see
-[Coverage report](#coverage-report)) and the release tag check (see
+[Coverage report](#coverage-report)) and the release tag and branch checks (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
@@ -292,6 +292,10 @@ those listed under [Repository secrets](#repository-secrets); `test_check_docs_b
 workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq, and `test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
+`test_check_release_branch.py` runs the branch check, and the steps of `python-sdk-publish.yml`
+and `docs-deploy.yml` that call it, against planted git repositories with a stand-in for `gh`,
+checks that the publish workflow's tag checks accept the same tags, and runs the step of
+`security.yml` that starts the weekly scan of `release/3.x`, so it needs git.
 `test_secret_scans.py` runs the secret scan scripts and steps against planted git
 repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
 and curl.
@@ -310,7 +314,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py \
   .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py \
   .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
-  .github/scripts/test_check_release_version.py \
+  .github/scripts/test_check_release_version.py .github/scripts/test_check_release_branch.py \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
   .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
@@ -481,11 +485,15 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 `.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
-[Secret scanning](#secret-scanning)) and posts the results to Slack. It gates no pull
-request. Neither do the schema drift check (`schema-drift.yml`) and the weekly API coverage
-run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
-[Releasing](#releasing)) skips only the release workflow's Security Gate: nothing skips the
-`Dependency Audit` job or the weekly audit.
+[Secret scanning](#secret-scanning)) and posts the results to Slack. Each Slack message
+names the branch it scanned. A run on `main` also starts the workflow on `release/3.x`, where
+that branch's own copy does the same with its own scripts (see
+[Releasing a 3.x security fix](#releasing-a-3x-security-fix)); when it cannot start it,
+because `release/3.x` does not exist or GitHub refused, the job that starts it fails and the
+`main` message says so. It gates no pull request. Neither do the schema drift check
+(`schema-drift.yml`) and the weekly API coverage run (`api-coverage.yml`). The
+`RELEASE_SKIP_AUDIT_GATE` variable (see [Releasing](#releasing)) skips only the release
+workflow's Security Gate: nothing skips the `Dependency Audit` job or the weekly audit.
 
 actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
@@ -947,11 +955,21 @@ becomes its docstring, with each placeholder the API spec writes in it put in ba
 Pull requests build the site but never deploy it. `.github/workflows/docs-deploy.yml`
 (Deploy Docs) builds it through the same gate and deploys it to GitHub Pages when a release
 is published, or a prerelease is changed to a release (a prerelease itself does not deploy),
-and when started by hand with Run workflow. The site has one version, the latest release's.
-The `github-pages` environment accepts deploys from `main` and from `v*` tags only; the
-publish workflow fails a release tagged `X.Y.Z` without the `v` before it builds. Deploy
-Docs does not wait for the PyPI upload ([Releasing](#releasing)): if the publish workflow
-fails, the site documents a version PyPI does not have until the release is fixed.
+and when started by hand with Run workflow. The site has one version, the newest release's
+from `main`. Deploy Docs' first job, **Release from main**, decides with the release branch
+check (`.github/scripts/check_release_branch.py --docs`, see [Releasing](#releasing)): a run
+on `main` deploys, and so does a run on the tag of a release that check passes from `main`. A
+3.x release, or a run started on a 3.x tag, builds and deploys nothing. Any other ref fails
+the job and deploys nothing: a tag not in the release form, a 4.x tag on a commit that is not
+on `main`, or a branch other than `main`.
+
+A release runs Deploy Docs as it is at the tagged commit, and older commits' copies do not
+have that job. So the `github-pages` environment (Settings, Environments) also accepts
+deploys only from `main` and from tags matching `v[4-9]*` or `v[1-9][0-9]*`, the tags of 4.x
+and later. It refuses `v3.*`, a tag with a leading zero such as `v03.2.1`, and any other tag,
+such as `vdocs`. Deploy Docs does not wait for the PyPI upload ([Releasing](#releasing)): if
+the publish workflow fails, the site documents a version PyPI does not have until the release
+is fixed.
 
 ## Building
 
@@ -973,44 +991,50 @@ To release version `X.Y.Z`:
    months after 4.0.0's release date. On 4.0.0, also put that date in the text above the
    table. Merge it.
 2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
-   `github-pages` environment accepts the API reference site's deploy from `v*` tags and
-   `main` only (see [The API reference site](#the-api-reference-site)).
+   `github-pages` environment accepts the API reference site's deploy only from `main` and
+   from `v` tags of 4.x and later (see [The API reference site](#the-api-reference-site)).
 
-These steps release from `main`. A 3.x security release after 4.0.0 needs a release process
-from a maintenance branch first, which does not exist yet (PER-20797): the publish workflow
-refuses a release whose tagged commit is not on `main`, and Deploy Docs deploys the site for
-every release that is not a prerelease, so a 3.x release would replace the 4.x API reference
-site.
+These steps release 4.x and later from `main`. 3.x is released from `release/3.x` instead
+(see [Releasing a 3.x security fix](#releasing-a-3x-security-fix)).
 
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
 `published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z`,
-optionally with a PEP 440 suffix such as `rc1` or `.post1`. Any other tag fails the build,
-including `X.Y.Z` without the `v`, which the `pypi` environment would refuse to deploy
-after the build, and the hyphenated `X.Y.Z-rc.N` form older releases used. Its
-`X.Y.Z` must equal the `X.Y.Z` that `[project].version` in `pyproject.toml` begins with at
-the tagged commit (`.github/scripts/check_release_version.py`), so a tag on a commit that
-does not declare that version, such as one on `main` before the version-bump pull request
-merged, fails before anything is built. The check does not tie the tag to the merge commit:
+optionally followed by `aN`, `bN` or `rcN`, then `.postN`, then `.devN`, with no leading zero
+in any number: a version as PEP 440 normalizes it, such as `v4.0.0rc1` or `v4.0.0.post1`.
+Any other tag fails the release before the build, including `X.Y.Z` without the `v`, which
+the `pypi` environment would refuse to deploy after the build, the hyphenated `X.Y.Z-rc.N`
+form older releases used, and `vX.Y.Z.N`, which would publish a final release the commit
+does not declare. Its `X.Y.Z` must equal the `X.Y.Z` that
+`[project].version` in `pyproject.toml` begins with at the tagged commit
+(`.github/scripts/check_release_version.py`), so a tag on a commit that does not declare that
+version, such as one on `main` before the version-bump pull request merged, fails before
+anything is built. The check does not tie the tag to the merge commit:
 a tag on a later commit that still declares the version passes it, so tag the commit that
 step 2 above names. The tag then sets the published version, suffix included: the build
 writes it into `[project].version`. PyPI accepts each version once, so a version published
 from the wrong commit could not be replaced.
 
 A published GitHub release is immutable, and its tag cannot be moved. So when a release
-fails a check that runs before the build (**Tagged commit is on main**, or the tag check
-of **Build distribution**), fixing it takes a new release with a new tag on the right
-commit: the next patch version, or the same version with a `.post1` suffix. A release
-whose later job failed, such as a flaky test or an upload PyPI refused, can re-run that job
-on the same tag.
+fails a check that runs before the build because of its tag or its commit (**Tagged commit is
+on its release branch**, or the tag check of **Build distribution**), fixing it takes a new
+release with a new tag on the right commit: the next patch version, or the same version with
+a `.post1` suffix. A 3.x release that failed the branch check only for being Latest, a
+release whose branch check did not run because a git or gh command failed, such as for a
+GitHub outage or a token error (**Release branch check did not run**), and a release whose
+later job failed, such as a flaky test or an upload PyPI refused, can re-run that job on the
+same tag.
 
 Publish one release at a time. A second release waits for the first to finish rather than
 cancelling it, but GitHub keeps only one waiting run: a third release cancels the waiting
 one, which must then be re-run. Two checks run first, and the build starts only if both
 pass:
 
-- **Tagged commit is on main** fails unless the tagged commit is on `main`
-  (`git merge-base --is-ancestor`). A release runs the workflow as it is at the tagged
-  commit, so the job fails a release from a commit that is not on `main` only when that
+- **Tagged commit is on its release branch** fails unless the tagged commit is on the
+  branch the tag's major version is released from: `main` for 4.x and later, `release/3.x`
+  for 3.x (`.github/scripts/check_release_branch.py`, `git merge-base --is-ancestor`). It
+  fails a tag of any other major, and a 3.x release while `release/3.x` does not exist or
+  while the release is marked Latest. A release runs the workflow as it is at the tagged
+  commit, so the job fails a release from a commit that is not on its branch only when that
   commit's workflow has the job, as an older branch's may not. Releases from other commits
   are stopped by the `pypi` environment's rules and the release-tag ruleset (below).
 - **Tests** runs every job of `.github/workflows/test.yml` on the tagged commit, through
@@ -1063,3 +1087,82 @@ publishing, delete that secret and revoke the token on pypi.org: nothing reads i
 
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
 **Tests** are `test.yml`'s, with their own caches and timeouts.
+
+### Releasing a 3.x security fix
+
+From 4.0.0, `main` is 4.x. 3.x gets security fixes, and only those, for 12 months after
+4.0.0's release date, the date `SECURITY.md` gives. A security fix includes a runtime floor
+raised past an advisory rated HIGH or above. They are released from `release/3.x`, a branch
+cut from the `v3.2.0` tag, which the same rules as `main` protect: pull requests only, the `CI`
+check and a code owner's review, no force push and no deletion.
+
+1. Fix it on `main` first, in a pull request, as any change, and merge it. Fix it on
+   `release/3.x` alone only when `main` does not have the problem.
+2. Pick the fix into a branch from `release/3.x`, and open a pull request into
+   `release/3.x`:
+
+   ```sh
+   git fetch origin release/3.x
+   git switch -c fix/3x-<what> origin/release/3.x
+   git cherry-pick -x <the merge commit on main>
+   ```
+
+   Resolve what does not apply, and keep the change to the fix itself: no feature, no
+   refactor, no dependency update beyond the floors the advisory needs. Its `CI` runs
+   `release/3.x`'s own `test.yml`.
+3. In that pull request or one after it, run `uv version --no-sync 3.Y.Z` with the next
+   patch version, and merge it.
+4. Publish the release on that merge commit, and do not mark it Latest. With the GitHub CLI:
+
+   ```sh
+   gh release create v3.Y.Z --target <the merge commit on release/3.x> --latest=false \
+     --title v3.Y.Z --notes-file <notes>
+   ```
+
+   On the web, choose the commit as the target and clear **Set as the latest release**.
+   GitHub marks a new release Latest unless told not to, and Latest belongs to the newest
+   release from `main`.
+
+The release runs `release/3.x`'s copy of `python-sdk-publish.yml`, with the checks and jobs
+described above. **Tagged commit is on its release branch** fails it when the tagged commit is
+not on `release/3.x`, and when the release is marked Latest; for the latter, mark the newest
+release from `main` Latest (`gh release edit <its tag> --latest`) and re-run the failed jobs.
+`release/3.x`'s Deploy Docs builds and deploys nothing for a `v3.*` tag, so the API reference
+site stays on 4.x.
+
+`release/3.x` gets no Dependabot security updates: GitHub opens those against the default
+branch only. Every Monday, `security.yml` on `main` starts `release/3.x`'s own copy of the
+workflow, which audits that branch's dependency trees and scans its history, and posts the
+result to Slack under the branch's name. If `release/3.x` does not exist, the job that starts
+it fails, and `main`'s message says that `release/3.x` was not scanned. Two Dependabot entries
+with `target-branch: release/3.x` keep that branch's dependency-group pins (dev and docs) and
+its action pins current, in one pull request per ecosystem a week, minor and patch updates
+only. They leave the runtime dependencies alone: raise a runtime floor on `release/3.x` by
+hand, for an advisory only.
+
+`.github/scripts/check_release_branch.py` says which branch releases which major version
+(`MAIN_MAJOR` and `MAINTENANCE_BRANCHES`). Deploy Docs runs it with `--docs`, so it skips the
+tags of each maintenance branch from the same list.
+
+When the 12 months end, stop releasing 3.x, and keep `release/3.x` as the record of what 3.x
+shipped. In one pull request into `main`:
+
+- In `.github/workflows/security.yml`, delete the `release-3x` job, `release-3x` from the
+  `needs` of the `notify` job, and, in its **Render Slack message** step, the
+  `RELEASE_3X_RESULT` line and the `if` that posts the `release/3.x scan` line.
+- In `.github/dependabot.yml`, delete the two entries with `target-branch: "release/3.x"`
+  and the comment above them.
+- In `.github/scripts/check_release_branch.py`, delete the 3 from `MAINTENANCE_BRANCHES`,
+  which leaves it empty. The branch check then fails a 3.x tag, and Deploy Docs fails a run
+  on one rather than skipping it. The Latest check and the `--docs` skip stay, unused until
+  another major gets a maintenance branch.
+- In `.github/scripts`, delete the tests and parameters marked `release_3x`
+  (`rg -n release_3x .github/scripts`), the rest of the "weekly scan of release/3.x"
+  section of `test_check_release_branch.py`, the `release_3x` marker in `pytest.ini`, and
+  `release-3x` from the `notify` `needs` that `test_secret_scans.py` expects.
+- Update what `SECURITY.md` (the 3.x row and the text above the table), `README.md`
+  ("3.x support") and this file say about 3.x releases, and the comments and docstrings
+  that `rg -n 'release/3\.x|release-3x|release_3x' .github` still finds.
+
+The CI script tests (see [The CI scripts' tests](#the-ci-scripts-tests)) and
+`uv run prek run --all-files` then pass.

@@ -155,3 +155,70 @@ updates:
     commit-message:
       prefix: "deps"
       prefix-development: "deps-dev"
+
+  # release/3.x, from which 3.x gets security fixes for 12 months after 4.0.0
+  # (CONTRIBUTING.md, "Releasing a 3.x security fix"). Dependabot opens security
+  # updates against the default branch only, and an entry with `target-branch`
+  # makes version updates alone, with none of the options of the entries above.
+  # So these two keep the branch's dev and docs pins and its action pins current:
+  # the dependency audit of a pull request into release/3.x fails on a HIGH
+  # advisory in the dev or docs tree too, and its release workflow runs those
+  # actions. Runtime dependencies are left out (`allow` below): a 3.x release
+  # raises a runtime floor only for an advisory, by hand, in the fix picked from
+  # main, and the weekly scan of release/3.x (security.yml) finds such advisories.
+  # Minor and patch updates only, in one pull request per ecosystem a week. The
+  # pre-commit hooks get no entry: they run in CI only and ship nothing.
+  #
+  # While release/3.x does not exist, Dependabot fails these two entries ("The
+  # branch 'release/3.x' specified in the target-branch field does not exist")
+  # and runs the others. Delete them when the 12 months end.
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "release/3.x"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    # See the entry for main.
+    versioning-strategy: increase
+    allow:
+      # The dependency groups (dev, docs and the pydantic lanes), not
+      # [project].dependencies.
+      - dependency-type: "development"
+    cooldown:
+      default-days: 7
+    groups:
+      release-3x:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # pydantic and uv_build are updated by hand; see the entry for main.
+      - dependency-name: "pydantic"
+      - dependency-name: "uv_build"
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    target-branch: "release/3.x"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      release-3x:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"

@@ -10,7 +10,8 @@ directories with stand-ins for gitleaks and TruffleHog that record how they were
 and write planted reports. They read the workflows with yq (mikefarah v4) and run the
 install steps, the weekly gitleaks step, the step that posts where TruffleHog's verified
 secrets are and the Slack message step with stand-ins for curl, gitleaks and the audit's
-formatter. They need bash, git, jq, tar and curl on PATH.
+formatter; that message also says when the run did not start the release/3.x scan. They
+need bash, git, jq, tar and curl on PATH.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_secret_scans.py
@@ -822,7 +823,12 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
     post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
     assert scan["env"]["LOCATIONS_FILE"] == post["env"]["LOCATIONS_FILE"]
     assert post["if"] == "${{ failure() }}"
-    assert security_workflow["jobs"]["notify"]["needs"] == ["audit", "gitleaks", "trufflehog"]
+    assert security_workflow["jobs"]["notify"]["needs"] == [
+        "audit",
+        "gitleaks",
+        "trufflehog",
+        "release-3x",
+    ]
 
 
 # --- where the verified secrets are, posted to Slack --------------------------------
@@ -1034,6 +1040,7 @@ def test_slack_says_when_the_history_holds_no_verified_secret(
         "TRUFFLEHOG_RESULT": "success",
         "GITLEAKS_RESULT": "success",
         "GITLEAKS_FINDINGS": "3",
+        "RELEASE_3X_RESULT": "success",
     }
 
     text = render_slack(security_workflow, tmp_path, results)
@@ -1052,6 +1059,7 @@ def test_slack_raises_the_alarm_when_trufflehog_did_not_pass(
         "TRUFFLEHOG_RESULT": trufflehog_result,
         "GITLEAKS_RESULT": "failure",
         "GITLEAKS_FINDINGS": "",
+        "RELEASE_3X_RESULT": "success",
         "REPO": "permitio/permit-python",
         "RUN_URL": "https://run",
     }
@@ -1064,3 +1072,55 @@ def test_slack_raises_the_alarm_when_trufflehog_did_not_pass(
     assert "Where each working secret is was posted before this message." in text[-3]
     assert text[-2] == ">https://run"
     assert text[-1] == ":warning: *gitleaks: failure.* The history was not scanned. See https://run"
+
+
+# A run on main starts the release/3.x scan (release-3x), whose own run posts its results.
+# A run of another branch's copy skips that job.
+@pytest.mark.release_3x
+@pytest.mark.parametrize("release_3x_result", ["success", "skipped"])
+def test_slack_says_nothing_of_release_3x_when_its_scan_started_or_was_not_due(
+    security_workflow: dict[str, Any], tmp_path: Path, release_3x_result: str
+) -> None:
+    results = {
+        "TRUFFLEHOG_RESULT": "success",
+        "GITLEAKS_RESULT": "success",
+        "GITLEAKS_FINDINGS": "0",
+        "RELEASE_3X_RESULT": release_3x_result,
+    }
+
+    text = render_slack(security_workflow, tmp_path, results)
+
+    assert text[-1] == "*gitleaks:* 0 finding(s) in code scanning to review."
+    assert not [line for line in text if "release/3.x" in line]
+
+
+@pytest.mark.release_3x
+@pytest.mark.parametrize("release_3x_result", ["failure", "cancelled"])
+def test_slack_says_when_release_3x_was_not_scanned(
+    security_workflow: dict[str, Any], tmp_path: Path, release_3x_result: str
+) -> None:
+    results = {
+        "TRUFFLEHOG_RESULT": "success",
+        "GITLEAKS_RESULT": "success",
+        "GITLEAKS_FINDINGS": "0",
+        "RELEASE_3X_RESULT": release_3x_result,
+        "RUN_URL": "https://run",
+    }
+
+    text = render_slack(security_workflow, tmp_path, results)
+
+    assert text[-1] == (
+        f":warning: *release/3.x scan: {release_3x_result}.* This run did not start it, so "
+        "release/3.x was not scanned. See https://run"
+    )
+
+
+def test_each_slack_message_names_the_branch_it_scanned(
+    security_workflow: dict[str, Any],
+) -> None:
+    # release/3.x runs this workflow too, and posts to the same channel.
+    branch_label = "${{ github.repository }} (${{ github.ref_name }})"
+    render = steps_named(security_workflow, "notify", "Render Slack message")
+    post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
+    assert render["env"]["REPO"] == branch_label
+    assert post["env"]["REPO"] == branch_label

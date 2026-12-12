@@ -7,13 +7,22 @@ name: Deploy Docs
 # plain `pip install permit` does not install one. The `released` activity is
 # what does that: it fires when a release that is not a prerelease is published,
 # and when a prerelease is changed to a release, which `published` does not fire
-# for. A manual run deploys whatever ref it is started on.
+# for. A manual run deploys only from main or from a release tag of main (below).
 #
 # The build is the docs job's in test.yml, with the same install step and the same
 # gate (.github/scripts/check_docs_build.py; test_check_docs_build.py keeps the
 # two in step), so a release whose site has a broken link, a docstring warning or
-# no llms.txt does not deploy. The github-pages environment accepts deploys from main and
-# from v* tags only.
+# no llms.txt does not deploy.
+#
+# The site keeps one version, the newest from main. The release-check job decides
+# whether a run deploys, with the publish workflow's branch check
+# (.github/scripts/check_release_branch.py --docs): a run on main deploys, and so does
+# a run on the tag of a release that check passes from main. A 3.x release, from
+# release/3.x, deploys nothing, so it never replaces that site. Any other ref, such as
+# a 4.x tag on a release/3.x commit or a tag not in the release form, fails that job.
+# A release runs this file as it is at the tagged commit, so the github-pages
+# environment also accepts deploys only from main and from tags of 4.x and later
+# (CONTRIBUTING.md, "The API reference site").
 on:
   release:
     types: [released]
@@ -30,8 +39,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # GITHUB_REF is refs/tags/<tag> in a release. The script writes deploy=true or
+  # deploy=false to GITHUB_OUTPUT, and fails a ref that is neither main nor a release
+  # tag. .github/scripts/test_check_release_branch.py runs this step against a planted
+  # origin.
+  release-check:
+    name: Release from main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # the checkout, and the fetch of main
+    outputs:
+      deploy: ${{ steps.check.outputs.deploy }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Python setup
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Check that this run deploys a release from main
+        id: check
+        shell: bash
+        run: >-
+          python .github/scripts/check_release_branch.py --docs
+          "${GITHUB_REF}" "${GITHUB_SHA}" "${GITHUB_REPOSITORY}"
+
   build:
     name: Build
+    # The deploy job needs this one, so it skips too.
+    needs: release-check
+    if: needs.release-check.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     # A build takes about a minute; the limit stops a hung one.
     timeout-minutes: 15

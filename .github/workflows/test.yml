@@ -1518,7 +1518,8 @@ jobs:
       # shellcheck, which also run bash, jq, yq and shellcheck from the runner
       # image, the tests of audit-deps.sh's Trivy scan, which run the Trivy
       # installed above and download its vulnerability database, the tests of
-      # the release workflow's tag check, which read it with yq, the tests of
+      # the release workflow's tag check, which read it with yq, the tests of its
+      # release branch check, which run git, gh's stand-in and bash, the tests of
       # the wheel and sdist check, which read both workflows that run it, and
       # the tests of the scratch environments' steps and of the PDP log steps,
       # which run their bash, the tests of the skipped-test check, and the tests
@@ -1530,7 +1531,7 @@ jobs:
           .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py
           .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py
           .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
-          .github/scripts/test_check_release_version.py
+          .github/scripts/test_check_release_version.py .github/scripts/test_check_release_branch.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
           .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
           .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py

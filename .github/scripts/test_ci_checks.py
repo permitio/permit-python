@@ -3,8 +3,8 @@
 The gate tests read the workflows and the local actions: no `if:` or `continue-on-error`
 may skip the audit action's gate step or the steps and jobs that run the action, but for
 test.yml's audit job in a release, and no workflow but the release workflow may read
-RELEASE_SKIP_AUDIT_GATE. The release must build only after its main check, whose step
-runs here against a planted origin, and after test.yml, to which it grants every
+RELEASE_SKIP_AUDIT_GATE. The release must build only after its branch check
+(test_check_release_branch.py runs it) and after test.yml, to which it grants every
 permission test.yml's jobs ask for and passes PROJECT_API_KEY by name.
 
 The CI job, the job-list check and the local actions' shellcheck are bash in a workflow
@@ -1027,10 +1027,9 @@ def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
     ]
 
 
-# --- the release runs the tests on a commit on main ------------------------------
+# --- the release runs the tests on a commit on its release branch ----------------
 
 PUBLISH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "python-sdk-publish.yml"
-MAIN_CHECK_STEP = ("main-check", "Check that the tagged commit is on main")
 NOT_IN_A_RELEASE = "github.event_name != 'release'"
 LEVELS = {"none": 0, "read": 1, "write": 2}
 
@@ -1040,14 +1039,14 @@ def publish() -> dict[str, Any]:
     return read_workflow(PUBLISH_WORKFLOW)
 
 
-def test_the_release_builds_only_after_the_main_check_and_the_tests(
+def test_the_release_builds_only_after_the_branch_check_and_the_tests(
     publish: dict[str, Any], workflow: dict[str, Any]
 ) -> None:
     jobs = publish["jobs"]
-    assert jobs["build"]["needs"] == ["main-check", "test"]
+    assert jobs["build"]["needs"] == ["branch-check", "test"]
     assert jobs["scan"]["needs"] == ["build"]
     assert jobs["publish"]["needs"] == ["scan"]
-    assert not {"if", "continue-on-error"} & (jobs["main-check"].keys() | jobs["test"].keys())
+    assert not {"if", "continue-on-error"} & (jobs["branch-check"].keys() | jobs["test"].keys())
     assert jobs["test"]["uses"] == "./.github/workflows/test.yml"
     # By name: `secrets: inherit` would hand test.yml every secret the release can read.
     assert jobs["test"]["secrets"] == {"PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}"}
@@ -1109,119 +1108,6 @@ def test_in_a_release_only_the_pull_request_jobs_the_audit_and_the_advisory_jobs
     assert workflow["jobs"]["dependency-review"]["if"] == "github.event_name == 'pull_request'"
     # CI must run in a release whatever happened, as on any other event.
     assert workflow["jobs"]["ci"]["if"] == "always()"
-
-
-class Origin:
-    """A bare repository standing in for GitHub, and a clone of it as the checkout."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        self.env = {
-            "PATH": os.environ["PATH"],
-            "HOME": str(tmp_path),
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@example.com",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@example.com",
-        }
-        self.bare = tmp_path / "origin.git"
-        self.work = tmp_path / "work"
-        self.checkout = tmp_path / "checkout"
-        self.git(tmp_path, "init", "-q", "--bare", "-b", "main", str(self.bare))
-        self.git(tmp_path, "clone", "-q", str(self.bare), str(self.work))
-
-    def git(self, cwd: Path, *args: str) -> str:
-        completed = subprocess.run(  # noqa: S603 - git builds the planted repositories
-            [tool("git"), *args], cwd=cwd, env=self.env, capture_output=True, text=True, check=True
-        )
-        return completed.stdout.strip()
-
-    def commit(self, message: str) -> str:
-        self.git(self.work, "commit", "-q", "--allow-empty", "-m", message)
-        return self.git(self.work, "rev-parse", "HEAD")
-
-    def publish(self, *refspecs: str) -> None:
-        self.git(self.work, "push", "-q", "origin", *refspecs)
-
-    def check(self, step: dict[str, Any], tagged: str) -> subprocess.CompletedProcess[str]:
-        """Clone as the release's checkout does, then run the step for the tagged commit."""
-        self.git(
-            self.work.parent, "clone", "-q", "--no-checkout", str(self.bare), str(self.checkout)
-        )
-        self.git(self.checkout, "checkout", "-q", "--detach", tagged)
-        # actions/checkout, with fetch-depth: 0, fetches every branch; the step must not
-        # rely on that, so the clone's own origin/main is removed first.
-        self.git(self.checkout, "update-ref", "-d", "refs/remotes/origin/main")
-        assert step["shell"] == "bash"
-        script = self.work.parent / "step.sh"
-        script.write_text(step["run"], encoding="utf-8")
-        return subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
-            [tool("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-            env={**self.env, "GITHUB_SHA": tagged},
-            cwd=self.checkout,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-
-def test_the_release_goes_on_when_the_tagged_commit_is_on_main(
-    publish: dict[str, Any], tmp_path: Path
-) -> None:
-    origin = Origin(tmp_path)
-    tagged = origin.commit("release 3.1.0")
-    origin.commit("a later commit on main")
-    origin.publish("HEAD:main")
-
-    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
-
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert completed.stdout.strip().endswith(f"{tagged} is on main.")
-
-
-def test_the_release_stops_when_the_tagged_commit_is_not_on_main(
-    publish: dict[str, Any], tmp_path: Path
-) -> None:
-    origin = Origin(tmp_path)
-    origin.commit("main")
-    origin.publish("HEAD:main")
-    tagged = origin.commit("only on a branch")
-    origin.publish("HEAD:refs/heads/feature", f"{tagged}:refs/tags/v9.9.9")
-
-    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
-
-    assert completed.returncode == 1
-    assert completed.stdout.startswith(
-        "::error title=Release not from main::"
-        f"The release tag names {tagged}, which is not on main."
-    )
-
-
-def test_a_tag_named_origin_main_does_not_stand_in_for_main(
-    publish: dict[str, Any], tmp_path: Path
-) -> None:
-    # git resolves the short name origin/main to refs/tags/origin/main before
-    # refs/remotes/origin/main, and the checkout fetches every tag.
-    origin = Origin(tmp_path)
-    origin.commit("main")
-    origin.publish("HEAD:main")
-    tagged = origin.commit("only on a branch")
-    origin.publish("HEAD:refs/heads/feature", f"{tagged}:refs/tags/origin/main")
-
-    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
-
-    assert completed.returncode == 1, completed.stdout + completed.stderr
-    assert completed.stdout.startswith("::error title=Release not from main::")
-
-
-def test_the_main_check_reads_the_whole_history(publish: dict[str, Any]) -> None:
-    (checkout,) = [
-        s
-        for s in publish["jobs"]["main-check"]["steps"]
-        if "actions/checkout@" in s.get("uses", "")
-    ]
-    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
 
 
 # --- every pull-requests: write grant says why ------------------------------------
