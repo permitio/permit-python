@@ -21,7 +21,7 @@ This extension makes the site show what a type checker sees:
   it returns a context manager: a type checker sees ``contextlib._GeneratorContextManager``.
   Its return type shows as ``contextlib.AbstractContextManager``, that class's public base,
   of the type the generator yields.
-- pydantic v1 models. The ``description`` of a field's ``Field(...)`` becomes the field's
+- pydantic models. The ``description`` of a field's ``Field(...)`` becomes the field's
   docstring, and its default the field's value. The descriptions come from the API's
   OpenAPI spec, which writes placeholders such as ``<resource_key:resource_instance_key>``;
   each one not already in backticks is put in backticks, or the page would render it as an
@@ -40,7 +40,7 @@ from typing import Any
 import griffe
 
 _DEPRECATION_DECORATORS = frozenset({"permit.utils.deprecation.deprecated"})
-_PYDANTIC_FIELDS = frozenset({"pydantic.Field", "pydantic.v1.Field"})
+_PYDANTIC_FIELDS = frozenset({"pydantic.Field"})
 _CONTEXT_MANAGER_DECORATORS = frozenset({"contextlib.contextmanager"})
 # A code span, or what Python-Markdown passes through as an HTML tag: `<`, a letter, and no
 # `<` or `>` up to the next `>`. URL and email autolinks, which render as links, are left
@@ -245,8 +245,7 @@ class PermitDocs(griffe.Extension):
     def on_module_members(self, *, mod: griffe.Module, **kwargs: Any) -> None:
         """Put back what the ``if TYPE_CHECKING:`` branch binds where the runtime rebinds it.
 
-        Only a runtime class or assignment is replaced. A runtime import, such as the
-        pydantic imports every model module makes per pydantic major, stays.
+        Only a runtime class or assignment is replaced. A runtime import stays.
         """
         for path, checked in self._checked_bindings.items():
             parent_path, name = path.rsplit(".", 1)

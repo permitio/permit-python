@@ -21,7 +21,7 @@ from operator import attrgetter
 from typing import Any
 
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit import Permit, TenantDetails

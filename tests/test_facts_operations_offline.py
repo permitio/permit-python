@@ -16,7 +16,7 @@ pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.models import (
@@ -582,7 +582,7 @@ def test_request_and_response(
         assert result is None
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)

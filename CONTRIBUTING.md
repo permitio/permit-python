@@ -26,9 +26,7 @@ The SDK itself supports Python 3.11 and later.
 
 The ruff, mypy, ty and typos hooks run through `uv run --locked`, which syncs `.venv` to `uv.lock`
 before running the tool, so the versions in `uv.lock` are the only ones in play; the hooks fail
-if `uv.lock` is out of date with `pyproject.toml`. That sync uses the default groups, so a commit
-also switches a `.venv` synced with `--group pydantic-v1` back to pydantic 2.x. To run every
-hook on every file, as CI does:
+if `uv.lock` is out of date with `pyproject.toml`. To run every hook on every file, as CI does:
 
 ```sh
 uv run prek run --all-files
@@ -65,15 +63,6 @@ uv run ty check                # the same files with ty's default rules
 uv run typos                   # spelling
 ```
 
-The SDK is type-checked against both pydantic majors, because it imports pydantic differently
-per major. CI runs mypy and ty once more under pydantic 1; do the same locally when touching a
-pydantic import:
-
-```sh
-uv run --group pydantic-v1 mypy
-uv run --group pydantic-v1 ty check
-```
-
 ## Dependencies
 
 - Runtime requirements are `[project].dependencies` in `pyproject.toml`. They are open
@@ -92,8 +81,10 @@ uv run --group pydantic-v1 ty check
   skill's `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor.
   Read the new release's changelog too, and describe in both C3 sections any change your
   users will see, as they do for loguru 0.8.0's default format. pydantic is the exception:
-  Dependabot does not update it, and its floors are set per Python range for the reasons in
-  the comments above its lines.
+  Dependabot does not update it, and it has one floor per Python range: the lowest release
+  that installs on that Python, has no known advisory and passes the offline suite there,
+  for the reasons in the comments above its lines. The `compatibility` job's `floor` legs
+  run the suite on those floors.
 - Dev tools are exact pins in the `dev` dependency group, which `uv sync` installs by
   default.
 - The `uv` pin there is the uv CI runs. Every `astral-sh/setup-uv` step but the publish
@@ -112,18 +103,18 @@ uv run --group pydantic-v1 ty check
   `--exclude-newer-package` to `uv lock` on the command line is not enough: `uv.lock`
   records the options it was locked with, so `uv lock --check` and `uv sync --locked` then
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
-- The dependency audit (`.github/scripts/audit-deps.sh`) resolves ten trees. On Python 3.11
-  it resolves the runtime dependencies alone at their current resolution and, under each
-  pydantic major, with `--resolution lowest-direct` (each runtime dependency at its floor) and
-  with `--resolution lowest` (every package, transitive ones included, at the lowest release
-  the ranges allow). On Python 3.14 it resolves them at their current resolution and with
-  `--resolution lowest` under each pydantic major. The other two trees are the runtime plus
+- The dependency audit (`.github/scripts/audit-deps.sh`) resolves seven trees. On Python 3.11
+  it resolves the runtime dependencies alone at their current resolution, with
+  `--resolution lowest-direct` (each runtime dependency at its floor) and with
+  `--resolution lowest` (every package, transitive ones included, at the lowest release the
+  ranges allow). On Python 3.14 it resolves them at their current resolution and with
+  `--resolution lowest`. The other two trees are the runtime plus
   `dev` dependencies on Python 3.11, and the runtime plus `docs` dependencies on Python 3.14
   at the versions `uv.lock` pins, which build the API reference site. A fixable HIGH or
   CRITICAL advisory in any tree fails the pull request and weekly audits; the release gate
   reads the runtime trees only, so an advisory in a tool of the `dev` or `docs` group does
   not hold up a release.
-- The six lowest-version trees are the ones `uv lock` and Dependabot never reach:
+- The three lowest-version trees are the ones `uv lock` and Dependabot never reach:
   Dependabot's uv updates move `uv.lock` without raising a floor, and the minimum of a
   transitive dependency is set by the package that requires it, not by `pyproject.toml`.
   When one of them has a blocking advisory, the gate's log, its annotation, the report's
@@ -140,8 +131,7 @@ uv run --group pydantic-v1 ty check
 - The audit scans the lowest and the newest versions the ranges allow, not the releases
   between them (PER-20598). An advisory confined to a range in the middle, such as
   CVE-2026-104874 in multidict 6.7.0 to 6.9.0 while the floor was 4.5, reaches none of the
-  trees, and neither does the pydantic 2 floor on Python 3.13 (2.8.0), which lies between
-  the 3.11 and 3.14 floors. Raise the floor past such a range by hand when its advisory is
+  trees. Raise the floor past such a range by hand when its advisory is
   published, with a test like the multidict one in `tests/test_offline_regressions.py`.
 - When the fixed version of an advisory cannot be installed on a supported Python,
   `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
@@ -181,22 +171,21 @@ against local mock servers and need no PDP, API key or network access:
 uv run pytest -m "not e2e"
 ```
 
-Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`), except the
-one `import permit` issues on pydantic 1 on purpose. The migration skill's and the CI
-scripts' tests do the same with their own configs.
+Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`). The
+migration skill's and the CI scripts' tests do the same with their own configs.
 
 ### Skipped tests
 
 A skipped test is a test that did not run, so CI fails a run that skipped one without a
-ticket. The `pytest` jobs and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
+ticket. The `pytest` job and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
 and `.github/scripts/check_skipped_tests.py` reads it: each skipped test's reason must
 name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
 `.github/scripts/skipped_tests_allowlist.json` must name the test, the reason and a
 ticket: the ticket that explains the skip, or that the test waits for. Entries are for
-tests that skip by design in some runs, such as the pydantic 1 tests on pydantic 2, and
-for tests CI cannot run yet. `e2e (cloud PDP)`, and the step of `pytest (Pydantic
-pydantic>=2.0.0)` that runs `tests/test_environment_copy_e2e.py` (see [End-to-end
-tests](#end-to-end-tests)), fail on any skipped test. The check runs only in those jobs; to
+tests that skip by design in some runs, such as the cloud PDP tests wherever a PDP container
+runs, and for tests CI cannot run yet. `e2e (cloud PDP)`, and the step of `pytest` that runs
+`tests/test_environment_copy_e2e.py` (see [End-to-end tests](#end-to-end-tests)), fail on any
+skipped test. The check runs only in those jobs; to
 run it on a local run:
 
 ```sh
@@ -205,30 +194,18 @@ uv run python .github/scripts/check_skipped_tests.py junit.xml \
   --allowlist .github/scripts/skipped_tests_allowlist.json
 ```
 
-### Both pydantic majors
-
-The SDK supports pydantic 1 and 2, and CI runs the suite once per major. Each major is a
-dependency group, and both resolutions are in `uv.lock`:
-
-```sh
-uv run --group pydantic-v1 pytest -m "not e2e"   # pydantic 1.x
-uv run --group pydantic-v2 pytest -m "not e2e"   # pydantic 2.x
-```
-
-`uv run` syncs `.venv` to the groups it is given before running the command, so pass the
-group every time: a plain `uv run` switches back to the default resolution (pydantic 2.x).
-
 ### Other Python versions
 
 ```sh
-uv run --python 3.11 --group pydantic-v2 pytest -m "not e2e"
+uv run --python 3.11 pytest -m "not e2e"
 ```
 
 `--python` rebuilds `.venv` with that interpreter, and the next `uv run` without it
 rebuilds `.venv` with the `.python-version` one.
 
 CI's `compatibility` job runs the offline tests on Python 3.11 to 3.14, both at the lowest
-versions the runtime requirements allow and at the newest.
+versions the runtime requirements allow (pydantic's floor for that Python included) and at
+the newest.
 
 ### Type checking
 
@@ -325,20 +302,19 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
 The tests marked `e2e` talk to a real Permit environment through a running PDP. `uv run
 pytest` with no arguments runs the whole suite (`testpaths` is `tests/`).
 
-`.github/workflows/test.yml` runs the e2e tests in four jobs. Each job creates its own
+`.github/workflows/test.yml` runs the e2e tests in three jobs. Each job creates its own
 scratch environment in the CI project and deletes it when the job ends, whether the tests
 passed or not:
 
-- `pytest (Pydantic pydantic<2.0.0)` and `pytest (Pydantic pydantic>=2.0.0)`, which the `CI`
-  job needs, run the whole suite against a PDP container. Its image is `PINNED_PDP_IMAGE` at
+- `pytest`, which the `CI` job needs, runs the whole suite against a PDP container. Its image is `PINNED_PDP_IMAGE` at
   the top of the workflow: `permitio/pdp-v2` pinned by version and digest, so a new PDP
   release cannot fail `CI`.
-- `e2e (latest PDP image)` does not block a pull request: `CI` does not need it. Once both
-  `pytest` jobs pass, it runs the whole suite on pydantic 2 against `permitio/pdp-v2:latest`
+- `e2e (latest PDP image)` does not block a pull request: `CI` does not need it. Once
+  `pytest` passes, it runs the whole suite against `permitio/pdp-v2:latest`
   and logs the digest `:latest` resolved to. If it fails while `pytest` passes, the newest
   PDP release behaves differently from the pinned one.
 - `e2e (cloud PDP)`, the other leg of that job, does not block a pull request either. Once
-  both `pytest` jobs pass, it runs `tests/test_cloud_pdp_e2e.py` against the hosted cloud
+  `pytest` passes, it runs `tests/test_cloud_pdp_e2e.py` against the hosted cloud
   PDP, `https://cloudpdp.api.permit.io`, with no container. Its tests create a small RBAC
   policy in the scratch environment, wait for the cloud PDP to apply it, and check the exact
   answers of `check`, `bulk_check`, `get_user_permissions`, `get_user_tenants` and
@@ -349,8 +325,8 @@ passed or not:
 
 A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
 no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
-opened, while Dependabot is the one that last updated it, the `pytest` jobs skip their e2e
-steps, run the suite with `-m "not e2e"` and say so in their job summary, and both `e2e`
+opened, while Dependabot is the one that last updated it, the `pytest` job skips its e2e
+steps, runs the suite with `-m "not e2e"` and says so in its job summary, and both `e2e`
 legs are skipped. The e2e tests run on `main` once the pull request merges. A push by anyone
 else to that pull request runs them as usual.
 
@@ -371,14 +347,14 @@ The jobs set:
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
   `tests/endpoints/test_envs.py`. Its two tests need an organization-level and a
   project-level key, so they skip in CI, each with an allowlist entry.
-- `PERMIT_API_COVERAGE_RECORD`, in the `pytest` jobs only: where the request recorder writes
+- `PERMIT_API_COVERAGE_RECORD`, in the `pytest` job only: where the request recorder writes
   the requests the tests send. The `API Coverage` job reads the e2e tests' requests from
   it (see "API coverage report").
 
 `tests/test_environment_copy_e2e.py`, the e2e test of `environments.copy_async()` and
 `get_copy_result()`, needs a project-level key, which the scratch environment's key is not.
 So the jobs above leave it out (`--ignore`), and the `Environment copy test (project-level
-key)` step of `pytest (Pydantic pydantic>=2.0.0)` runs it on its own, with
+key)` step of `pytest` runs it on its own, with
 `PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
 that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
 fixed keys in the CI project, which concurrent runs share. The test makes two environments
@@ -401,7 +377,7 @@ PROJECT_PDP_API_KEY="$PROJECT_API_KEY" uv run pytest tests/test_environment_copy
 ```
 
 Without `API_TIER=prod` (or an explicit `PDP_CONTROL_PLANE`), `tests/conftest.py` sends API
-calls to `http://localhost:8000`. To reproduce the `pytest` jobs locally with an
+calls to `http://localhost:8000`. To reproduce the `pytest` job locally with an
 environment-level API key, on the PDP image they pin:
 
 ```sh
@@ -511,13 +487,13 @@ that list (Settings, Actions, General) before a pull request uses it.
 ### Coverage report
 
 The `Coverage report` job shows the SDK's line coverage, which is a different thing from the
-[API coverage report](#api-coverage-report). The `pytest` jobs and both legs of
+[API coverage report](#api-coverage-report). The `pytest` job and both legs of
 `e2e-unpinned-pdp` run their tests under `coverage run`, with the settings in
 `[tool.coverage]` in `pyproject.toml`: the `permit` package is measured, without the
 generated `permit/api/models.py`. Each job uploads its data in a directory named after its
 artifact, and the job combines it and writes the artifacts the data came from, the total and
 a table of the files with lines no test ran to its job summary
-(`.github/scripts/coverage_summary.sh`). A lane that failed before its tests ran uploads no
+(`.github/scripts/coverage_summary.sh`). A job that failed before its tests ran uploads no
 data, and a data file coverage cannot read is left out (the summary says how many, from
 which artifacts), so check the artifact list before reading a lower total as your change's.
 It never blocks a merge: `CI` does not need it, it sets `continue-on-error`, and when there
@@ -578,7 +554,7 @@ The workflows read two repository secrets and no other:
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
   scratch environment with it, read that environment's API key, and delete the environment
-  when they end. The pydantic 2 `pytest` job also gives it to
+  when they end. The `pytest` job also gives it to
   `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
   key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
   get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
@@ -636,9 +612,9 @@ imported class, which `builtins.` cannot reach.
 
 ## Regenerating the API models
 
-`permit/api/models.py` is generated from the Permit OpenAPI spec, then hand-edited at the top
-so the same models work under both pydantic majors. Regenerating overwrites that edit, so it
-has to be restored by hand.
+`permit/api/models.py` is generated from the Permit OpenAPI spec as pydantic 2 models whose
+base class is `permit.api.model_base.PermitBaseModel`, then hand-edited in a few places.
+Regenerating overwrites those edits, so they have to be re-applied by hand.
 
 1. Regenerate:
 
@@ -650,52 +626,20 @@ has to be restored by hand.
    the current file. Its `--exclude-newer` date freezes the generator's dependencies and
    formatters, so an unchanged spec regenerates the same models, and those dependencies do
    not install on Python 3.14, hence `--python 3.11`. The comments in the script explain the
-   generator flags, such as `--use-default-kwarg`.
+   generator flags, such as `--use-default-kwarg` and `--base-class`.
 
-2. Restore the compatibility header. The generator writes a single import line such as:
-
-   ```py
-   from pydantic import AnyUrl, BaseModel, EmailStr, Extra, Field, conint, constr
-   ```
-
-   Replace it with the header the committed file has, keeping exactly the names the generator
-   imported in every branch:
-
-   ```py
-   import typing as _typing
-
-   # Private, or permit/__init__.py's `from permit.api.models import *` would export it.
-   from ..utils.pydantic_version import PYDANTIC_VERSION as _PYDANTIC_VERSION
-
-   if _typing.TYPE_CHECKING:
-       # The v1 API is what runs under either pydantic major, so type-check against it.
-       from pydantic.v1 import AnyUrl, BaseModel, Extra, Field, conint, constr
-
-       # pydantic.v1 declares EmailStr as a str subclass, so a type checker would reject
-       # a plain str for an email field. At runtime these fields take and hold a plain
-       # str; pydantic 2 types its own EmailStr as str for the same reason.
-       EmailStr = str
-   elif _PYDANTIC_VERSION < (2, 0):
-       from pydantic import AnyUrl, BaseModel, EmailStr, Extra, Field, conint, constr
-   else:
-       from pydantic.v1 import AnyUrl, BaseModel, EmailStr, Extra, Field, conint, constr
-   ```
-
-   Without it, the v1-style models do not load under pydantic 2. Keep `PYDANTIC_VERSION`
-   imported under the private `_PYDANTIC_VERSION` alias.
-
-3. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
+2. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
    whose reason says "by hand", the block of old class names at the end of the file when there
-   is one (step 5), and the `_missing_` method of `ErrorCode`, which makes a code the API adds
+   is one (step 4), and the `_missing_` method of `ErrorCode`, which makes a code the API adds
    later parse instead of failing the error body. The schema drift check sees neither the
    block nor the method, but `tests/test_fix_permit_exception_deprecation.py` fails while
    `__all__` lists a name the models no longer define, and
    `tests/test_regenerated_models_offline.py` fails without the method.
 
-4. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
+3. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
    in `pyproject.toml` and keeps the generator's formatting, so the diff shows only API changes.
 
-5. Add each new model to `__all__` in `permit/__init__.py`: `from permit import *` binds only
+4. Add each new model to `__all__` in `permit/__init__.py`: `from permit import *` binds only
    the names `__all__` lists, and type checkers treat only those as exported.
    `tests/test_fix_permit_exception_deprecation.py` fails until the list matches. A name the
    models import for their own use, such as one from `typing`, goes in that test's
@@ -704,21 +648,19 @@ has to be restored by hand.
    the new class; when it drops one, keep the class by hand with an allowlist entry. Add
    either to the README's Deprecations list.
 
-6. Run the schema drift check, the offline tests under both pydantic majors (see above) and
-   `uv run prek run --all-files`.
+5. Run the schema drift check, the offline tests and `uv run prek run --all-files`.
 
 ### Schema drift check
 
-`.github/scripts/check_schema_drift.py` runs the same generator with the same flags (a unit
-test keeps it equal to `scripts/generate_models.sh`) and compares the result with
-`permit/api/models.py` by structure: classes, fields, types, required or optional, defaults,
-aliases, `Config.extra` and enum members. A difference that makes the SDK send what the API
-rejects, or reject what it returns, fails the check. A class or optional field the SDK lacks
-is only reported. That includes a class deleted from `permit/api/models.py`: the schema has
-classes no SDK method uses, and a class the SDK does not have cannot change what it sends or
-parses. Known differences are listed in `.github/scripts/schema_drift_allowlist.json` with a
-one-line reason each, and an entry that no longer matches fails the check until it is
-removed.
+`.github/scripts/check_schema_drift.py` runs the same generator with the same flags (a unit test
+keeps it equal to `scripts/generate_models.sh`) and compares the result with `permit/api/models.py`
+by structure: classes, whether each is a `RootModel`, fields, types, required or optional, defaults,
+aliases, the `extra` of `model_config` and enum members. A difference that makes the SDK send what
+the API rejects, or reject what it returns, fails the check. A class or optional field the SDK lacks
+is only reported. That includes a class deleted from `permit/api/models.py`: the schema has classes
+no SDK method uses, and a class the SDK does not have cannot change what it sends or parses. Known
+differences are listed in `.github/scripts/schema_drift_allowlist.json` with a one-line reason each,
+and an entry that no longer matches fails the check until it is removed.
 
 ```sh
 uv run python .github/scripts/check_schema_drift.py --models permit/api/models.py \
@@ -822,8 +764,8 @@ new method's wire test there in the same change, so that its operation never nee
 CI runs the report in two places:
 
 - The `API Coverage` job in `.github/workflows/test.yml`, on every pull request, against
-  the committed snapshots. The `pytest` jobs record their requests too, and the report's
-  end-to-end column shows which operations their e2e tests got a 2xx or 3xx answer from,
+  the committed snapshots. The `pytest` job records its requests too, and the report's
+  end-to-end column shows which operations its e2e tests got a 2xx or 3xx answer from,
   or "not run" when there is no record.
 - `.github/workflows/api-coverage.yml`, weekly and on manual dispatch, against the live
   control-plane spec. It lists how the live spec differs from the committed snapshot,
@@ -1038,7 +980,7 @@ pass:
   commit's workflow has the job, as an older branch's may not. Releases from other commits
   are stopped by the `pypi` environment's rules and the release-tag ruleset (below).
 - **Tests** runs every job of `.github/workflows/test.yml` on the tagged commit, through
-  `workflow_call`, as `CI` runs them on a pull request: the `pytest` jobs with their e2e
+  `workflow_call`, as `CI` runs them on a pull request: the `pytest` job with its e2e
   tests, the offline tests on every supported Python, the secret scan, the CI script tests
   and the rest. It takes about ten minutes, and its e2e jobs create and delete scratch
   environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a

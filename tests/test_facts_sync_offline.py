@@ -327,7 +327,7 @@ def readme_section(title: str) -> str:
 
 
 def config_description(field: str) -> str | None:
-    description: str | None = PermitConfig.__fields__[field].field_info.description
+    description: str | None = PermitConfig.model_fields[field].description
     return description
 
 

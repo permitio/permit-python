@@ -71,25 +71,20 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
     ignore:
-      # pydantic is updated by hand, for every update type. The SDK supports
-      # both majors on purpose (permit/utils/pydantic_version.py), and
-      # [project].dependencies has one pydantic line per Python range, with
-      # floors and `!=` exclusions whose reasons are in the comments there.
-      # Dependabot cannot keep those lines correct:
-      # - it skips a requirement whose marker contains `<`, so the
-      #   python_version < "3.13" line would never be updated;
-      # - on the lines it does update, it rewrites each `!=X.Y.*` exclusion as
-      #   `!=X.Y.0.dev`, which lets the X.Y releases back in (as PR #130 did to
-      #   the old requirements.txt);
-      # - a major bump would drop pydantic 1 support.
+      # pydantic is updated by hand, for every update type.
+      # [project].dependencies has one pydantic line per Python range, each
+      # floored at the lowest release that passes the suite on that Python
+      # (the comments there say why). Dependabot skips a requirement whose
+      # marker contains `<`, so it would never update the
+      # python_version < "3.14" line.
       # An ignore with no update-types also stops Dependabot security updates
       # for pydantic. The dependency audit scans the newest pydantic and its
-      # pydantic 1 and pydantic 2 floors (resolved for Python 3.11), and
-      # fails on a fixable advisory. The pydantic versions in uv.lock move with
+      # floors (resolved for Python 3.11 and 3.14), and fails on a fixable
+      # advisory. The pydantic version in uv.lock moves with
       # `uv lock --upgrade-package pydantic`.
       #
       # Removal gate: drop this entry once pydantic is one requirement with no
-      # `!=` exclusions and no `<` marker.
+      # `<` marker.
       - dependency-name: "pydantic"
       # uv_build, the build backend in [build-system], is updated by hand
       # together with the uv version and checksum that python-sdk-publish.yml's

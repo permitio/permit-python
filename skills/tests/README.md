@@ -10,9 +10,6 @@ Run them from the repository root (`CONTRIBUTING.md` covers the setup):
 uv run python -m pytest -c skills/tests/pytest.ini skills/tests
 ```
 
-CI runs them under each pydantic major. To do the same, add `--group pydantic-v1` or
-`--group pydantic-v2` after `uv run`.
-
 ## Do not use the sample apps
 
 `fixtures/v2_app` is a sample project written against permit 2.x. It pins **old versions

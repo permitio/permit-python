@@ -18,7 +18,7 @@ from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit import Permit

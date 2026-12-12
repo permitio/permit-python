@@ -12,7 +12,7 @@ from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 from werkzeug import Request
 
@@ -373,7 +373,7 @@ def test_create_user_posts_the_user_to_the_api(
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
     assert pdp_server.log == []
     assert type(result) is UserRead
-    assert result == UserRead.parse_obj(USER_READ)
+    assert result == UserRead.model_validate(USER_READ)
 
 
 @pytest.mark.parametrize("name", ["add_user", "no_such_method"])

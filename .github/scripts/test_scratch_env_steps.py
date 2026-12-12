@@ -1,13 +1,13 @@
 """Tests for the scratch-environment steps in .github/workflows/test.yml.
 
-The `pytest` lanes and both legs of `e2e-unpinned-pdp` each create a scratch Permit
+The `pytest` job and both legs of `e2e-unpinned-pdp` each create a scratch Permit
 environment, read its API key, and delete it in a last step that runs whatever
 happened before it. These tests read each of those steps and its `env:` from test.yml
 with yq (mikefarah v4) and run its bash as GitHub runs a step with no `shell:`
 (`bash -e`), with a stand-in for curl on PATH that answers with a chosen HTTP status
 and body, or fails as a timeout does, and records each request, its arguments and the
 headers it read from stdin. The project API key must reach curl only through stdin,
-never on its command line. The pydantic 2 lane also deletes, in its last step, the two
+never on its command line. The `pytest` job also deletes, in its last step, the two
 environments the environment-copy test makes, which a cancel can leave behind. The last
 tests check that every curl in every workflow has a time limit and that no curl or docker
 command line carries a secret.
@@ -312,10 +312,7 @@ def test_the_delete_reads_the_project_key_from_stdin(cleanup: Cleanup, env_id: s
 # --- creating the environment and reading its key -------------------------------
 
 CREATE_STEPS = [
-    (
-        "pytest",
-        "Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ matrix.pydantic-version }}",
-    ),
+    ("pytest", "Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-pytest"),
     ("e2e-unpinned-pdp", "Create the scratch environment"),
 ]
 FETCH_STEPS = [
@@ -332,7 +329,7 @@ def run_create(step: StepWithCurl, body: str) -> subprocess.CompletedProcess[str
         "ENV_NAME": "python-sdk-ci",
         "RUN_ID": "123",
         "RUN_ATTEMPT": "1",
-        suffix: "v2",
+        suffix: "leg",
         "PROJECT_API_KEY": PROJECT_API_KEY,
     }
     return step.run_with(env, status="200", body=body)
@@ -364,7 +361,7 @@ def test_create_records_the_key_and_the_id_and_sends_the_project_key_on_stdin(
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert create.requests() == [f"POST {ENVS_URL}"]
-    assert create.exported() == {"ENV_KEY": "python-sdk-ci-123-1-v2", "ENV_ID": ENV_ID}
+    assert create.exported() == {"ENV_KEY": "python-sdk-ci-123-1-leg", "ENV_ID": ENV_ID}
     assert_key_only_on_stdin(create)
 
 
@@ -376,7 +373,7 @@ def test_create_fails_without_an_id_having_recorded_the_key(
     result = run_create(create, body)
 
     assert result.returncode != 0
-    assert create.exported() == {"ENV_KEY": "python-sdk-ci-123-1-v2"}
+    assert create.exported() == {"ENV_KEY": "python-sdk-ci-123-1-leg"}
 
 
 def test_fetch_masks_and_exports_the_environment_key_and_sends_the_project_key_on_stdin(
@@ -406,7 +403,6 @@ COPY_STEP = "Environment copy test (project-level key)"
 COPY_CLEANUP_STEP = "Delete the environment-copy test's environments"
 COPY_ENV_PREFIX = "python-sdk-ci-123-1-copy"
 COPY_ENVS = [f"{COPY_ENV_PREFIX}-source", f"{COPY_ENV_PREFIX}-target"]
-COPY_LANE = "matrix.dependency-group == 'pydantic-v2'"
 
 
 class CopyCleanup(StepWithCurl):
@@ -428,15 +424,15 @@ def copy_cleanup(workflow: dict[str, Any], tmp_path: Path) -> CopyCleanup:
     return CopyCleanup(find_step(workflow, "pytest", COPY_CLEANUP_STEP), tmp_path)
 
 
-def test_the_copy_cleanup_runs_after_a_cancel_in_the_copy_steps_lane(
+def test_the_copy_cleanup_runs_after_a_cancel(
     workflow: dict[str, Any],
 ) -> None:
     copy = find_step(workflow, "pytest", COPY_STEP)
     cleanup = find_step(workflow, "pytest", COPY_CLEANUP_STEP)
-    # The copy step's lane, whatever happened before. No RUN_E2E, as for every cleanup
-    # step: on a Dependabot pull request the copy step never starts and records no prefix.
-    assert copy["if"] == f"env.RUN_E2E == 'true' && {COPY_LANE}"
-    assert cleanup["if"] == f"always() && {COPY_LANE}"
+    # Whatever happened before. No RUN_E2E, as for every cleanup step: on a Dependabot
+    # pull request the copy step never starts and records no prefix.
+    assert copy["if"] == "env.RUN_E2E == 'true'"
+    assert cleanup["if"] == "always()"
     assert cleanup["env"]["COPY_ENV_PREFIX"] == "${{ env.COPY_ENV_PREFIX }}"
     assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PROJECT_API_KEY }}"
     # Last in the job, so a copy in flight when the run was cancelled has the most time
@@ -445,8 +441,7 @@ def test_the_copy_cleanup_runs_after_a_cancel_in_the_copy_steps_lane(
 
 
 def test_with_no_prefix_the_copy_cleanup_sends_nothing(copy_cleanup: CopyCleanup) -> None:
-    # The copy step never started: another lane, a Dependabot pull request, or an
-    # earlier step failed.
+    # The copy step never started: a Dependabot pull request, or an earlier step failed.
     result = copy_cleanup.run(prefix="")
 
     assert result.returncode == 0, result.stdout + result.stderr

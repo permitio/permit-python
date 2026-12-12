@@ -4,24 +4,15 @@ import json as json_module
 import sys
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import Any, TypeVar, cast
 
 import aiohttp
 from multidict import CIMultiDict, CIMultiDictProxy
+from pydantic import ValidationError
 from typing_extensions import ParamSpec
 
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import sdk_logger
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import ValidationError
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import ValidationError
-else:
-    from pydantic.v1 import ValidationError
-
 from permit.api.models import ErrorCode, ErrorDetails, HTTPValidationError
+from permit.utils.sdk_logger import sdk_logger
 
 # What `from permit.exceptions import *` binds.
 __all__ = [
@@ -663,9 +654,13 @@ async def _error_json(response: aiohttp.ClientResponse) -> Any:  # noqa: ANN401 
     # Raised after the `except` blocks, so the error caught there isn't the new
     # exception's context.
     error = PermitApiError(response, {"details": await _scrubbed_text(response)})
-    if cause is None:
-        raise error
-    raise error from cause
+    # The error's traceback will hold this frame: drop what would lead back to the error.
+    try:
+        if cause is None:
+            raise error
+        raise error from cause
+    finally:
+        del error, cause
 
 
 # The response header that carries the API's request ID: the `id` of its detailed error bodies.
@@ -748,7 +743,7 @@ async def handle_api_error(response: aiohttp.ClientResponse) -> None:
 
     if response.status == HTTPStatus.UNPROCESSABLE_ENTITY:
         try:
-            validation_content = HTTPValidationError.parse_obj(json)
+            validation_content = HTTPValidationError.model_validate(json)
         except ValidationError as e:
             raise PermitApiError(response, json) from e
         else:
@@ -756,7 +751,7 @@ async def handle_api_error(response: aiohttp.ClientResponse) -> None:
 
     content: ErrorDetails | None
     try:
-        content = ErrorDetails.parse_obj(json)
+        content = ErrorDetails.model_validate(json)
     except ValidationError as e:
         content = _plain_detail_content(response, json)
         if content is None:
@@ -791,8 +786,12 @@ def handle_client_error(
             msg = f"{err}"
             error = PermitConnectionError(msg, error=err, handled=handled)
         # Raised after the `except` block, so `err` isn't its context when it isn't
-        # attached.
-        raise error from error.original_error
+        # attached. The error's traceback will hold this frame: drop what would lead back to
+        # the error.
+        try:
+            raise error from error.original_error
+        finally:
+            del error
 
     return wrapped
 

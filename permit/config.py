@@ -1,22 +1,16 @@
 import ssl
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
+
+from pydantic import ConfigDict, Field, field_validator
 
 from permit.api.context import ApiContext
+from permit.api.model_base import PermitBaseModel
 from permit.utils.http_sessions import require_verifying_client_context
-from permit.utils.pydantic_version import PYDANTIC_VERSION
 from permit.utils.sdk_logger import shown_url
 
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import BaseModel, Field, validator
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import BaseModel, Field, validator
-else:
-    from pydantic.v1 import BaseModel, Field, validator
 
-
-class LoggerConfig(BaseModel):
+class LoggerConfig(PermitBaseModel):
     """Logging settings of the SDK.
 
     The SDK logs with loguru and adds no sink of its own: its records go to the loguru sinks
@@ -59,7 +53,7 @@ class LoggerConfig(BaseModel):
     )
 
 
-class MultiTenancyConfig(BaseModel):
+class MultiTenancyConfig(PermitBaseModel):
     """How resources without a tenant are assigned one."""
 
     default_tenant: str = Field(
@@ -80,8 +74,10 @@ class MultiTenancyConfig(BaseModel):
 _URL_FIELDS = frozenset({"api_url", "pdp"})
 
 
-class PermitConfig(BaseModel):
+class PermitConfig(PermitBaseModel):
     """Configuration of the Permit SDK."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
 
     # A positional `...`, not `default=...`: type checkers take any `default=`
     # keyword as a default, so `PermitConfig()` without a token would pass them.
@@ -108,15 +104,18 @@ class PermitConfig(BaseModel):
         "not parse as a URL is accepted here, but every request to it raises ValueError before "
         "it is sent, and repr() and str() of the config hide it.",
     )
+    # Factories, not instances: pydantic 2 copies a default only when it is unhashable, so an
+    # ApiContext() default would be one context that every configuration shares.
     log: LoggerConfig = Field(
-        default=LoggerConfig(), description="the logger configuration used by the SDK"
+        default_factory=LoggerConfig, description="the logger configuration used by the SDK"
     )
     multi_tenancy: MultiTenancyConfig = Field(
-        default=MultiTenancyConfig(),
+        default_factory=MultiTenancyConfig,
         description="configuration of default tenant assignment for RBAC",
     )
     api_context: ApiContext = Field(
-        default=ApiContext(), description="represents the current API key authorization level."
+        default_factory=ApiContext,
+        description="represents the current API key authorization level.",
     )
     api_timeout: int | None = Field(
         default=None,
@@ -190,9 +189,6 @@ class PermitConfig(BaseModel):
         "with http://, such as the default pdp, opens no TLS connection.",
     )
 
-    class Config:
-        arbitrary_types_allowed = True
-
     def __repr_args__(self) -> Sequence[tuple[str | None, Any]]:
         """The fields ``repr()`` and ``str()`` show, with ``pdp`` and ``api_url`` hidden as needed.
 
@@ -205,15 +201,19 @@ class PermitConfig(BaseModel):
             for name, value in super().__repr_args__()
         ]
 
-    @validator("ssl_context", pre=True)
+    @field_validator("ssl_context", mode="before")
     @classmethod
     def _require_a_verifying_client_context(cls, context: object) -> object:
         """Reject an ``ssl_context`` the SDK cannot connect with, or that verifies nothing.
 
         Raises:
-            TypeError: If it is neither None nor an ``ssl.SSLContext``.
-            ValueError: If it is a server context, or does not verify the server's
-                certificate or hostname.
+            ValueError: If it is neither None nor an ``ssl.SSLContext``, if it is a server
+                context, or if it does not verify the server's certificate or hostname.
+                pydantic raises it as a ``ValidationError``.
         """
-        require_verifying_client_context(context)
+        try:
+            require_verifying_client_context(context)
+        except TypeError as error:
+            # pydantic 2 turns only a ValueError or an AssertionError into a ValidationError.
+            raise ValueError(str(error)) from error
         return context

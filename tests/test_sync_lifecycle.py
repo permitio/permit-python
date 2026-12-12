@@ -501,6 +501,35 @@ def test_a_client_whose_call_raised_is_freed_by_reference_counting(server: KeepA
         gc.enable()
 
 
+def test_a_client_whose_call_raised_an_api_error_is_freed_by_reference_counting(
+    httpserver: HTTPServer, config: PermitConfig
+) -> None:
+    """The API error a call raised leaves no reference cycle that would hold the client."""
+    httpserver.expect_request(f"{FACTS}/users/user-1").respond_with_data(
+        "not json", status=500, content_type="application/json"
+    )
+    client = SyncPermit(config)
+    freed = [weakref.ref(held) for held in (client, client._api_sessions)]
+
+    # From before the raise, so that no collection can free a cycle before the check.
+    gc.disable()
+    try:
+        with pytest.raises(PermitApiError):
+            client.api.users.get("user-1")
+        running = client._background_loop._thread
+        assert running is not None
+        del client
+        # As in the test above: wake the client's thread for a free-threaded build.
+        with contextlib.suppress(RuntimeError):
+            running.loop.call_soon_threadsafe(lambda: None)
+        deadline = time.monotonic() + 5
+        while any(ref() is not None for ref in freed) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert [ref() for ref in freed] == [None, None]
+    finally:
+        gc.enable()
+
+
 def run_on_client_thread(client: SyncPermit, function: Callable[[], object]) -> Future[object]:
     """Call `function` on the client's thread, in a fresh context, as a loop callback would."""
     running = client._background_loop._thread
@@ -704,8 +733,6 @@ def run_script(script: str, timeout: float = 60) -> subprocess.CompletedProcess[
             sys.executable,
             "-W",
             "error",
-            "-W",
-            "ignore:Support for pydantic 1 is deprecated:DeprecationWarning",
             "-c",
             script,
         ],

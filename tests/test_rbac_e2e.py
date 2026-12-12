@@ -391,7 +391,7 @@ async def test_permission_check_e2e(
 
         logger.info("testing positive permission check with complete user object")
         assert await permit.check(
-            user.dict(),
+            user.model_dump(),
             RESOURCE_READ_ACTION,
             {"type": document.key, "tenant": tenant.key},
         )
@@ -422,7 +422,7 @@ async def test_permission_check_e2e(
                         },
                     },
                     {
-                        "user": user.dict(),
+                        "user": user.model_dump(),
                         "action": RESOURCE_READ_ACTION,
                         "resource": {"type": document.key, "tenant": tenant.key},
                     },
@@ -492,7 +492,7 @@ async def test_permission_check_e2e(
         logger.info("testing previously negative permission check, should now be positive")
         await wait_until(
             lambda: permit.check(
-                user.dict(),
+                user.model_dump(),
                 RESOURCE_CREATE_ACTION,
                 {"type": document.key, "tenant": tenant.key},
             ),
@@ -638,7 +638,7 @@ async def test_local_facts_uploader_permission_check_e2e(
 
             logger.info("testing positive permission check with complete user object")
             assert await permit.check(
-                user.dict(),
+                user.model_dump(),
                 RESOURCE_READ_ACTION,
                 {"type": document.key, "tenant": tenant.key},
             )
@@ -669,7 +669,7 @@ async def test_local_facts_uploader_permission_check_e2e(
                             },
                         },
                         {
-                            "user": user.dict(),
+                            "user": user.model_dump(),
                             "action": RESOURCE_READ_ACTION,
                             "resource": {"type": document.key, "tenant": tenant.key},
                         },
@@ -718,7 +718,7 @@ async def test_local_facts_uploader_permission_check_e2e(
             logger.info("testing previously negative permission check, should now be positive")
             await wait_until(
                 lambda: permit.check(
-                    user.dict(),
+                    user.model_dump(),
                     RESOURCE_CREATE_ACTION,
                     {"type": document.key, "tenant": tenant.key},
                 ),

@@ -55,7 +55,8 @@ HEADER = """\
 from __future__ import annotations
 from enum import Enum
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Extra, Field, constr
+from pydantic import BaseModel, ConfigDict, Field, RootModel, constr
+from permit.api.model_base import PermitBaseModel
 """
 
 BASE_MODELS = """\
@@ -64,10 +65,10 @@ class Color(str, Enum):
     blue = 'blue'
 
 
-class UserRead(BaseModel):
-    class Config:
-        extra = Extra.allow
-
+class UserRead(PermitBaseModel):
+    model_config = ConfigDict(
+        extra='allow',
+    )
     key: str = Field(..., title='Key')
     email: Optional[str] = Field(default=None, title='Email')
     color: Optional[Color] = Field(default='red', title='Color')
@@ -312,9 +313,8 @@ def test_formatting_titles_and_field_order_are_not_differences() -> None:
             red = "red"
 
 
-        class UserRead(BaseModel):
-            class Config:
-                extra = Extra.allow
+        class UserRead(PermitBaseModel):
+            model_config = ConfigDict(extra="allow")
 
             source: str = Field(None, alias="from", title="Source", description="where from")
             color: Optional[Color] = Field("red")
@@ -349,8 +349,8 @@ def test_formatting_titles_and_field_order_are_not_differences() -> None:
         ),
         (
             "x: List[str] = Field(...)",
-            "x: List[str] = Field(..., max_items=5)",
-            {"field_type_changed:M.x": ("List[str]", "List[str] [max_items=5]")},
+            "x: List[str] = Field(..., max_length=5)",
+            {"field_type_changed:M.x": ("List[str]", "List[str] [max_length=5]")},
         ),
     ],
 )
@@ -366,7 +366,8 @@ def test_changed_field_is_detected(
     ("declaration", "expected"),
     [
         ("x: str", "required"),
-        ("x: Optional[str]", "optional"),
+        # pydantic 2 requires a field with no default, whatever its annotation.
+        ("x: Optional[str]", "required"),
         ("x: str = Field(...)", "required"),
         ("x: str = Field(default=...)", "required"),
         ("x: Optional[str] = Field(..., title='X')", "required"),
@@ -376,7 +377,7 @@ def test_changed_field_is_detected(
         ("x: Dict[str, Any] = Field(default_factory=dict)", "optional"),
     ],
 )
-def test_required_follows_pydantic_1(declaration: str, expected: str) -> None:
+def test_required_follows_pydantic_2(declaration: str, expected: str) -> None:
     shapes = parse_models(module(f"class M(BaseModel):\n    {declaration}\n"), "m")
     assert ("required" if shapes["M"].fields["x"].required else "optional") == expected
 
@@ -411,8 +412,7 @@ def test_class_level_differences() -> None:
 
 
         class Extra1(BaseModel):
-            class Config:
-                extra = Extra.forbid
+            model_config = ConfigDict(extra='forbid')
 
             a: str
 
@@ -428,8 +428,7 @@ def test_class_level_differences() -> None:
 
 
         class Extra1(BaseModel):
-            class Config:
-                extra = Extra.allow
+            model_config = ConfigDict(extra='allow')
 
             a: str
 
@@ -455,9 +454,45 @@ def test_inherited_fields_are_compared() -> None:
 
 
 def test_root_models_compare_their_root_type() -> None:
-    sdk = module("class R(BaseModel):\n    __root__: List[str] = Field(..., title='R')\n")
-    spec = module("class R(BaseModel):\n    __root__: List[int] = Field(..., title='R')\n")
-    assert differences(sdk, spec) == {"field_type_changed:R.__root__": ("List[str]", "List[int]")}
+    sdk = module("class R(RootModel[List[str]]):\n    root: List[str] = Field(..., title='R')\n")
+    spec = module("class R(RootModel[List[int]]):\n    root: List[int] = Field(..., title='R')\n")
+    assert parse_models(sdk, "sdk")["R"].kind == "root"
+    assert differences(sdk, spec) == {"field_type_changed:R.root": ("List[str]", "List[int]")}
+
+
+def test_a_root_model_differs_from_a_model_with_a_root_field() -> None:
+    """A RootModel parses and sends its bare value, a model with a `root` field {"root": ...}."""
+    sdk = module("class R(PermitBaseModel):\n    root: List[str] = Field(..., title='R')\n")
+    spec = module("class R(RootModel[List[str]]):\n    root: List[str] = Field(..., title='R')\n")
+    assert differences(sdk, spec) == {"class_kind_changed:R": ("model", "root")}
+
+
+def test_a_root_model_with_another_base_or_a_root_model_base_is_a_root_model() -> None:
+    models = parse_models(
+        module(
+            "class R(RootModel[List[str]]):\n    root: List[str]\n\n\n"
+            "class Child(R):\n    pass\n\n\n"
+            "class Both(PermitBaseModel, RootModel[List[str]]):\n    root: List[str]\n"
+        ),
+        "sdk",
+    )
+    assert {name: models[name].kind for name in ("Child", "Both")} == {
+        "Child": "root",
+        "Both": "root",
+    }
+
+
+def test_a_subclass_inherits_its_bases_extra_setting() -> None:
+    sdk = module(
+        "class Base(PermitBaseModel):\n    model_config = ConfigDict(extra='allow')\n"
+        "    a: str\n\n\nclass Child(Base):\n    b: str\n"
+    )
+    spec = module(
+        "class Base(PermitBaseModel):\n    model_config = ConfigDict(extra='allow')\n"
+        "    a: str\n\n\nclass Child(PermitBaseModel):\n    a: str\n    b: str\n"
+    )
+    assert parse_models(sdk, "sdk")["Child"].extra == "allow"
+    assert differences(sdk, spec) == {"config_extra_changed:Child": ("allow", "default")}
 
 
 def test_a_module_without_classes_is_an_error() -> None:
@@ -465,7 +500,7 @@ def test_a_module_without_classes_is_an_error() -> None:
         parse_models(HEADER, "empty")
 
 
-def test_the_sdk_models_module_parses_with_its_hand_written_header() -> None:
+def test_the_sdk_models_module_parses() -> None:
     shapes = parse_models(
         (REPO_ROOT / "permit" / "api" / "models.py").read_text(encoding="utf-8"), "models.py"
     )
@@ -474,7 +509,10 @@ def test_the_sdk_models_module_parses_with_its_hand_written_header() -> None:
     assert shapes["UserRead"].fields["key"].required is True
     assert shapes["AttributeType"].kind == "enum(str)"
     assert "json" in shapes["AttributeType"].members
-    # The header binds names inside `if` branches; only top-level classes count.
+    assert shapes["UserRead"].extra == "allow"
+    assert shapes["EmailConfigurationRead"].kind == "root"
+    assert set(shapes["EmailConfigurationRead"].fields) == {"root"}
+    # Imported names are not classes; only top-level classes count.
     assert "EmailStr" not in shapes
 
 

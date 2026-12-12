@@ -1,19 +1,9 @@
-from typing import TYPE_CHECKING, cast
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 import builtins
+from typing import cast
 
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     PaginatedResultResourceInstanceDetailedRead,
     ResourceInstanceCreate,
@@ -66,7 +56,7 @@ class ResourceInstancesApi(BasePermitApi):
             f"/v2/facts/{self.config.api_context.project}/{self.config.api_context.environment}/bulk/resource_instances"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(
         self,
         page: int = 1,
@@ -113,7 +103,7 @@ class ResourceInstancesApi(BasePermitApi):
             params=params,
         )
 
-    @validate_arguments
+    @validated_call
     async def list_detailed(
         self,
         *,
@@ -170,7 +160,7 @@ class ResourceInstancesApi(BasePermitApi):
     async def _get(self, instance: str) -> ResourceInstanceRead:
         return await self.__resource_instances.get(f"/{instance}", model=ResourceInstanceRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, instance_key: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its identity.
 
@@ -198,7 +188,7 @@ class ResourceInstancesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(instance)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, instance_key: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its identity.
 
@@ -228,7 +218,7 @@ class ResourceInstancesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(instance)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, instance_id: str) -> ResourceInstanceRead:
         """Retrieves a resource instance by its ID.
 
@@ -256,7 +246,7 @@ class ResourceInstancesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(instance)
 
-    @validate_arguments
+    @validated_call
     async def create(
         self, instance_data: ModelInput[ResourceInstanceCreate]
     ) -> ResourceInstanceRead:
@@ -283,7 +273,7 @@ class ResourceInstancesApi(BasePermitApi):
             "", model=ResourceInstanceRead, json=instance_data
         )
 
-    @validate_arguments
+    @validated_call
     async def update(
         self, instance_key: str, instance_data: ModelInput[ResourceInstanceUpdate]
     ) -> ResourceInstanceRead:
@@ -318,7 +308,7 @@ class ResourceInstancesApi(BasePermitApi):
             json=instance_data,
         )
 
-    @validate_arguments
+    @validated_call
     async def delete(self, instance_key: str) -> None:
         """Deletes a resource instance.
 
@@ -347,7 +337,7 @@ class ResourceInstancesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__resource_instances.delete(f"/{instance}")
 
-    @validate_arguments
+    @validated_call
     async def bulk_replace(
         self, resource_instances: ModelListInput[ResourceInstanceCreate]
     ) -> ResourceInstanceCreateBulkOperationResult:
@@ -373,7 +363,7 @@ class ResourceInstancesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         resource_instances = cast("list[ResourceInstanceCreate]", resource_instances)
         return await self.__bulk_operations.put(
             "",
@@ -381,7 +371,7 @@ class ResourceInstancesApi(BasePermitApi):
             json=ResourceInstanceCreateBulkOperation(operations=resource_instances),
         )
 
-    @validate_arguments
+    @validated_call
     async def bulk_delete(
         self, resource_instances: builtins.list[str]
     ) -> ResourceInstanceDeleteBulkOperationResult:

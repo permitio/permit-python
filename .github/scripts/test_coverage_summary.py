@@ -38,9 +38,9 @@ HEADING = "## Coverage report\n\n"
 NO_DATA = "_No coverage data was uploaded: no test job got as far as running pytest._\n"
 NOT_SUMMARIZED = "_Coverage data was found but could not be summarized; the step log says why._\n"
 # The artifacts the data comes from, as the report job downloads them: one directory each.
-PYDANTIC_V1 = "coverage-data-pytest-pydantic-v1"
-PYDANTIC_V2 = "coverage-data-pytest-pydantic-v2"
+CLOUD_PDP = "coverage-data-e2e-unpinned-pdp-cloud-pdp"
 UNPINNED_PDP = "coverage-data-e2e-unpinned-pdp-pdp-latest"
+PYTEST = "coverage-data-pytest"
 CORRUPT = "coverage_data.runner.9.Xcorrupt"
 # Five statements, four of which run: line 6 does not. With full.py's one statement, five of
 # the package's six run, but only in the data of a run of each module combined: alone, a
@@ -105,10 +105,10 @@ def record(project: Path, artifact_dir: Path, module: str) -> None:
     path.rename(artifact_dir / path.name)
 
 
-def record_both_lanes(project: Path, data_dir: Path) -> None:
+def record_two_artifacts(project: Path, data_dir: Path) -> None:
     """A run of calc.py in one artifact and of full.py in another: 83.3% when both combine."""
-    record(project, data_dir / PYDANTIC_V1, "calc")
-    record(project, data_dir / PYDANTIC_V2, "full")
+    record(project, data_dir / CLOUD_PDP, "calc")
+    record(project, data_dir / PYTEST, "full")
 
 
 def plant_corrupt(artifact_dir: Path) -> None:
@@ -151,12 +151,12 @@ def test_the_summary_names_the_artifacts_and_has_the_total_and_the_files_no_test
     project: Path, tmp_path: Path
 ) -> None:
     data = tmp_path / "data"
-    record_both_lanes(project, data)
+    record_two_artifacts(project, data)
 
     completed, summary = summarize(project, data)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert summary.startswith(f"{HEADING}{artifacts_line(PYDANTIC_V1, PYDANTIC_V2)}{TOTAL}\n")
+    assert summary.startswith(f"{HEADING}{artifacts_line(CLOUD_PDP, PYTEST)}{TOTAL}\n")
     table = re.search(r"\| permit/calc\.py +\| +5 \| +1 \| +80\.0% \| +6 \|", summary)
     assert table, summary
     assert "full.py" not in summary
@@ -172,8 +172,8 @@ def test_no_data_is_written_as_such(project: Path, tmp_path: Path, layout: str) 
     if layout == "empty directory":
         data.mkdir()
     elif layout == "empty artifact directory":
-        (data / PYDANTIC_V1).mkdir(parents=True)
-        (data / PYDANTIC_V1 / "notes.txt").write_text("not data", encoding="utf-8")
+        (data / PYTEST).mkdir(parents=True)
+        (data / PYTEST / "notes.txt").write_text("not data", encoding="utf-8")
 
     completed, summary = summarize(project, data)
 
@@ -183,25 +183,25 @@ def test_no_data_is_written_as_such(project: Path, tmp_path: Path, layout: str) 
 
 def test_data_coverage_cannot_read_is_written_as_such(project: Path, tmp_path: Path) -> None:
     data = tmp_path / "data"
-    plant_corrupt(data / PYDANTIC_V1)
+    plant_corrupt(data / PYTEST)
 
     completed, summary = summarize(project, data)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert summary == f"{HEADING}{artifacts_line(PYDANTIC_V1)}{NOT_SUMMARIZED}"
+    assert summary == f"{HEADING}{artifacts_line(PYTEST)}{NOT_SUMMARIZED}"
     assert CORRUPT in completed.stderr
 
 
 def test_an_artifact_without_data_files_is_not_named(project: Path, tmp_path: Path) -> None:
     data = tmp_path / "data"
-    record_both_lanes(project, data)
+    record_two_artifacts(project, data)
     (data / UNPINNED_PDP).mkdir()
     (data / UNPINNED_PDP / "notes.txt").write_text("not data", encoding="utf-8")
 
     completed, summary = summarize(project, data)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert summary.startswith(f"{HEADING}{artifacts_line(PYDANTIC_V1, PYDANTIC_V2)}{TOTAL}\n")
+    assert summary.startswith(f"{HEADING}{artifacts_line(CLOUD_PDP, PYTEST)}{TOTAL}\n")
 
 
 @pytest.mark.parametrize(
@@ -209,14 +209,14 @@ def test_an_artifact_without_data_files_is_not_named(project: Path, tmp_path: Pa
     [
         (
             [UNPINNED_PDP],
-            [UNPINNED_PDP, PYDANTIC_V1, PYDANTIC_V2],
+            [CLOUD_PDP, UNPINNED_PDP, PYTEST],
             f"1 data file from `{UNPINNED_PDP}`",
         ),
-        ([PYDANTIC_V2], [PYDANTIC_V1, PYDANTIC_V2], f"1 data file from `{PYDANTIC_V2}`"),
+        ([PYTEST], [CLOUD_PDP, PYTEST], f"1 data file from `{PYTEST}`"),
         (
-            [PYDANTIC_V1, PYDANTIC_V2],
-            [PYDANTIC_V1, PYDANTIC_V2],
-            f"2 data files from `{PYDANTIC_V1}`, `{PYDANTIC_V2}`",
+            [CLOUD_PDP, PYTEST],
+            [CLOUD_PDP, PYTEST],
+            f"2 data files from `{CLOUD_PDP}`, `{PYTEST}`",
         ),
     ],
     ids=["in an artifact of its own", "next to usable data", "in two artifacts"],
@@ -225,14 +225,14 @@ def test_files_that_cannot_be_combined_are_named_by_artifact_and_left_out(
     project: Path, tmp_path: Path, corrupt_in: list[str], named: list[str], left_out: str
 ) -> None:
     data = tmp_path / "data"
-    record_both_lanes(project, data)
+    record_two_artifacts(project, data)
     for artifact in corrupt_in:
         plant_corrupt(data / artifact)
 
     completed, summary = summarize(project, data)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    # The usable data still combines in full: 83.3% needs both lanes.
+    # The usable data still combines in full: 83.3% needs both artifacts.
     assert summary.startswith(
         f"{HEADING}{artifacts_line(*named)}"
         f"_Left out of the total: {left_out} that could not be combined; the step log says"
@@ -281,8 +281,8 @@ def stand_in(tmp_path: Path, fail: str = "", total: str = "83.3") -> dict[str, s
 def stand_in_data(tmp_path: Path) -> Path:
     """A data file for the stand-in to be called on; it never reads it."""
     data = tmp_path / "data"
-    (data / PYDANTIC_V1).mkdir(parents=True)
-    (data / PYDANTIC_V1 / "coverage_data.runner.1.Xa").write_text("", encoding="utf-8")
+    (data / PYTEST).mkdir(parents=True)
+    (data / PYTEST / "coverage_data.runner.1.Xa").write_text("", encoding="utf-8")
     return data
 
 
@@ -297,7 +297,7 @@ def test_a_total_that_cannot_be_read_is_written_as_such(
     completed, summary = summarize(project, stand_in_data, stand_in(tmp_path, fail, total))
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert summary == f"{HEADING}{artifacts_line(PYDANTIC_V1)}{NOT_SUMMARIZED}"
+    assert summary == f"{HEADING}{artifacts_line(PYTEST)}{NOT_SUMMARIZED}"
 
 
 def test_a_table_that_cannot_be_written_is_written_as_such(
@@ -306,7 +306,7 @@ def test_a_table_that_cannot_be_written_is_written_as_such(
     completed, summary = summarize(project, stand_in_data, stand_in(tmp_path, "markdown"))
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert summary.startswith(f"{HEADING}{artifacts_line(PYDANTIC_V1)}{TOTAL}\n")
+    assert summary.startswith(f"{HEADING}{artifacts_line(PYTEST)}{TOTAL}\n")
     assert "_The per-file table could not be written._" in summary
     assert summary.rstrip().endswith("</details>")
 
@@ -404,13 +404,16 @@ def run_move_step(
 
 
 @pytest.mark.parametrize(
-    ("job", "matrix_key"), [("pytest", "dependency-group"), ("e2e-unpinned-pdp", "env-suffix")]
+    ("job", "artifact"),
+    [
+        ("pytest", PYTEST),
+        ("e2e-unpinned-pdp", "coverage-data-e2e-unpinned-pdp-${{ matrix.env-suffix }}"),
+    ],
 )
 def test_each_measured_job_uploads_its_data_whatever_its_tests_did(
-    workflow: dict[str, Any], job: str, matrix_key: str
+    workflow: dict[str, Any], job: str, artifact: str
 ) -> None:
     move, upload = upload_steps(workflow, job)
-    artifact = f"coverage-data-{job}-${{{{ matrix.{matrix_key} }}}}"
     for step in (move, upload):
         assert step["if"] == "${{ !cancelled() }}"
         # The report is advisory: neither step may fail the job.
@@ -437,15 +440,13 @@ def test_the_data_files_and_no_others_go_in_the_artifact_directory(
     for name in [*data_files, "pyproject.toml"]:
         (checkout / name).write_text("", encoding="utf-8")
 
-    completed = run_move_step(move, checkout, tmp_path, PYDANTIC_V1)
+    completed = run_move_step(move, checkout, tmp_path, PYTEST)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
     files = {
         path.relative_to(checkout).as_posix() for path in checkout.rglob("*") if path.is_file()
     }
-    assert files == {"pyproject.toml"} | {
-        f"{UPLOAD_ROOT}/{PYDANTIC_V1}/{name}" for name in data_files
-    }
+    assert files == {"pyproject.toml"} | {f"{UPLOAD_ROOT}/{PYTEST}/{name}" for name in data_files}
 
 
 @pytest.mark.parametrize("job", MEASURED_JOBS)
@@ -457,7 +458,7 @@ def test_no_data_leaves_nothing_to_upload(
     checkout = tmp_path / "checkout"
     checkout.mkdir()
 
-    completed = run_move_step(move, checkout, tmp_path, PYDANTIC_V1)
+    completed = run_move_step(move, checkout, tmp_path, PYTEST)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert not (checkout / UPLOAD_ROOT).exists()
@@ -469,7 +470,7 @@ def test_the_summary_names_the_artifacts_the_jobs_upload(
     # The upload's root is UPLOAD_ROOT, and merge-multiple downloads each artifact's tree
     # into the same directory: the report job reads UPLOAD_ROOT's layout, merged.
     for job, artifact, module in [
-        ("pytest", PYDANTIC_V1, "calc"),
+        ("pytest", PYTEST, "calc"),
         ("e2e-unpinned-pdp", UNPINNED_PDP, "full"),
     ]:
         measure(project, module)
@@ -480,7 +481,7 @@ def test_the_summary_names_the_artifacts_the_jobs_upload(
     completed, summary = summarize(project, project / UPLOAD_ROOT)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert summary.startswith(f"{HEADING}{artifacts_line(UNPINNED_PDP, PYDANTIC_V1)}{TOTAL}\n")
+    assert summary.startswith(f"{HEADING}{artifacts_line(UNPINNED_PDP, PYTEST)}{TOTAL}\n")
 
 
 def test_the_report_job_reads_what_the_measured_jobs_upload(workflow: dict[str, Any]) -> None:

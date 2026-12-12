@@ -1,19 +1,9 @@
-from typing import TYPE_CHECKING, cast
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 import builtins
+from typing import cast
 
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     PaginatedResultUserRead,
     TenantCreate,
@@ -54,7 +44,7 @@ class TenantsApi(BasePermitApi):
             f"/v2/facts/{self.config.api_context.project}/{self.config.api_context.environment}/bulk/tenants"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> list[TenantRead]:
         """Retrieves a list of tenants.
 
@@ -80,7 +70,7 @@ class TenantsApi(BasePermitApi):
             "", model=list[TenantRead], params=pagination_params(page, per_page)
         )
 
-    @validate_arguments
+    @validated_call
     async def list_tenant_users(
         self, tenant_key: str, page: int = 1, per_page: int = 100
     ) -> PaginatedResultUserRead:
@@ -114,7 +104,7 @@ class TenantsApi(BasePermitApi):
             params=pagination_params(page, per_page),
         )
 
-    @validate_arguments
+    @validated_call
     async def create_user(self, tenant_key: str, user_data: ModelInput[UserCreate]) -> UserRead:
         """Creates a user as a member of a tenant.
 
@@ -159,7 +149,7 @@ class TenantsApi(BasePermitApi):
     async def _get(self, tenant: str) -> TenantRead:
         return await self.__tenants.get(f"/{tenant}", model=TenantRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, tenant_key: str) -> TenantRead:
         """Retrieves a tenant by its key.
 
@@ -185,7 +175,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(tenant)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, tenant_key: str) -> TenantRead:
         """Retrieves a tenant by its key.
 
@@ -213,7 +203,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(tenant)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, tenant_id: str) -> TenantRead:
         """Retrieves a tenant by its ID.
 
@@ -241,7 +231,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(tenant)
 
-    @validate_arguments
+    @validated_call
     async def create(self, tenant_data: ModelInput[TenantCreate]) -> TenantRead:
         """Creates a new tenant.
 
@@ -264,7 +254,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__tenants.post("", model=TenantRead, json=tenant_data)
 
-    @validate_arguments
+    @validated_call
     async def update(self, tenant_key: str, tenant_data: ModelInput[TenantUpdate]) -> TenantRead:
         """Updates a tenant.
 
@@ -291,7 +281,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__tenants.patch(f"/{tenant}", model=TenantRead, json=tenant_data)
 
-    @validate_arguments
+    @validated_call
     async def delete(self, tenant_key: str) -> None:
         """Deletes a tenant.
 
@@ -317,7 +307,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__tenants.delete(f"/{tenant}")
 
-    @validate_arguments
+    @validated_call
     async def delete_tenant_user(self, tenant_key: str, user_key: str) -> None:
         """Removes a user from a tenant.
 
@@ -353,7 +343,7 @@ class TenantsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__tenants.delete(f"/{tenant}/users/{user}")
 
-    @validate_arguments
+    @validated_call
     async def bulk_create(
         self, tenants: ModelListInput[TenantCreate]
     ) -> TenantCreateBulkOperationResult:
@@ -376,7 +366,7 @@ class TenantsApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         tenants = cast("list[TenantCreate]", tenants)
         return await self.__bulk_operations.post(
             "",
@@ -384,7 +374,7 @@ class TenantsApi(BasePermitApi):
             json=TenantCreateBulkOperation(operations=tenants),
         )
 
-    @validate_arguments
+    @validated_call
     async def bulk_delete(self, tenants: builtins.list[str]) -> TenantDeleteBulkOperationResult:
         """Deletes tenants in bulk.
 

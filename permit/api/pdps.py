@@ -1,18 +1,8 @@
-from typing import TYPE_CHECKING
 from uuid import UUID
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
 
 from permit.api.base import BasePermitApi, SimpleHttpClient
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import PDPDataRefreshRequest, PDPDataRefreshResponse
 from permit.utils.path_segments import path_segment
 
@@ -26,7 +16,7 @@ class PdpsApi(BasePermitApi):
             f"/v2/pdps/{self.config.api_context.project}/{self.config.api_context.environment}/configs"
         )
 
-    @validate_arguments
+    @validated_call
     async def refresh(self, reason: str | None = None) -> PDPDataRefreshResponse:
         """Triggers a data refresh on every PDP in the environment.
 
@@ -52,7 +42,7 @@ class PdpsApi(BasePermitApi):
                 configurations it was sent to.
 
         Raises:
-            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters. Nothing
+            pydantic.ValidationError: If ``reason`` is longer than 512 characters. Nothing
                 is sent.
             PermitNotFoundError: If the environment has no PDP configuration.
             PermitApiError: If the API returns any other error HTTP status code, such as 403
@@ -68,7 +58,7 @@ class PdpsApi(BasePermitApi):
         )
         return await self.__pdp_configs.post("/refresh", model=PDPDataRefreshResponse, json=request)
 
-    @validate_arguments
+    @validated_call
     async def refresh_pdp(
         self,
         pdp_id: str | UUID,
@@ -104,7 +94,7 @@ class PdpsApi(BasePermitApi):
                 configuration it was sent to.
 
         Raises:
-            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters or
+            pydantic.ValidationError: If ``reason`` is longer than 512 characters or
                 ``shard_id`` is negative. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 403 for a
                 read-only API key, or 404 when the environment has no PDP configuration

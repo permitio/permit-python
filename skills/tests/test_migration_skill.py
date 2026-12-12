@@ -55,7 +55,6 @@ from permit.api.models import (
     UserUpdate,
 )
 from permit.sync import Permit as SyncPermit
-from permit.utils.pydantic_version import PYDANTIC_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / "skills" / "permit-python-3-migration"
@@ -859,9 +858,9 @@ def test_audit_log_objects_need_an_isinstance_check_not_a_none_check(tmp_path: P
 
 def test_audit_log_objects_default_to_an_empty_dict() -> None:
     """What A4 in the docs and the scanner's message say: `is not None` does not guard `objects`."""
-    field = DetailedAuditLogModel.__fields__["objects"]
+    field = DetailedAuditLogModel.model_fields["objects"]
 
-    assert field.required is False
+    assert field.is_required() is False
     assert field.default == {}
     assert not isinstance(field.default, AuditLogObjectsModel)
 
@@ -1661,6 +1660,19 @@ PERMIT_3_0_0_REQUIREMENTS = {
     "loguru": ">=0.7.3,<1",
     "typing-extensions": ">=4.14.0,<5",
 }
+# What permit 3.x declared for pydantic, which the pydantic rows of those tables and the
+# scanner's pydantic floors describe. permit 4.0 supports pydantic 2 only (PER-16236).
+PERMIT_3_X_PYDANTIC_REQUIREMENTS = [
+    'pydantic>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1; python_version < "3.13"',
+    (
+        "pydantic>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*;"
+        ' python_version == "3.13"'
+    ),
+    (
+        "pydantic>=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,"
+        '!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*; python_version >= "3.14"'
+    ),
+]
 
 
 def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floors() -> None:
@@ -1670,6 +1682,7 @@ def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floo
     for dependency in dependencies:
         requirement = Requirement(dependency)
         requirements.setdefault(requirement.name.lower().replace("_", "-"), []).append(requirement)
+    requirements["pydantic"] = [Requirement(line) for line in PERMIT_3_X_PYDANTIC_REQUIREMENTS]
 
     def allowed(name: str, version: str, python: str) -> bool:
         for requirement in requirements[name]:
@@ -1802,9 +1815,6 @@ FLAT_METHOD_WARNING = (
 
 def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
     """Run a test that makes one flat permit.api call under the given -W options."""
-    if PYDANTIC_VERSION < (2, 0):
-        # SKILL.md step 6 and D1: on pydantic 1, `import permit` warns once, so add this filter too.
-        options = [*options, "-W", "ignore:Support for pydantic 1:DeprecationWarning"]
     (tmp_path / "test_flat.py").write_text(FLAT_CALL_TEST)
     # no:asyncio: pytest-asyncio, from the dev group, would load too, and from 1.5.0 it warns
     # that an option this test project has no config for is unset. Under -W error that warning,
@@ -1976,7 +1986,9 @@ def test_the_guide_a2_diff_calls_the_blocking_method_directly(
         run_snippet(before, {"asyncio": asyncio})
 
 
-@pytest.mark.parametrize("change", ["A3", "A6"])
+# Not A6: its diff imports permit.utils.pydantic_version, which permit 4.0 removes with
+# pydantic 1 support (PER-16236).
+@pytest.mark.parametrize("change", ["A3"])
 def test_the_guide_import_diffs_import_what_3_0_has(change: str) -> None:
     before, after = diff_sides(change)
 
@@ -1988,7 +2000,7 @@ def test_the_guide_import_diffs_import_what_3_0_has(change: str) -> None:
 def test_the_guide_a4_and_a5_diffs_handle_missing_values() -> None:
     # construct() skips validation, so a model can hold only the fields a snippet reads; the
     # pydantic plugin types it as if every required field had to be passed.
-    log = DetailedAuditLogModel.construct(pdp_config_id=None, objects={})  # type: ignore[call-arg, arg-type]
+    log = DetailedAuditLogModel.model_construct(pdp_config_id=None, objects={})  # type: ignore[call-arg, arg-type]
     before, after = diff_sides("A4")
     found = run_snippet(after, {"log": log, "AuditLogObjectsModel": AuditLogObjectsModel})
     assert (found["config_id"], found["user"]) == (None, None)
@@ -1996,8 +2008,8 @@ def test_the_guide_a4_and_a5_diffs_handle_missing_values() -> None:
         run_snippet(before, {"log": log})
 
     tuples = [
-        RelationshipTupleRead.construct(object_id=None),  # type: ignore[call-arg]
-        RelationshipTupleRead.construct(object_id=UUID(int=1)),  # type: ignore[call-arg]
+        RelationshipTupleRead.model_construct(object_id=None),  # type: ignore[call-arg]
+        RelationshipTupleRead.model_construct(object_id=UUID(int=1)),  # type: ignore[call-arg]
     ]
     before, after = diff_sides("A5")
     assert run_snippet(after, {"tuples": tuples})["ids"] == [UUID(int=1).hex]
@@ -2050,19 +2062,6 @@ def test_the_guide_w5_diff_matches_the_header_permit_sends(
     run_snippet(after, {"request": request, "token": config.token})
     with pytest.raises(AssertionError):
         run_snippet(before, {"request": request, "token": config.token})
-
-
-def test_the_guide_t2_diff_uses_the_pydantic_v1_method(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        user_json("user-1")
-    )
-    before, after = diff_sides("T2")
-
-    assert run_snippet(after, {"permit": Permit(config)})["data"]["key"] == "user-1"
-    with pytest.raises(AttributeError):
-        run_snippet(before, {"permit": Permit(config)})
 
 
 def test_the_guide_d2_diff_sends_the_requests_and_its_removed_calls_fail(

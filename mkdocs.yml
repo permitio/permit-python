@@ -129,8 +129,8 @@ plugins:
             docstring_style: google
             extensions:
               - scripts/docs_griffe_extension.py
-            # Private names, and the `class Config:` block of each pydantic model.
-            filters: ["!^_", "!^Config$"]
+            # Private names, and the `model_config` setting of each pydantic model.
+            filters: ["!^_", "!^model_config$"]
             heading_level: 2
             members_order: source
             merge_init_into_class: true

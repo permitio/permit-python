@@ -1,30 +1,15 @@
 import sys
-from typing import TYPE_CHECKING, Any, TypeVar, cast, overload
+from typing import Any, TypeVar, cast, overload
 
 import aiohttp
 from aiohttp import ClientResponse, ClientTimeout
 from multidict import CIMultiDict
+from pydantic import BaseModel, ConfigDict, Field
 from yarl import URL
 
-from permit.api.encoders import jsonable_encoder
-from permit.utils.cloud_pdp import (
-    USE_A_CONTAINER_PDP_FOR_FACTS,
-    container_pdp_only_message,
-    is_cloud_pdp_route_not_found,
-)
-from permit.utils.http_sessions import LoopSessions
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-from permit.utils.sdk_logger import UrlSetting, sdk_logger, url_refusal, without_userinfo
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import BaseModel, Extra, Field, parse_obj_as
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import BaseModel, Extra, Field, parse_obj_as
-else:
-    from pydantic.v1 import BaseModel, Extra, Field, parse_obj_as
-
 from permit.api.context import API_ACCESS_LEVELS, ApiContextLevel, ApiKeyAccessLevel
+from permit.api.encoders import jsonable_encoder
+from permit.api.model_base import PermitBaseModel, parse_as
 from permit.api.models import APIKeyScopeRead
 from permit.config import PermitConfig
 from permit.exceptions import (
@@ -38,8 +23,15 @@ from permit.exceptions import (
     handle_api_error,
     handle_client_error,
 )
+from permit.utils.cloud_pdp import (
+    USE_A_CONTAINER_PDP_FOR_FACTS,
+    container_pdp_only_message,
+    is_cloud_pdp_route_not_found,
+)
+from permit.utils.http_sessions import LoopSessions
+from permit.utils.sdk_logger import UrlSetting, sdk_logger, url_refusal, without_userinfo
 
-# Whatever `parse_obj_as` can build: a model, or e.g. `list[Model]` for list endpoints.
+# Whatever `parse_as` can build: a model, or e.g. `list[Model]` for list endpoints.
 TModel = TypeVar("TModel")
 # Unused by the SDK. Kept because it is importable from this module in 3.0.0.
 TData = TypeVar("TData", bound=BaseModel)
@@ -58,21 +50,16 @@ def pagination_params(page: int, per_page: int) -> dict[str, str | int]:
     return {"page": page, "per_page": per_page}
 
 
-class ClientConfig(BaseModel):
+class ClientConfig(PermitBaseModel):
     """Connection settings of a `SimpleHttpClient`."""
 
-    class Config:
-        extra = Extra.allow
+    model_config = ConfigDict(extra="allow")
 
     base_url: str = Field(
         ...,
         description="base url that will prefix the url fragment sent via the client",
     )
-    # Bare `dict` on purpose: pydantic v1 passes it through as is, while a parameterized
-    # dict would be validated as a mapping and copied.
-    headers: dict = Field(  # type: ignore[type-arg]
-        ..., description="http headers sent to the API server"
-    )
+    headers: dict[str, Any] = Field(..., description="http headers sent to the API server")
 
 
 # What a SimpleHttpClient's client_config may set. The other options of an aiohttp session
@@ -345,7 +332,7 @@ class SimpleHttpClient:
     @handle_client_error
     async def get(self, url: str, model: type[TModel], **kwargs: Any) -> TModel:
         """Send a GET request and parse the JSON response into `model`."""
-        return parse_obj_as(model, await self._send("GET", url, kwargs))
+        return parse_as(model, await self._send("GET", url, kwargs))
 
     @handle_client_error
     async def post(
@@ -356,7 +343,7 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel:
         """Send a POST request with a JSON body and parse the JSON response into `model`."""
-        return parse_obj_as(model, await self._send("POST", url, kwargs, json=json))
+        return parse_as(model, await self._send("POST", url, kwargs, json=json))
 
     @handle_client_error
     async def put(
@@ -367,7 +354,7 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel:
         """Send a PUT request with a JSON body and parse the JSON response into `model`."""
-        return parse_obj_as(model, await self._send("PUT", url, kwargs, json=json))
+        return parse_as(model, await self._send("PUT", url, kwargs, json=json))
 
     @handle_client_error
     async def patch(
@@ -378,7 +365,7 @@ class SimpleHttpClient:
         **kwargs: Any,
     ) -> TModel:
         """Send a PATCH request with a JSON body and parse the JSON response into `model`."""
-        return parse_obj_as(model, await self._send("PATCH", url, kwargs, json=json))
+        return parse_as(model, await self._send("PATCH", url, kwargs, json=json))
 
     @overload
     async def delete(
@@ -408,7 +395,7 @@ class SimpleHttpClient:
     ) -> TModel | None:
         """Send a DELETE request; parse the JSON response into `model` if one is given."""
         data = await self._send("DELETE", url, kwargs, json=json, read_answer=model is not None)
-        return None if model is None else parse_obj_as(model, data)
+        return None if model is None else parse_as(model, data)
 
 
 class BasePermitApi:
@@ -458,7 +445,7 @@ class BasePermitApi:
             },
         )
         return SimpleHttpClient(
-            client_config.dict(),
+            client_config.model_dump(),
             base_url=endpoint_url,
             timeout=self.config.api_timeout,
             sessions=self._sessions,

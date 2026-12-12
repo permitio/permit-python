@@ -62,13 +62,10 @@ PYPROJECT = REPO_ROOT / "pyproject.toml"
 TREE_PYTHONS = {
     "runtime-ceiling": "3.11",
     "runtime-floor": "3.11",
-    "runtime-floor-pydantic-v2": "3.11",
     "runtime-lowest": "3.11",
-    "runtime-lowest-pydantic-v2": "3.11",
     "dev-ceiling": "3.11",
     "runtime-ceiling-newest-python": "3.14",
     "runtime-lowest-newest-python": "3.14",
-    "runtime-lowest-pydantic-v2-newest-python": "3.14",
     "docs-locked": "3.14",
 }
 
@@ -79,11 +76,8 @@ TREE_PYTHONS = {
 FLOOR_TREES = frozenset(
     {
         "runtime-floor",
-        "runtime-floor-pydantic-v2",
         "runtime-lowest",
-        "runtime-lowest-pydantic-v2",
         "runtime-lowest-newest-python",
-        "runtime-lowest-pydantic-v2-newest-python",
     }
 )
 # The trees audit-deps.sh resolves at the newest versions the runtime ranges allow. When one

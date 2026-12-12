@@ -13,7 +13,7 @@ from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer, RequestHandler
 from werkzeug import Request
 
@@ -308,7 +308,7 @@ def test_request_and_response(
         assert result is None
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 class ApiError(NamedTuple):

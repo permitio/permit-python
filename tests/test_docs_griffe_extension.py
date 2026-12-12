@@ -102,9 +102,6 @@ def test_names_bound_in_both_branches_show_the_type_checking_one(
     model_input = permit_package["utils.model_input.ModelInput"]
     assert model_input.is_attribute
     assert str(model_input.value) == "_Model | dict[str, Any]"
-    # A runtime import is left alone: the models import pydantic per major, and bind
-    # `EmailStr = str` under `if _typing.TYPE_CHECKING:`.
-    assert permit_package["api.models.EmailStr"].target_path == "pydantic.v1.EmailStr"
 
 
 @pytest.mark.parametrize(

@@ -6,11 +6,12 @@
 #
 # --use-default-kwarg writes Field(default=None, ...): type checkers only treat a
 # keyword default as optional, so a positional one makes every optional field
-# required to them. The generator emits plain `from pydantic import ...`, so after
-# regenerating, re-apply the hand-written pydantic import header at the top of
-# permit/api/models.py (the TYPE_CHECKING / _PYDANTIC_VERSION branches). Keep
-# PYDANTIC_VERSION imported under the private _PYDANTIC_VERSION alias there, or
-# permit/__init__.py's `from permit.api.models import *` exports it.
+# required to them. --output-datetime-class datetime keeps date-time fields
+# datetime.datetime, which takes a timestamp with or without an offset, as the
+# models have always taken them; the generator's default for pydantic 2,
+# AwareDatetime, rejects one without. --base-class makes every model a
+# permit.api.model_base.PermitBaseModel, whose validation errors leave out the
+# input.
 # The generator is pinned to 0.33.0, the release that produced the current file.
 # --exclude-newer freezes its dependencies and formatters at that date, so an
 # unchanged spec regenerates the same models; those dependencies do not install
@@ -19,7 +20,7 @@
 # Schema drift check: .github/scripts/check_schema_drift.py runs this generator
 # with these flags (a unit test keeps the two equal) and compares the result with
 # permit/api/models.py by structure: classes, fields, types, required or optional,
-# defaults, aliases, Config.extra and enum members. A difference that makes the SDK
+# defaults, aliases, the extra of model_config and enum members. A difference that makes the SDK
 # send what the API rejects, or reject what it returns, fails the check; a class or
 # optional field the SDK lacks is only reported. That includes a class deleted from
 # permit/api/models.py: the schema has classes no SDK method uses, and a class the
@@ -28,8 +29,9 @@
 # and an entry that no longer matches fails the check until it is removed. The
 # entries whose reason says "by hand" are hand fixes to re-apply after regenerating,
 # and so are the block of old class names at the end of permit/api/models.py, when
-# there is one, and the _missing_ method of ErrorCode, which the check does not see
-# (CONTRIBUTING.md, "Regenerating the API models").
+# there is one, the _missing_ method of ErrorCode and the PermitBaseModel base of the
+# two EmailConfiguration unions, which the check does not see (CONTRIBUTING.md,
+# "Regenerating the API models").
 # Run it after regenerating; it exits 0 (no new failing drift and no stale entry),
 # 1 (new failing drift or a stale entry) or 2 (the comparison did not run):
 #   python .github/scripts/check_schema_drift.py --models permit/api/models.py \
@@ -48,7 +50,9 @@ uvx --python 3.11 --exclude-newer 2025-09-18T00:00:00Z \
   --url https://api.permit.io/v2/openapi.json \
   --input-file-type openapi \
   --output permit/api/models.py \
-  --output-model-type pydantic.BaseModel \
+  --output-model-type pydantic_v2.BaseModel \
+  --output-datetime-class datetime \
+  --base-class permit.api.model_base.PermitBaseModel \
   --allow-extra-fields \
   --enum-field-as-literal one \
   --use-one-literal-as-default \

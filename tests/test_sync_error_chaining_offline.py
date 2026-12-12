@@ -17,7 +17,7 @@ from typing import NamedTuple, TypeVar, cast
 
 import aiohttp
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.sync_api_client import SyncPermitApiClient

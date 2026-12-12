@@ -455,8 +455,8 @@ def test_a_floor_finding_the_ceiling_on_another_python_has_names_no_floor() -> N
 
 def test_pydantic_gets_the_floor_of_its_line_for_each_python_with_the_advisory() -> None:
     v2 = {"package": "pydantic", "installed": "2.4.2", "fixed": "2.13.1"}
-    oldest = floor_finding("trivy:runtime-lowest-pydantic-v2", **v2)
-    newest = floor_finding("trivy:runtime-lowest-pydantic-v2-newest-python", **v2)
+    oldest = floor_finding("trivy:runtime-lowest", **v2)
+    newest = floor_finding("trivy:runtime-lowest-newest-python", **v2)
 
     assert oldest.floor_fix == (
         "Raise pydantic's floor in pyproject.toml, on its line for Python 3.11, to 2.13.1 or later."

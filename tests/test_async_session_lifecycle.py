@@ -228,6 +228,79 @@ async def test_a_client_dropped_without_close_closes_its_connection(
         gc.enable()
 
 
+async def get_user(client: Permit) -> object:
+    return await client.api.users.get("user-1")
+
+
+async def assert_freed_after_raising(
+    config: PermitConfig,
+    call: Callable[[Permit], Coroutine[Any, Any, object]],
+    raises: type[Exception] | tuple[type[Exception], ...] = (PermitApiError, PermitConnectionError),
+) -> None:
+    """Make ``call`` raise on a new client, then check reference counting frees what it held.
+
+    An error held in a local of a frame on its own traceback is in a reference cycle, which
+    keeps every frame of that traceback alive, and what they hold, until the cycle collector
+    runs: the client, its sessions, and the answer of an error status.
+    """
+    alive: set[str] = set()
+    all_freed = asyncio.Event()
+
+    def freed(name: str) -> None:
+        alive.discard(name)
+        if not alive:
+            all_freed.set()
+
+    client = Permit(config)
+    # From before the raise, so that no collection can free a cycle before the check.
+    gc.disable()
+    try:
+        with pytest.raises(raises) as raised:
+            await call(client)
+        held = {
+            "the client": client,
+            "its API sessions": client._api_sessions,
+            "its PDP sessions": client._pdp_sessions,
+        }
+        if isinstance(raised.value, PermitApiError):
+            held["the answer"] = raised.value.response
+        del raised
+        alive.update(held)
+        for name, item in held.items():
+            weakref.finalize(item, freed, name)
+        del held, item
+
+        del client
+        # A lost connection leaves aiohttp callbacks that hold the error until the loop runs
+        # them, so this waits. A reference cycle would hold them however long it waits.
+        try:
+            await asyncio.wait_for(all_freed.wait(), THREAD_TIMEOUT_SECONDS)
+        except TimeoutError:
+            pytest.fail(f"not freed: {', '.join(sorted(alive))}")
+    finally:
+        gc.enable()
+
+
+@pytest.mark.parametrize(
+    ("body", "content_type"),
+    [("not json", "application/json"), ("<html></html>", "text/html")],
+    ids=["labelled-json", "not-labelled-json"],
+)
+async def test_a_client_whose_call_got_an_answer_that_is_not_json_is_freed_by_reference_counting(
+    httpserver: HTTPServer, config: PermitConfig, body: str, content_type: str
+) -> None:
+    httpserver.expect_request(f"{FACTS}/users/user-1").respond_with_data(
+        body, status=500, content_type=content_type
+    )
+
+    await assert_freed_after_raising(config, get_user)
+
+
+async def test_a_client_whose_api_call_lost_its_connection_is_freed_by_reference_counting() -> None:
+    with KeepAliveServer(answers_per_connection=0) as server:
+        await assert_freed_after_raising(offline_config(server.url), get_user)
+
+
 async def test_a_client_freed_by_the_cycle_collector_closes_its_connection_without_a_warning(
     server: KeepAliveServer,
 ) -> None:
@@ -474,7 +547,7 @@ def sdk_debug_records() -> Iterator[list[str]]:
 
 def debug_config(url: str) -> PermitConfig:
     config = offline_config(url)
-    config.log = config.log.copy(update={"level": "debug", "enable": True})
+    config.log = config.log.model_copy(update={"level": "debug", "enable": True})
     return config
 
 
@@ -535,6 +608,14 @@ async def test_a_decision_query_is_sent_at_most_twice() -> None:
 
     assert isinstance(raised.value.original_error, aiohttp.ServerDisconnectedError)
     assert len(server.requests) == 2
+
+
+@pytest.mark.parametrize("query", DECISION_QUERIES)
+async def test_a_client_whose_decision_query_lost_its_connection_is_freed_by_reference_counting(
+    query: Callable[[Permit], Coroutine[Any, Any, object]],
+) -> None:
+    with KeepAliveServer(answers_per_connection=0) as server:
+        await assert_freed_after_raising(offline_config(server.url), query)
 
 
 async def test_a_query_sent_again_gets_only_the_time_left_of_its_timeout() -> None:
@@ -1052,6 +1133,57 @@ def test_close_still_closes_the_other_sessions_when_one_fails_to_close(
         closed_later.close()
 
 
+async def fail_to_close(client: Permit) -> None:
+    """Close ``client``, each of its sessions failing to close."""
+
+    async def fail(_: aiohttp.ClientSession) -> None:
+        msg = "the session did not close"
+        raise OSError(msg)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(aiohttp.ClientSession, "close", fail)
+        await client.close()
+
+
+async def check_then_fail_to_close(client: Permit) -> None:
+    assert await check(client)
+    await fail_to_close(client)
+
+
+async def test_a_client_whose_close_failed_is_freed_by_reference_counting(
+    server: KeepAliveServer,
+) -> None:
+    await assert_freed_after_raising(
+        offline_config(server.url), check_then_fail_to_close, raises=OSError
+    )
+
+    # Waits in another thread, so that this loop runs the close the client's sessions left.
+    assert await asyncio.to_thread(server.wait_until_closed, 1) == 1
+
+
+async def test_a_client_whose_close_on_another_loop_failed_is_freed_by_reference_counting(
+    server: KeepAliveServer,
+) -> None:
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+
+    async def check_there_then_fail_to_close(client: Permit) -> None:
+        assert await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(check(client), loop))
+        await fail_to_close(client)
+
+    try:
+        await assert_freed_after_raising(
+            offline_config(server.url), check_there_then_fail_to_close, raises=OSError
+        )
+
+        assert await asyncio.to_thread(server.wait_until_closed, 1) == 1
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        await asyncio.to_thread(thread.join, THREAD_TIMEOUT_SECONDS)
+        loop.close()
+
+
 def test_a_loop_closed_without_shutting_down_leaves_its_connection_to_the_garbage_collector(
     server: KeepAliveServer, client: Permit
 ) -> None:
@@ -1252,8 +1384,6 @@ def test_a_forked_child_leaves_the_parent_sessions_alone(server: KeepAliveServer
     result = subprocess.run(
         [
             sys.executable,
-            "-W",
-            "ignore:Support for pydantic 1 is deprecated:DeprecationWarning",
             "-c",
             FORK_SCRIPT,
             server.url,

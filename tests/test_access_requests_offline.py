@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.access_requests import AccessRequestsApi
@@ -417,7 +417,7 @@ def test_request_and_response(
     assert [sent(request) for request, _ in httpserver.log] == [case.request]
     assert [sent_headers(request) for request, _ in httpserver.log] == [JSON_HEADERS]
     assert type(result) is case.model
-    assert result == case.model.parse_obj(case.response)
+    assert result == case.model.model_validate(case.response)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -433,7 +433,7 @@ def test_an_answer_with_a_field_the_sdk_does_not_know_is_read(
 
     assert isinstance(result, AccessRequestRead)
     assert result.id == REQUEST_ID
-    assert result.dict()["expires_at"] == TIMESTAMP
+    assert result.model_dump()["expires_at"] == TIMESTAMP
 
 
 # --- API errors ------------------------------------------------------------------------

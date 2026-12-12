@@ -1321,7 +1321,7 @@ def test_repr_and_str_of_the_config_hide_a_url_that_requests_refuse(
         for secret in SECRETS:
             assert secret not in shown
     assert getattr(config, setting) == url
-    assert getattr(config.copy(), setting) == url
+    assert getattr(config.model_copy(), setting) == url
 
 
 def redirect_to_a_url_with_credentials(_: Request) -> Response:

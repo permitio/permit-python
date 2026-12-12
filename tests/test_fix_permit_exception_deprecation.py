@@ -92,15 +92,16 @@ NOT_EXPORTED = {
     "permit": {
         "Any",
         "AnyUrl",
-        "BaseModel",
+        "ConfigDict",
         "Dict",
         "EmailStr",
         "Enum",
-        "Extra",
         "Field",
         "List",
         "Literal",
         "Optional",
+        "PermitBaseModel",
+        "RootModel",
         "UUID",
         "Union",
         "annotations",
@@ -119,10 +120,8 @@ NOT_EXPORTED = {
         "HTTPStatus",
         "Mapping",
         "P",
-        "PYDANTIC_VERSION",
         "ParamSpec",
         "R",
-        "TYPE_CHECKING",
         "TypeVar",
         "ValidationError",
         "aiohttp",
@@ -141,11 +140,14 @@ def public_names(module: ModuleType) -> set[str]:
 
     Importing a submodule binds it in its package, so which ones ``permit`` has depends on what
     the process imported: ``sync`` only after ``import permit.sync``. A star import binds none.
+    pydantic 2.14 and later also bind each parametrized model a module builds under its name,
+    such as ``RootModel[Union[...]]``, which no import statement can name: those are left out.
     """
     return {
         name
         for name, value in vars(module).items()
         if not name.startswith("_")
+        and name.isidentifier()
         and not (isinstance(value, ModuleType) and value.__name__ == f"{module.__name__}.{name}")
     }
 

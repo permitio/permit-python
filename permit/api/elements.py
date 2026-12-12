@@ -1,19 +1,12 @@
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from uuid import UUID
 
-from permit.utils.pydantic_version import PYDANTIC_VERSION
+from pydantic import ConfigDict, Field
 
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import BaseModel, Extra, Field, validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import BaseModel, Extra, Field, validate_arguments
-else:
-    from pydantic.v1 import BaseModel, Extra, Field, validate_arguments
-
-from permit.api.access_requests import ScopeKey
+from permit.api.access_requests import _PYTHON_RE, ScopeKey
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel
+from permit.api.model_base import PermitBaseModel, validated_call
 from permit.api.models import (
     AccessRequestApproved,
     AccessRequestCanceled,
@@ -39,9 +32,11 @@ from permit.utils.sdk_logger import MIN_SECRET_LENGTH, sdk_logger
 from permit.utils.sync import SyncClass
 
 # Printable ASCII without a space: what an HTTP header value carries as one token. "\Z", not
-# "$", so a trailing newline does not pass. At least as long as the shortest secret the SDK
-# redacts, so every token it sends is redacted.
-ElementsToken = Annotated[str, Field(min_length=MIN_SECRET_LENGTH, regex=r"^[!-~]+\Z")]
+# "$", so a trailing newline does not pass; matched with Python's `re` (`_PYTHON_RE`). At
+# least as long as the shortest secret the SDK redacts, so every token it sends is redacted.
+ElementsToken = Annotated[
+    str, Field(min_length=MIN_SECRET_LENGTH, pattern=r"^[!-~]+\Z"), _PYTHON_RE
+]
 """The end user's Elements token: the ``element_bearer_token`` that ``login_as()`` returns.
 
 The SDK sends it in the request's ``Authorization`` header, in place of the API key, and
@@ -50,8 +45,10 @@ records and the exceptions it raises show ``[REDACTED]`` in its place, as they d
 API key. Only printable ASCII characters other than a space are allowed, and at least 12
 of them (``permit.utils.sdk_logger.MIN_SECRET_LENGTH``, the shortest secret the SDK
 redacts; a token ``login_as()`` returns is longer). Any other value, an empty one included,
-raises ``pydantic.v1.ValidationError``, whose message does not show the token, and nothing
-is sent.
+raises ``pydantic.ValidationError``, which does not hold the token, and nothing is sent.
+
+A model or a ``pydantic.validate_call`` function of yours may use it too, with any
+``regex_engine``: the type matches its pattern with Python's ``re`` itself.
 """
 
 # The collections of an element's routes that the token's user acts on.
@@ -63,7 +60,7 @@ def _bearer(elements_token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {elements_token}"}
 
 
-class EmbeddedLoginRequestOutput(BaseModel):
+class EmbeddedLoginRequestOutput(PermitBaseModel):
     """The API's answer to an Elements login request.
 
     `repr()` and `str()` leave out `token`, `element_bearer_token` and `redirect_url`, so a
@@ -71,8 +68,7 @@ class EmbeddedLoginRequestOutput(BaseModel):
     user in. Read them as attributes.
     """
 
-    class Config:
-        extra = Extra.allow
+    model_config = ConfigDict(extra="allow")
 
     error: str | None = Field(
         default=None,
@@ -112,7 +108,7 @@ class EmbeddedLoginRequestOutput(BaseModel):
     )
 
 
-class LoginAsSchema(BaseModel):
+class LoginAsSchema(PermitBaseModel):
     """Represents the schema for the loginAs request."""
 
     user_id: str = Field(..., description="The key (or ID) of the user the element will log in as.")
@@ -129,9 +125,7 @@ class UserLoginAsResponse(EmbeddedLoginRequestOutput):
     `repr()` and `str()` also leave out `content`, which holds the redirect URL.
     """
 
-    # Bare `dict` on purpose: pydantic v1 passes it through as is, while a parameterized
-    # dict would be validated as a mapping and copied.
-    content: dict | None = Field(  # type: ignore[type-arg]
+    content: dict[Any, Any] | None = Field(
         default=None,
         repr=False,
         description="Content to return in the response body for header/bearer login",
@@ -207,7 +201,7 @@ class ElementsApi(BasePermitApi):
             model=EmbeddedLoginRequestOutput,
             json=LoginAsSchema(user_id=user_id, tenant_id=tenant_id),
         )
-        return UserLoginAsResponse(**ticket.dict(), content={"url": ticket.redirect_url})
+        return UserLoginAsResponse(**ticket.model_dump(), content={"url": ticket.redirect_url})
 
     async def __route(self, elements_config_key: str | UUID, collection: _Collection) -> str:
         """The path of ``collection`` in the element, after ``/v2/elements``.
@@ -222,7 +216,7 @@ class ElementsApi(BasePermitApi):
 
     # --- access requests -------------------------------------------------------------------
 
-    @validate_arguments
+    @validated_call
     async def list_access_requests(
         self,
         *,
@@ -268,7 +262,7 @@ class ElementsApi(BasePermitApi):
                 requester, by ``requesting_user_id``, email and names.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``status`` is not a request status.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -310,7 +304,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def get_access_request(
         self,
         access_request_id: UUID,
@@ -331,7 +325,7 @@ class ElementsApi(BasePermitApi):
             The access request.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -358,7 +352,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def create_access_request(
         self,
         access_request: ModelInput[AccessRequestUserCreate],
@@ -387,7 +381,7 @@ class ElementsApi(BasePermitApi):
             The pending access request.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request`` lacks the tenant or
                 the role. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -416,7 +410,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def approve_access_request(
         self,
         access_request_id: UUID,
@@ -443,7 +437,7 @@ class ElementsApi(BasePermitApi):
             The approved access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -475,7 +469,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def deny_access_request(
         self,
         access_request_id: UUID,
@@ -499,7 +493,7 @@ class ElementsApi(BasePermitApi):
             The denied access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -531,7 +525,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def cancel_access_request(
         self,
         access_request_id: UUID,
@@ -553,7 +547,7 @@ class ElementsApi(BasePermitApi):
             The canceled access request.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -579,7 +573,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def update_access_request_reviewer(
         self,
         access_request_id: UUID,
@@ -605,7 +599,7 @@ class ElementsApi(BasePermitApi):
             The access request, still pending.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -638,7 +632,7 @@ class ElementsApi(BasePermitApi):
 
     # --- operation approvals ---------------------------------------------------------------
 
-    @validate_arguments
+    @validated_call
     async def list_operation_approvals(
         self,
         *,
@@ -676,7 +670,7 @@ class ElementsApi(BasePermitApi):
                 and resource instance by key.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``status`` is not a request status.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -712,7 +706,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def get_operation_approval(
         self,
         operation_approval_id: UUID,
@@ -733,7 +727,7 @@ class ElementsApi(BasePermitApi):
             The operation approval.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -759,7 +753,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def create_operation_approval(
         self,
         operation_approval: ModelInput[OperationApprovalUserCreate],
@@ -789,7 +783,7 @@ class ElementsApi(BasePermitApi):
             The pending operation approval.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval`` lacks the
                 tenant or the resource. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -825,7 +819,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def approve_operation_approval(
         self,
         operation_approval_id: UUID,
@@ -852,7 +846,7 @@ class ElementsApi(BasePermitApi):
             The approved operation approval, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -883,7 +877,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def deny_operation_approval(
         self,
         operation_approval_id: UUID,
@@ -907,7 +901,7 @@ class ElementsApi(BasePermitApi):
             The denied operation approval, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -938,7 +932,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def cancel_operation_approval(
         self,
         operation_approval_id: UUID,
@@ -960,7 +954,7 @@ class ElementsApi(BasePermitApi):
             The canceled operation approval.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -986,7 +980,7 @@ class ElementsApi(BasePermitApi):
                 headers=_bearer(elements_token),
             )
 
-    @validate_arguments
+    @validated_call
     async def update_operation_approval_reviewer(
         self,
         operation_approval_id: UUID,
@@ -1011,7 +1005,7 @@ class ElementsApi(BasePermitApi):
             The operation approval, still pending.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when

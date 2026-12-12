@@ -17,7 +17,7 @@ no API key and no ``/v2/api-key/scope`` lookup are needed.
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.condition_set_rules import ConditionSetRulesApi
@@ -1233,10 +1233,10 @@ def test_request_and_response(
     elif isinstance(case.response, list):
         assert type(result) is list
         assert [type(item) for item in result] == [case.model] * len(case.response)
-        assert result == [case.model.parse_obj(item) for item in case.response]
+        assert result == [case.model.model_validate(item) for item in case.response]
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 # --- API errors ------------------------------------------------------------------------

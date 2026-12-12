@@ -6,8 +6,8 @@ then edited by hand in a few places. Nothing regenerates it on a schedule, so th
 API schema can move on without the SDK noticing. This script generates models from
 the current schema with the same generator and flags as scripts/generate_models.sh,
 then compares the two modules structurally: it parses both with `ast` and compares
-classes, fields, field types, required vs optional, defaults, aliases, the model
-`Config.extra` setting and enum members. Formatting, field order, titles,
+classes, fields, field types, required vs optional, defaults, aliases, the model's
+`model_config` extra setting and enum members. Formatting, field order, titles,
 descriptions and examples are ignored. Neither module is imported.
 
 What fails and what does not:
@@ -74,7 +74,11 @@ GENERATOR_FLAGS = (
     "--input-file-type",
     "openapi",
     "--output-model-type",
-    "pydantic.BaseModel",
+    "pydantic_v2.BaseModel",
+    "--output-datetime-class",
+    "datetime",
+    "--base-class",
+    "permit.api.model_base.PermitBaseModel",
     "--allow-extra-fields",
     "--enum-field-as-literal",
     "one",
@@ -111,6 +115,9 @@ ABSENT = "(absent)"
 
 # Field(...) keywords that do not change what the SDK sends or accepts.
 DOC_KEYWORDS = frozenset({"title", "description", "example", "examples"})
+# The base classes that make a class a pydantic model: the generator's --base-class, and
+# RootModel for a schema that is a list, a union or a constrained scalar.
+MODEL_BASES = frozenset({"BaseModel", "PermitBaseModel", "RootModel"})
 
 
 class DriftError(Exception):
@@ -129,7 +136,7 @@ class FieldShape:
 
 @dataclass(frozen=True)
 class ClassShape:
-    """A model or enum class: its fields, `Config.extra` and enum members."""
+    """A model or enum class: its fields, `model_config` extra setting and enum members."""
 
     kind: str
     fields: dict[str, FieldShape]
@@ -197,57 +204,59 @@ class Result:
 
 
 def _base_names(node: ast.ClassDef) -> list[str]:
-    return [ast.unparse(base).rsplit(".", 1)[-1] for base in node.bases]
+    """The names of a class's bases, without module or type arguments: RootModel[X] is RootModel."""
+    bases = [base.value if isinstance(base, ast.Subscript) else base for base in node.bases]
+    return [ast.unparse(base).rsplit(".", 1)[-1] for base in bases]
 
 
-def _is_optional(annotation: ast.expr) -> bool:
-    """Whether pydantic 1 treats a field with this annotation and no value as optional."""
-    text = ast.unparse(annotation)
-    if text.startswith("Optional["):
-        return True
-    if isinstance(annotation, ast.Subscript) and ast.unparse(annotation.value) == "Union":
-        members = (
-            annotation.slice.elts if isinstance(annotation.slice, ast.Tuple) else [annotation.slice]
-        )
-        return any(ast.unparse(member) == "None" for member in members)
-    return False
+def _class_kind(bases: list[str], local_base_kinds: list[str]) -> str:
+    """A class's kind, from its bases' names and the kinds of its bases in the same module."""
+    if "Enum" in bases:
+        return "enum(str)" if "str" in bases else "enum"
+    # A RootModel parses and sends its bare root value, a model with a `root` field
+    # {"root": ...}, so the two are different kinds.
+    if "RootModel" in bases or "root" in local_base_kinds:
+        return "root"
+    if MODEL_BASES.intersection(bases) or "model" in local_base_kinds:
+        return "model"
+    return "other"
 
 
 def _is_ellipsis(node: ast.expr) -> bool:
     return isinstance(node, ast.Constant) and node.value is Ellipsis
 
 
-def _field_shape(node: ast.AnnAssign) -> FieldShape:  # noqa: C901 - one case per pydantic 1 rule
-    """Read one annotated class attribute the way pydantic 1 reads a field."""
+def _field_shape(node: ast.AnnAssign) -> FieldShape:
+    """Read one annotated class attribute the way pydantic 2 reads a field.
+
+    A field is required when it has no default, whatever its annotation: pydantic 2 requires
+    an Optional[X] field with no default too.
+    """
     annotation = node.annotation
     value = node.value
     extras: list[str] = []
     alias: str | None = None
     default_node: ast.expr | None = None
-    has_default = False
     if isinstance(value, ast.Call) and ast.unparse(value.func).rsplit(".", 1)[-1] == "Field":
         if value.args:
-            default_node, has_default = value.args[0], True
+            default_node = value.args[0]
         for keyword in value.keywords:
             if keyword.arg in ("default", "default_factory"):
-                default_node, has_default = keyword.value, True
+                default_node = keyword.value
             elif keyword.arg == "alias":
                 alias = ast.unparse(keyword.value)
             elif keyword.arg not in DOC_KEYWORDS:
                 extras.append(f"{keyword.arg}={ast.unparse(keyword.value)}")
     elif value is not None:
-        default_node, has_default = value, True
+        default_node = value
 
-    if has_default and default_node is not None and _is_ellipsis(default_node):
+    if default_node is None or _is_ellipsis(default_node):
         required = True
         default = None
-    elif has_default and default_node is not None:
+    else:
         required = False
         default = ast.unparse(default_node)
         default = None if default == "None" else default
-    else:
-        required = not _is_optional(annotation)
-        default = None
 
     type_text = ast.unparse(annotation)
     if extras:
@@ -256,13 +265,20 @@ def _field_shape(node: ast.AnnAssign) -> FieldShape:  # noqa: C901 - one case pe
 
 
 def _config_extra(node: ast.ClassDef) -> str | None:
+    """The `extra` a class's own `model_config = ConfigDict(...)` sets, or None."""
     for item in node.body:
-        if isinstance(item, ast.ClassDef) and item.name == "Config":
-            for statement in item.body:
-                if isinstance(statement, ast.Assign) and any(
-                    isinstance(t, ast.Name) and t.id == "extra" for t in statement.targets
-                ):
-                    return ast.unparse(statement.value).rsplit(".", 1)[-1]
+        if not (
+            isinstance(item, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "model_config" for t in item.targets)
+            and isinstance(item.value, ast.Call)
+        ):
+            continue
+        for keyword in item.value.keywords:
+            if keyword.arg == "extra":
+                value = keyword.value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    return value.value
+                return ast.unparse(value)
     return None
 
 
@@ -292,7 +308,7 @@ def parse_models(source: str, label: str) -> dict[str, ClassShape]:  # noqa: C90
 
     resolved: dict[str, ClassShape] = {}
 
-    def resolve(name: str, chain: tuple[str, ...]) -> ClassShape:  # noqa: C901 - one class per call
+    def resolve(name: str, chain: tuple[str, ...]) -> ClassShape:
         if name in resolved:
             return resolved[name]
         if name in chain:
@@ -301,12 +317,7 @@ def parse_models(source: str, label: str) -> dict[str, ClassShape]:  # noqa: C90
         node = nodes[name]
         bases = _base_names(node)
         local_bases = [resolve(base, (*chain, name)) for base in bases if base in nodes]
-        if "Enum" in bases:
-            kind = "enum(str)" if "str" in bases else "enum"
-        elif "BaseModel" in bases or any(base.kind == "model" for base in local_bases):
-            kind = "model"
-        else:
-            kind = "other"
+        kind = _class_kind(bases, [base.kind for base in local_bases])
 
         fields: dict[str, FieldShape] = {}
         members: dict[str, str] = {}
@@ -364,7 +375,7 @@ def compare(sdk: dict[str, ClassShape], spec: dict[str, ClassShape]) -> list[Dif
             continue
         if ours.kind.startswith("enum"):
             out.extend(_compare_members(name, ours.members, theirs.members))
-        elif ours.kind == "model":
+        elif ours.kind in {"model", "root"}:
             if ours.extra != theirs.extra:
                 out.append(Difference("config_extra_changed", name, "", ours.extra, theirs.extra))
             out.extend(_compare_fields(name, ours.fields, theirs.fields))

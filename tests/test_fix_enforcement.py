@@ -52,7 +52,7 @@ async def test_authorized_users_parses_pdp_response(
 ) -> None:
     """Before the fix this raised TypeError under pydantic v2.
 
-    ``AuthorizedUsersResult`` is a pydantic v1 model, so the v2 ``parse_obj_as``
+    ``AuthorizedUsersResult`` was a pydantic v1 model in permit 3.x, so the v2 ``parse_obj_as``
     shim called ``BaseModel.validate(cls, obj)`` on it:
     "BaseModel.validate() takes 2 positional arguments but 3 were given".
     """
@@ -267,7 +267,7 @@ async def test_get_user_permissions_unwraps_both_pdp_response_shapes(
 
 
 def test_user_input_accepts_snake_case_and_alias() -> None:
-    assert UserInput(key="u1", first_name="John", last_name="Doe", email="a@b.c").dict(
+    assert UserInput(key="u1", first_name="John", last_name="Doe", email="a@b.c").model_dump(
         exclude_unset=True
     ) == {
         "key": "u1",
@@ -275,7 +275,7 @@ def test_user_input_accepts_snake_case_and_alias() -> None:
         "last_name": "Doe",
         "email": "a@b.c",
     }
-    assert UserInput(key="u1", firstName="John", lastName="Doe").dict(exclude_unset=True) == {
+    assert UserInput(key="u1", firstName="John", lastName="Doe").model_dump(exclude_unset=True) == {
         "key": "u1",
         "first_name": "John",
         "last_name": "Doe",
@@ -339,7 +339,7 @@ async def test_check_does_not_modify_the_callers_resource_context(
 ) -> None:
     """The tenant is written into the context the SDK sends, not into the caller's dict.
 
-    ``ResourceInput.context`` is annotated ``dict[Any, Any]``, which pydantic v1
+    ``ResourceInput.context`` is annotated ``dict[Any, Any]``, which pydantic
     validates into a copy. A bare ``dict`` keeps the caller's object instead, and the
     tenant that ``_normalize_resource`` adds would then leak into it.
     """

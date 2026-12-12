@@ -301,9 +301,9 @@ async def async_client() -> None:
     ]
     await permit.api.role_assignments.bulk_assign(assignments)
 
-    # Results are pydantic v1 models under either pydantic major.
+    # Results are pydantic 2 models.
     fetched = await permit.api.users.get("u")
-    assert_type(fetched.dict(), dict[str, Any])
+    assert_type(fetched.model_dump(), dict[str, Any])
     assert_type(fetched.key, str)
     assert_type(fetched.email, str | None)
 
@@ -529,8 +529,8 @@ async def mistakes_stay_errors() -> None:
     )
     # check_url() needs the tenant: the PDP has no default for it.
     await permit.check_url("u", "GET", "https://app.example.com/d/1")  # type: ignore[call-arg]
-    # SDK models are pydantic v1 models, so the pydantic v2 API does not exist on them.
-    UserCreate(key="u").model_dump()  # type: ignore[attr-defined]
+    # SDK models are pydantic 2 models, whose pydantic 1 API pydantic deprecates.
+    UserCreate(key="u").dict()  # type: ignore[deprecated]
     # The blocking client returns values, not awaitables.
     await sync_permit.api.users.get("u")  # type: ignore[misc]
     await sync_permit.get_user_tenants("u")  # type: ignore[misc]

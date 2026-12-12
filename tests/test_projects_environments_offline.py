@@ -13,7 +13,7 @@ import re
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel
+from pydantic import BaseModel
 from pytest_httpserver import HTTPServer
 
 from permit.api.context import API_ACCESS_LEVELS, ApiKeyAccessLevel
@@ -503,10 +503,10 @@ def test_request_and_response(httpserver: HTTPServer, case: Case, flavour: str) 
     elif isinstance(case.response, list):
         assert isinstance(result, list)
         assert [type(item) for item in result] == [case.model] * len(case.response)
-        assert result == [case.model.parse_obj(item) for item in case.response]
+        assert result == [case.model.model_validate(item) for item in case.response]
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -626,7 +626,7 @@ def test_get_copy_result_keeps_fields_the_sdk_does_not_know(
 
     assert type(task) is TaskResultEnvironmentRead
     assert task.status is TaskStatus.processing
-    assert task.dict()["progress"] == 0.4
+    assert task.model_dump()["progress"] == 0.4
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)

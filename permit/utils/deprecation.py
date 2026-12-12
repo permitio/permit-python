@@ -1,10 +1,14 @@
+import sys
 from collections.abc import Callable
 from functools import wraps
 from inspect import iscoroutinefunction
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from warnings import warn
 
 from permit.utils.sync import _blocking_call_site
+
+if TYPE_CHECKING:
+    from types import FrameType
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -20,11 +24,31 @@ def _warn_deprecated(message: str) -> None:
     """
     call_site = _blocking_call_site.get()
     if call_site is None:
-        warn(message, DeprecationWarning, stacklevel=3)
+        warn(message, DeprecationWarning, stacklevel=_past_pydantic(3))
     else:
         # The blocking client runs the coroutine under asyncio, so stacklevel would
         # blame asyncio's frames rather than the line that called the blocking method.
         call_site.warn(message, DeprecationWarning)
+
+
+def _past_pydantic(stacklevel: int) -> int:
+    """``stacklevel`` for a ``warn()`` in this function's caller, moved past pydantic's frames.
+
+    ``validate_call`` runs an ``async def`` method it validates inside a coroutine of its own,
+    so the line that awaited the method is that many frames further out.
+
+    Args:
+        stacklevel: The ``stacklevel`` that names the line, without pydantic's frames.
+
+    Returns:
+        The ``stacklevel`` that names it.
+    """
+    # Frame 0 is this function's, so frame `stacklevel` is the one the caller's warn() names.
+    frame: FrameType | None = sys._getframe(stacklevel)  # noqa: SLF001 - reads a caller's frame
+    while frame is not None and str(frame.f_globals.get("__name__", "")).startswith("pydantic."):
+        frame = frame.f_back
+        stacklevel += 1
+    return stacklevel
 
 
 def deprecated(message: str) -> Callable[[_F], _F]:

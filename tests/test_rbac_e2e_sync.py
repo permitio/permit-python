@@ -268,7 +268,7 @@ def test_permission_check_e2e(sync_permit: SyncPermit) -> None:
         print_break()
 
         logger.info("testing positive permission check with complete user object")
-        assert permit.check(user.dict(), "read", {"type": document.key, "tenant": tenant.key})
+        assert permit.check(user.model_dump(), "read", {"type": document.key, "tenant": tenant.key})
 
         print_break()
 
@@ -292,7 +292,7 @@ def test_permission_check_e2e(sync_permit: SyncPermit) -> None:
                     },
                 },
                 {
-                    "user": user.dict(),
+                    "user": user.model_dump(),
                     "action": "read",
                     "resource": {"type": document.key, "tenant": tenant.key},
                 },
@@ -356,7 +356,7 @@ def test_permission_check_e2e(sync_permit: SyncPermit) -> None:
         logger.info("testing previously negative permission check, should now be positive")
         wait_until(
             lambda: permit.check(
-                user.dict(), "create", {"type": document.key, "tenant": tenant.key}
+                user.model_dump(), "create", {"type": document.key, "tenant": tenant.key}
             ),
             f"user '{user_key}' to be allowed to create '{resource_key}' after the role change",
         )

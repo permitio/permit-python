@@ -22,13 +22,10 @@ import permit
 from permit import Permit, PermitConfig
 from permit.config import LoggerConfig
 from permit.sync import Permit as SyncPermit
-from permit.utils.pydantic_version import PYDANTIC_VERSION
 
 TOKEN = "permit_key_log_as_json_0123456789abcdef"
 
 CLIENT_CLASSES = [pytest.param(Permit, id="async"), pytest.param(SyncPermit, id="sync")]
-
-ON_PYDANTIC_1 = PYDANTIC_VERSION < (2, 0)
 
 # The directory that holds the permit package this process imported, so that the fresh
 # interpreter imports the same copy whether or not permit is installed.
@@ -54,18 +51,24 @@ def test_the_log_settings_ignore_the_setting_as_any_unknown_one(log: dict[str, A
     settings = LoggerConfig(**log)
 
     assert settings == LoggerConfig()
-    assert settings.__fields_set__ == set()
+    assert settings.model_fields_set == set()
     assert not hasattr(settings, "log_as_json")
-    assert "log_as_json" not in LoggerConfig.__fields__
+    assert "log_as_json" not in LoggerConfig.model_fields
 
 
 # Type checkers reject LoggerConfig(json=True), a field the settings do not define, so these
 # pass it the way pydantic reads it from a dict.
 CONFIGS_WITH_THE_SETTING: dict[str, Callable[[], PermitConfig]] = {
-    "dict": lambda: PermitConfig.parse_obj({"token": TOKEN, "log": {"json": False}}),
-    "logger-config": lambda: PermitConfig(token=TOKEN, log=LoggerConfig.parse_obj({"json": True})),
-    "parsed": lambda: PermitConfig.parse_raw(f'{{"token": "{TOKEN}", "log": {{"json": true}}}}'),
-    "copied": lambda: PermitConfig.parse_obj({"token": TOKEN, "log": {"json": True}}).copy(),
+    "dict": lambda: PermitConfig.model_validate({"token": TOKEN, "log": {"json": False}}),
+    "logger-config": lambda: PermitConfig(
+        token=TOKEN, log=LoggerConfig.model_validate({"json": True})
+    ),
+    "parsed": lambda: PermitConfig.model_validate_json(
+        f'{{"token": "{TOKEN}", "log": {{"json": true}}}}'
+    ),
+    "copied": lambda: PermitConfig.model_validate(
+        {"token": TOKEN, "log": {"json": True}}
+    ).model_copy(),
 }
 
 
@@ -110,13 +113,8 @@ SyncPermit(token="permit_key_log_as_json_0123456789abcdef", log=log).close()
 def test_a_script_that_passes_the_setting_runs_with_warnings_as_errors(tmp_path: Path) -> None:
     script = tmp_path / "app.py"
     script.write_text(SCRIPT)
-    options = ["-W", "error"]
-    if ON_PYDANTIC_1:
-        # importing permit warns on pydantic 1 on purpose; a later -W option takes precedence.
-        options += ["-W", "ignore:Support for pydantic 1 is deprecated:DeprecationWarning"]
-
     result = subprocess.run(
-        [sys.executable, *options, str(script)],
+        [sys.executable, "-W", "error", str(script)],
         # Python's default filters and the -W options only: none from PYTHONWARNINGS.
         env={
             **{name: value for name, value in os.environ.items() if name != "PYTHONWARNINGS"},

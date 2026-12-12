@@ -98,7 +98,7 @@ def test_detailed_relationship_tuple_parses_without_an_object_id_or_details(
     object_id: dict[str, Any],
 ) -> None:
     # No SDK method returns this model, so it is parsed directly.
-    detailed = RelationshipTupleDetailedRead.parse_obj(tuple_payload(**object_id))
+    detailed = RelationshipTupleDetailedRead.model_validate(tuple_payload(**object_id))
 
     details = (
         detailed.subject_details,
@@ -111,7 +111,7 @@ def test_detailed_relationship_tuple_parses_without_an_object_id_or_details(
 
 
 def test_detailed_relationship_tuple_still_parses_its_details() -> None:
-    detailed = RelationshipTupleDetailedRead.parse_obj(
+    detailed = RelationshipTupleDetailedRead.model_validate(
         tuple_payload(
             object="document:doc-1",
             object_id=str(uuid4()),

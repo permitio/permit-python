@@ -150,7 +150,7 @@ class Permit:
             pdp_url = permit.config.pdp
             ```
         """
-        return self._config.copy()
+        return self._config.model_copy()
 
     @contextmanager
     def wait_for_sync(

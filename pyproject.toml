@@ -53,37 +53,27 @@ dependencies = [
     # asyncio.iscoroutinefunction, which 3.16 removes. 0.8.0 adds the UTC offset to the
     # time in loguru's default format (MIGRATION.md, C3).
     "loguru>=0.8.0,<1",
-    # pydantic has one line per Python range, updated by hand: Dependabot ignores
-    # pydantic (see .github/dependabot.yml). Why each version is excluded:
-    # - CVE-2024-3772 (ReDoS in email validation) affects pydantic 1.x before
-    #   1.10.13. Under pydantic 2, permit validates emails with the pydantic.v1 copy
-    #   that pydantic 2 bundles, and only 2.4.2 and later bundle the fixed 1.10.13:
-    #   2.0.1 bundles 1.10.11, and 2.4.0 and 2.4.1 bundle 1.10.12. So 2.0-2.3, 2.4.0
-    #   and 2.4.1 are excluded on every Python.
-    # - pydantic 2.0 also fails every API call that parses a response: its
-    #   pydantic.v1.parse_obj_as builds the model with pydantic 2, which rejects the
-    #   `__root__` field.
-    # - Below Python 3.14 the pydantic 1 floor is 1.10.18. Type checkers read
-    #   permit's models from the pydantic.v1 package, which pydantic 1 first ships
-    #   in 1.10.17, and 1.10.13-1.10.17 emit about 2,400 DeprecationWarnings on
-    #   `import permit` under Python 3.13 (typing._eval_type called without
-    #   type_params).
-    # - On Python 3.13 the pydantic 2 floor is 2.8.0: 2.4.2-2.7.x require a
-    #   pydantic-core release with no Python 3.13 wheels. 2.8.0 is the first to
-    #   require one that has them (pydantic-core 2.20.0).
-    # - On Python 3.14, pydantic 1.x before 1.10.25 and 2.x before 2.13 (whose
-    #   pydantic.v1 predates 1.10.25) crash on `import permit` with "unable to
-    #   infer type for attribute". pydantic 2.0-2.11 also have no Python 3.14
-    #   builds.
+    # pydantic has one line per Python range, updated by hand: Dependabot ignores pydantic
+    # (see .github/dependabot.yml). Each floor is the lowest release that installs on that
+    # Python, has no known advisory and passes the offline suite there; the compatibility
+    # job's floor legs test it. Why the older releases are excluded:
+    # - before 2.4.0, CVE-2024-3772 (ReDoS in email validation);
+    # - before 2.10.0, the offline suite fails. Before 2.7.0 encoding any model fails:
+    #   model_dump() has no serialize_as_any, which permit/api/encoders.py passes.
+    #   On 2.7.0-2.9.2 a URL field holds pydantic-core's Url instead of an AnyUrl, a
+    #   validation error of a method validated_call wraps is titled with the bare method
+    #   name, and a model subclass whose Config derives from pydantic.v1's BaseConfig
+    #   fails with pydantic's SchemaError instead of the SDK's TypeError;
+    # - on Python 3.14, before 2.12.0: pydantic 2.11 and older have no Python 3.14
+    #   builds, and pydantic supports 3.14 from 2.12.
     # uv_build writes these markers to the wheel and sdist as python_full_version
-    # ranges, and a pre-release sorts below its final release, so a 3.14.0 alpha,
-    # beta or release candidate matches none of the three lines and gets no
-    # pydantic requirement. Every final release matches exactly one line.
-    'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1; python_version < "3.13"',
-    'pydantic[email]>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*; python_version == "3.13"',
-    'pydantic[email]>=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*; python_version >= "3.14"',
+    # ranges, and a pre-release sorts below its final release, so a 3.14.0 alpha, beta
+    # or release candidate matches neither line and gets no pydantic requirement. Every
+    # final release matches exactly one line.
+    'pydantic[email]>=2.10.0,<3; python_version < "3.14"',
+    'pydantic[email]>=2.12.0,<3; python_version >= "3.14"',
     # Not imported: pydantic[email] installs email-validator, which installs dnspython and
-    # allows releases back to 2.0.0 (1.15.0 under pydantic 1). Below 2.9.2 dnspython has
+    # allows releases back to 2.0.0. Below 2.9.2 dnspython has
     # CVE-2026-128089, and below 2.9.0 also CVE-2026-114605, both HIGH, so this floor keeps
     # them out of every install (PER-20598). 2.9.0 and later require Python 3.11. The SDK
     # makes no DNS query through it (tests/test_email_fields_skip_dns.py).
@@ -128,7 +118,7 @@ dev = [
     # uv lock enforces, so the report job reads the data with the coverage that wrote it.
     "coverage==7.18.0",
     # Also what tests/test_typing_surface.py runs on tests/type_check/consumer.py;
-    # the pinned version passes it on Python 3.11-3.14 with either pydantic major.
+    # the pinned version passes it on Python 3.11-3.14.
     "mypy==2.4.1",
     # Imported directly by the offline tests, which evaluate the version markers
     # in [project].dependencies the way an installer does.
@@ -190,11 +180,6 @@ docs = [
 # project and the dev tools. Also in the dev group, at the same version: see there. The
 # dependency audit's dev-ceiling tree scans that version.
 coverage = ["coverage==7.18.0"]
-# The SDK supports both pydantic majors (permit/utils/pydantic_version.py), and
-# CI runs the suite once per major. Each lane is a group so both resolutions
-# live in uv.lock: `uv sync --group pydantic-v1` / `--group pydantic-v2`.
-pydantic-v1 = ["pydantic<2"]
-pydantic-v2 = ["pydantic>=2"]
 
 [tool.uv]
 # The oldest uv that may run here, not the version CI runs: that is the `uv`
@@ -211,7 +196,6 @@ required-version = ">=0.13.4"
 # fix younger than that is locked with an exclude-newer-package entry here (see
 # CONTRIBUTING.md, "Dependencies").
 exclude-newer = "7 days"
-conflicts = [[{ group = "pydantic-v1" }, { group = "pydantic-v2" }]]
 
 [tool.uv.build-backend]
 # Flat layout: the package lives at ./permit, not ./src/permit.
@@ -242,13 +226,8 @@ markers = [
 ]
 # strict_config, strict_markers, strict_xfail and strict_parametrization_ids.
 strict = true
-# Any warning fails the test that raised it. The one exception is the warning
-# `import permit` issues on pydantic 1 on purpose (tests/test_fix_pydantic1_deprecation.py
-# checks it in a fresh interpreter).
-filterwarnings = [
-    "error",
-    "ignore:Support for pydantic 1 is deprecated:DeprecationWarning",
-]
+# Any warning fails the test that raised it.
+filterwarnings = ["error"]
 
 # test.yml's `pytest` and e2e-unpinned-pdp jobs run the SDK's tests under `coverage run`, and
 # its `Coverage report` job combines their data into the job summary
@@ -313,8 +292,6 @@ ignore = [
     "D104",
     # Magic-method docstrings restate the protocol (`__repr__`, `__eq__`).
     "D105",
-    # Nested classes are pydantic's `class Config:` blocks: configuration, not API.
-    "D106",
     # Google style documents constructor arguments in the class docstring,
     # so a separate `__init__` docstring would repeat it.
     "D107",
@@ -338,6 +315,16 @@ allow-star-arg-any = true
 # turns off the rules Google style contradicts (D401 imperative mood, D413 ...).
 convention = "google"
 
+[tool.ruff.lint.pep8-naming]
+# pydantic's v1-style validator decorators, pydantic.v1's and pydantic 2's deprecated ones,
+# make the method a classmethod, whose first argument is `cls`.
+classmethod-decorators = [
+    "pydantic.root_validator",
+    "pydantic.v1.root_validator",
+    "pydantic.v1.validator",
+    "pydantic.validator",
+]
+
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
 
@@ -348,11 +335,18 @@ ban-relative-imports = "all"
 # the root logger without a getLogger() call.
 "loguru.logger".msg = "Log through permit.utils.sdk_logger, which redacts the API key."
 "logging".msg = "Log through permit.utils.sdk_logger, which redacts the API key."
+# What pydantic raises from these holds the values it refused, in errors() and json(). The
+# SDK's own two raise the error without them. ruff matches the name a use resolves to, so
+# each is banned under the module that defines it too (tests/test_ruff_config.py).
+"pydantic.validate_call".msg = "Use permit.api.model_base.validated_call, whose errors leave out the input."
+"pydantic.validate_call_decorator.validate_call".msg = "Use permit.api.model_base.validated_call, whose errors leave out the input."
+"pydantic.TypeAdapter".msg = "Use permit.api.model_base.parse_as, whose errors leave out the input."
+"pydantic.type_adapter.TypeAdapter".msg = "Use permit.api.model_base.parse_as, whose errors leave out the input."
 
 [tool.ruff.lint.flake8-type-checking]
 # pydantic evaluates field annotations at runtime, so the imports they use
 # must never be moved under `if TYPE_CHECKING:`.
-runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic.v1.BaseModel"]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "permit.api.model_base.PermitBaseModel"]
 
 [tool.ruff.lint.per-file-ignores]
 # Adapted from fastapi.encoders and kept structurally close to it, so upstream
@@ -381,6 +375,8 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "pydantic.v1.BaseModel"]
 ]
 # The SDK's loguru wrapper, and the module that reads loguru's levels for log.level.
 "permit/{logger,utils/sdk_logger}.py" = ["TID251"]
+# Where validated_call and parse_as wrap pydantic's validate_call and TypeAdapter.
+"permit/api/model_base.py" = ["TID251"]
 # __all__ lists the API models, which the package gets from `from permit.api.models import *`
 # and ruff cannot follow. tests/test_fix_permit_exception_deprecation.py checks that the
 # package serves every name in __all__.
@@ -443,18 +439,13 @@ enable_error_code = [
     "unimported-reveal",
     "unused-awaitable",
 ]
-# The SDK's models are pydantic-v1 models on both majors: `pydantic.BaseModel`
-# under pydantic 1, `pydantic.v1.BaseModel` under pydantic 2. `pydantic.v1.mypy`
-# is the v1 plugin and is importable on both, so each CI lane type-checks the
-# models the same way. (`pydantic.mypy` under pydantic 2 is the v2 plugin,
-# which misreads v1 models.)
-plugins = ["pydantic.v1.mypy"]
+plugins = ["pydantic.mypy"]
 
 [tool.pydantic-mypy]
-# Model constructors are typed the way pydantic v1 behaves: it coerces input (a
-# str for a UUID or EmailStr field) and the API models accept extra fields, so a
-# strictly typed or closed `__init__` would reject calls that work. Missing
-# required fields are still reported.
+# Model constructors are typed the way pydantic validates in its default lax mode: it
+# coerces input (a str for a UUID field, a number for a str field), and the API models
+# accept extra fields, so a strictly typed or closed `__init__` would reject calls that
+# work. Missing required fields are still reported.
 init_forbid_extra = false
 init_typed = false
 warn_required_dynamic_aliases = true

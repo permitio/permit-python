@@ -89,7 +89,7 @@ def test_genuinely_sync_method_is_left_untouched() -> None:
 def test_method_wrapped_by_a_plain_decorator_is_still_converted() -> None:
     """A sync decorator returning the inner coroutine must not hide that it is async.
 
-    pydantic's ``validate_arguments`` is such a decorator.
+    pydantic 1's ``validate_arguments`` is such a decorator.
     """
 
     def passthrough(func: Callable[..., object]) -> Callable[..., object]:
@@ -415,8 +415,8 @@ def test_sync_permit_check_from_inside_a_running_event_loop(
 def test_sync_pdp_api_role_assignments_list(httpserver: HTTPServer, config: PermitConfig) -> None:
     """The PDP role assignments list works through the sync client.
 
-    ``RoleAssignmentsApi.list`` is decorated with pydantic's ``validate_arguments``,
-    which hides the ``async def`` behind a plain function.
+    ``RoleAssignmentsApi.list`` is decorated with pydantic's ``validate_call``, so the
+    sync client converts the wrapper, not the ``async def`` itself.
     """
     httpserver.expect_oneshot_request(
         "/local/role_assignments",

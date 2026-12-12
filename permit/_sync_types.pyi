@@ -213,7 +213,7 @@ class SyncElementsApi(BasePermitApi):
                 requester, by ``requesting_user_id``, email and names.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``status`` is not a request status.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -255,7 +255,7 @@ class SyncElementsApi(BasePermitApi):
             The access request.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -301,7 +301,7 @@ class SyncElementsApi(BasePermitApi):
             The pending access request.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request`` lacks the tenant or
                 the role. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -347,7 +347,7 @@ class SyncElementsApi(BasePermitApi):
             The approved access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -392,7 +392,7 @@ class SyncElementsApi(BasePermitApi):
             The denied access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -435,7 +435,7 @@ class SyncElementsApi(BasePermitApi):
             The canceled access request.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -477,7 +477,7 @@ class SyncElementsApi(BasePermitApi):
             The access request, still pending.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``access_request_id`` is not a UUID.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -535,7 +535,7 @@ class SyncElementsApi(BasePermitApi):
                 and resource instance by key.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``status`` is not a request status.
                 Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -575,7 +575,7 @@ class SyncElementsApi(BasePermitApi):
             The operation approval.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -621,7 +621,7 @@ class SyncElementsApi(BasePermitApi):
             The pending operation approval.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval`` lacks the
                 tenant or the resource. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -674,7 +674,7 @@ class SyncElementsApi(BasePermitApi):
             The approved operation approval, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -718,7 +718,7 @@ class SyncElementsApi(BasePermitApi):
             The denied operation approval, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -760,7 +760,7 @@ class SyncElementsApi(BasePermitApi):
             The canceled operation approval.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -801,7 +801,7 @@ class SyncElementsApi(BasePermitApi):
             The operation approval, still pending.
 
         Raises:
-            pydantic.v1.ValidationError: If ``elements_config_key`` is not a key or id,
+            pydantic.ValidationError: If ``elements_config_key`` is not a key or id,
                 ``elements_token`` is not a token, or ``operation_approval_id`` is not a
                 UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
@@ -842,7 +842,7 @@ class SyncAccessRequestsApi(BasePermitApi):
     Each scope argument is a key or id: a UUID, or a string made only of letters, digits and
     the characters ``|@+-._``, other than ``.`` and ``..``. Any other value, such as one with
     a ``/``, could make the request name another user, tenant or element, so the method
-    raises ``pydantic.v1.ValidationError`` and sends nothing.
+    raises ``pydantic.ValidationError`` and sends nothing.
 
     Every method needs an environment-level API key, or a project- or organization-level
     key with the SDK's API context set to the environment. Each request goes to the Permit
@@ -892,7 +892,7 @@ class SyncAccessRequestsApi(BasePermitApi):
                 requester, by ``requesting_user_id``, email and names.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``status`` is not a request status. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the user's permission level
@@ -926,7 +926,7 @@ class SyncAccessRequestsApi(BasePermitApi):
             The access request.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the user's permission level
@@ -968,7 +968,7 @@ class SyncAccessRequestsApi(BasePermitApi):
             The pending access request.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request`` lacks the tenant or the role. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the user's permission level
@@ -1008,7 +1008,7 @@ class SyncAccessRequestsApi(BasePermitApi):
             The approved access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the reviewer does not belong to the tenant, 403 when the request is not
@@ -1046,7 +1046,7 @@ class SyncAccessRequestsApi(BasePermitApi):
             The denied access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the reviewer does not belong to the tenant, 403 when the request is not
@@ -1081,7 +1081,7 @@ class SyncAccessRequestsApi(BasePermitApi):
             The canceled access request.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the request is not pending
@@ -1119,7 +1119,7 @@ class SyncAccessRequestsApi(BasePermitApi):
             The access request, still pending.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the reviewer does not belong to the tenant, 403 when the request is not
@@ -1920,7 +1920,7 @@ class SyncPdpsApi(BasePermitApi):
                 configurations it was sent to.
 
         Raises:
-            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters. Nothing
+            pydantic.ValidationError: If ``reason`` is longer than 512 characters. Nothing
                 is sent.
             PermitNotFoundError: If the environment has no PDP configuration.
             PermitApiError: If the API returns any other error HTTP status code, such as 403
@@ -1960,7 +1960,7 @@ class SyncPdpsApi(BasePermitApi):
                 configuration it was sent to.
 
         Raises:
-            pydantic.v1.ValidationError: If ``reason`` is longer than 512 characters or
+            pydantic.ValidationError: If ``reason`` is longer than 512 characters or
                 ``shard_id`` is negative. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 403 for a
                 read-only API key, or 404 when the environment has no PDP configuration
@@ -4388,12 +4388,19 @@ class SyncUsersApi(BasePermitApi):
         this method raises as a ``PermitApiError`` that says so.
 
         Args:
-            user: The data of the user to be synchronized.
+            user: The data of the user to be synchronized: a UserCreate, or a dict. A dict that
+                is a valid UserCreate is sent as that UserCreate. Another dict is sent as it
+                is, but for the ones ``pydantic.ValidationError`` names below.
 
         Returns:
             the result of the user creation or update operation.
 
         Raises:
+            pydantic.ValidationError: If ``user`` is neither a UserCreate nor a dict, or is a
+                dict whose only invalid values are bools where strings go, or pairs where a
+                dict or a model goes, which permit 3 converted. Nothing is sent then.
+            KeyError: If ``user`` is a dict without a ``key``, or with a ``key`` of None.
+                Nothing is sent then.
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.

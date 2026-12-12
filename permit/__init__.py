@@ -4,8 +4,6 @@
 ones type checkers treat as re-exported.
 """
 
-import warnings as _warnings
-
 from permit.api.models import *  # noqa: F403 - every API model is part of the public surface
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Action, Resource, User
@@ -29,7 +27,6 @@ from permit.exceptions import (
 )
 from permit.permit import Permit
 from permit.utils.context import Context
-from permit.utils.pydantic_version import PYDANTIC_VERSION as _PYDANTIC_VERSION
 
 # tests/test_fix_permit_exception_deprecation.py fails when a public name is missing.
 __all__ = [
@@ -384,15 +381,3 @@ __all__ = [
     "WebhookType",
     "WebhookUpdate",
 ]
-
-if _PYDANTIC_VERSION < (2, 0):
-    # Importing any permit module runs this file first, and only once per process, so this
-    # warns once. stacklevel=2 attributes the warning to the code that imported permit (the
-    # import machinery's frames are skipped), which Python shows by default when that is
-    # __main__.
-    _warnings.warn(
-        "Support for pydantic 1 is deprecated and will be removed in permit 4.0. "
-        "Upgrade to pydantic 2.",
-        DeprecationWarning,
-        stacklevel=2,
-    )

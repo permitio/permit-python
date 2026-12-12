@@ -1,7 +1,7 @@
 # permit-python
 
 The Permit.io Python SDK (`permit` on PyPI): an async client, `permit.Permit`, and a blocking
-one, `permit.sync.Permit`. Python 3.11 and later, pydantic 1 and 2, built with uv. Source in
+one, `permit.sync.Permit`. Python 3.11 and later, pydantic 2, built with uv. Source in
 `permit/`, tests in `tests/`, the migration skill and its tests in `skills/`.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, every test suite, what CI runs, and how to
@@ -14,9 +14,7 @@ uv sync                                    # .venv exactly as uv.lock pins it
 uv run prek install                        # the hooks, on every commit
 uv run prek run --all-files                # every hook, as CI runs them
 uv run pytest -m "not e2e"                 # offline tests: no API key, PDP or network
-uv run --group pydantic-v1 pytest -m "not e2e"   # the same under pydantic 1
 uv run mypy && uv run ty check             # type checks (the hooks run both)
-uv run --group pydantic-v1 mypy && uv run --group pydantic-v1 ty check
 uv run python -m pytest -c skills/tests/pytest.ini skills/tests   # migration skill
 uv run --locked --group docs python .github/scripts/check_docs_build.py   # API reference site
 uv build                                   # sdist and wheel into dist/

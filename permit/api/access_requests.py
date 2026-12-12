@@ -1,18 +1,12 @@
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated, cast
 from uuid import UUID
 
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import Field, validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import Field, validate_arguments
-else:
-    from pydantic.v1 import Field, validate_arguments
+from pydantic import Field, GetCoreSchemaHandler, GetPydanticSchema
+from pydantic_core.core_schema import CoreSchema, StringSchema
 
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     AccessRequestApproved,
     AccessRequestCanceled,
@@ -27,15 +21,31 @@ from permit.api.models import (
 from permit.utils.model_input import ModelInput
 from permit.utils.path_segments import path_segment
 
+
+def _matched_with_python_re(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+    """The schema of the ``str`` annotated, which matches its pattern with Python's ``re``."""
+    schema = cast("StringSchema", handler(source))
+    schema["regex_engine"] = "python-re"
+    return schema
+
+
+# Matches the pattern of the `str` it annotates with Python's `re`, the engine the SDK's
+# patterns are written for, whichever engine the model or function that uses the type
+# selects: pydantic's default one has no lookahead and no "\Z".
+_PYTHON_RE = GetPydanticSchema(_matched_with_python_re)
+
 # The characters a user key may hold, a superset of the tenant and element key characters.
 # "\Z", not "$", so a trailing newline does not pass.
-ScopeKey = Annotated[str | UUID, Field(regex=r"^(?!\.\.?\Z)[A-Za-z0-9|@+\-._]+\Z")]
+ScopeKey = Annotated[str, Field(pattern=r"^(?!\.\.?\Z)[A-Za-z0-9|@+\-._]+\Z"), _PYTHON_RE] | UUID
 """The key or id of an element, a user or a tenant, as one segment of the request path.
 
 A UUID, or a string made only of letters, digits and the characters ``|@+-._``, other than
 ``.`` and ``..``, which an HTTP client resolves as dot segments. The API takes a call's
 authority from the user and tenant the path names, so a method raises
-``pydantic.v1.ValidationError`` for any other value and sends nothing.
+``pydantic.ValidationError`` for any other value and sends nothing.
+
+A model or a ``pydantic.validate_call`` function of yours may use it too, with any
+``regex_engine``: the type matches its pattern with Python's ``re`` itself.
 """
 
 
@@ -59,7 +69,7 @@ class AccessRequestsApi(BasePermitApi):
     Each scope argument is a key or id: a UUID, or a string made only of letters, digits and
     the characters ``|@+-._``, other than ``.`` and ``..``. Any other value, such as one with
     a ``/``, could make the request name another user, tenant or element, so the method
-    raises ``pydantic.v1.ValidationError`` and sends nothing.
+    raises ``pydantic.ValidationError`` and sends nothing.
 
     Every method needs an environment-level API key, or a project- or organization-level
     key with the SDK's API context set to the environment. Each request goes to the Permit
@@ -81,7 +91,7 @@ class AccessRequestsApi(BasePermitApi):
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
 
-    @validate_arguments
+    @validated_call
     async def list(
         self,
         *,
@@ -126,7 +136,7 @@ class AccessRequestsApi(BasePermitApi):
                 requester, by ``requesting_user_id``, email and names.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``status`` is not a request status. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the user's permission level
@@ -149,7 +159,7 @@ class AccessRequestsApi(BasePermitApi):
             "", model=PaginatedResultAccessRequestList, params=params
         )
 
-    @validate_arguments
+    @validated_call
     async def get(
         self,
         access_request_id: UUID,
@@ -175,7 +185,7 @@ class AccessRequestsApi(BasePermitApi):
             The access request.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the user's permission level
@@ -190,7 +200,7 @@ class AccessRequestsApi(BasePermitApi):
             f"/{access_request}", model=AccessRequestRead
         )
 
-    @validate_arguments
+    @validated_call
     async def create(
         self,
         access_request: ModelInput[AccessRequestUserCreate],
@@ -224,7 +234,7 @@ class AccessRequestsApi(BasePermitApi):
             The pending access request.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request`` lacks the tenant or the role. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the user's permission level
@@ -238,7 +248,7 @@ class AccessRequestsApi(BasePermitApi):
             "", model=AccessRequestRead, json=access_request
         )
 
-    @validate_arguments
+    @validated_call
     async def approve(
         self,
         access_request_id: UUID,
@@ -270,7 +280,7 @@ class AccessRequestsApi(BasePermitApi):
             The approved access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the reviewer does not belong to the tenant, 403 when the request is not
@@ -286,7 +296,7 @@ class AccessRequestsApi(BasePermitApi):
             f"/{access_request}/approve", model=AccessRequestApproved, json=review
         )
 
-    @validate_arguments
+    @validated_call
     async def deny(
         self,
         access_request_id: UUID,
@@ -315,7 +325,7 @@ class AccessRequestsApi(BasePermitApi):
             The denied access request, with its reviewer and review time.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the reviewer does not belong to the tenant, 403 when the request is not
@@ -331,7 +341,7 @@ class AccessRequestsApi(BasePermitApi):
             f"/{access_request}/deny", model=AccessRequestDenied, json=review
         )
 
-    @validate_arguments
+    @validated_call
     async def cancel(
         self,
         access_request_id: UUID,
@@ -357,7 +367,7 @@ class AccessRequestsApi(BasePermitApi):
             The canceled access request.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the user does not belong to the tenant, 403 when the request is not pending
@@ -371,7 +381,7 @@ class AccessRequestsApi(BasePermitApi):
             f"/{access_request}/cancel", model=AccessRequestCanceled
         )
 
-    @validate_arguments
+    @validated_call
     async def update_reviewer(
         self,
         access_request_id: UUID,
@@ -402,7 +412,7 @@ class AccessRequestsApi(BasePermitApi):
             The access request, still pending.
 
         Raises:
-            pydantic.v1.ValidationError: If a scope argument is not a key or id, or
+            pydantic.ValidationError: If a scope argument is not a key or id, or
                 ``access_request_id`` is not a UUID. Nothing is sent.
             PermitApiError: If the API returns an error HTTP status code, such as 401 when
                 the reviewer does not belong to the tenant, 403 when the request is not

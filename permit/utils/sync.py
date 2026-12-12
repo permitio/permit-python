@@ -627,8 +627,8 @@ def iscoroutine_func(
     """Whether calling `callable` produces an awaitable.
 
     `inspect.iscoroutinefunction` on its own is not enough: a decorator may wrap
-    an `async def` in a plain function that returns the inner coroutine (pydantic's
-    `validate_arguments` does exactly that), so the chain of `functools.wraps`
+    an `async def` in a plain function that returns the inner coroutine (pydantic 1's
+    `validate_arguments` does), so the chain of `functools.wraps`
     targets and `functools.partial` objects has to be walked. The walk stops at
     wrappers produced by `async_to_sync`, which consume the coroutine they wrap
     and therefore are not async themselves.

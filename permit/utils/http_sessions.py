@@ -21,9 +21,9 @@ def require_verifying_client_context(context: object) -> None:
 
     ``PermitConfig`` runs it when the configuration is created, and ``LoopSessions`` when it
     is built, so a context put in a configuration without its validator, by assignment,
-    ``copy(update=...)`` or ``construct()``, or changed after the configuration was created,
-    is checked too. None passes: it stands for aiohttp's default context, which verifies the
-    server's certificate and hostname.
+    ``model_copy(update=...)`` or ``model_construct()``, or changed after the configuration
+    was created, is checked too. None passes: it stands for aiohttp's default context, which
+    verifies the server's certificate and hostname.
 
     Args:
         context: The value given for ``ssl_context``.
@@ -238,7 +238,14 @@ class LoopSessions:
         # Errors only: gather has raised the cancellation of this task already.
         errors = [outcome for outcome in outcomes if isinstance(outcome, Exception)]
         if errors:
-            raise errors[0]
+            error = errors[0]
+            # The error's traceback will hold this frame: drop what would lead back to the
+            # error.
+            del outcomes, errors
+            try:
+                raise error
+            finally:
+                del error
 
     def _keep_if_open(self, loop: asyncio.AbstractEventLoop, entry: _LoopSession) -> None:
         """Keep ``entry``, which ``close()`` took, if its session is still open."""
@@ -339,7 +346,13 @@ async def _close_from(
     if closing.done() and not closing.cancelled():
         error = closing.exception()
         if error is not None:
-            raise error
+            # The error's traceback will hold this frame: drop what would lead back to the
+            # error, which the future keeps too.
+            del closing
+            try:
+                raise error
+            finally:
+                del error
 
 
 def _hand_close_to(

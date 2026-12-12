@@ -463,7 +463,7 @@ DATA_QUERIES = {
                 "users": {"alice": [{k: v for k, v in ASSIGNMENT.items() if k != "role"}]},
             },
         },
-        lambda result: result.dict(),
+        lambda result: result.model_dump(),
     ),
     "get_user_permissions": DataQuery(
         call("get_user_permissions", "alice"),
@@ -496,7 +496,7 @@ DATA_QUERIES = {
             "item-without-key": [{"attributes": {}}],
             "item-key-object": [{"key": {"key": "t1"}}],
         },
-        lambda tenants: [tenant.dict() for tenant in tenants],
+        lambda tenants: [tenant.model_dump() for tenant in tenants],
     ),
 }
 # Answers of the shape each query documents, and the data it returns for them.

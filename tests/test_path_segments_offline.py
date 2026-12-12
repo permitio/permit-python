@@ -39,11 +39,12 @@ from urllib.parse import unquote
 from uuid import UUID
 
 import pytest
-from pydantic.v1 import BaseModel
+from pydantic import BaseModel, EmailStr, TypeAdapter, ValidationError
 
 from permit import Permit
 from permit.api.base import BasePermitApi
 from permit.api.context import ApiContext, ApiContextLevel
+from permit.api.model_base import VALIDATE_CALL_CONFIG
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
 from permit.pdp_api.base import BasePdpPermitApi
@@ -444,12 +445,18 @@ def _members(annotation: object) -> tuple[object, ...]:
     if get_origin(annotation) is Annotated:
         return _members(get_args(annotation)[0])
     if get_origin(annotation) in (Union, types.UnionType):
-        return tuple(m for m in get_args(annotation) if m is not type(None))
+        return tuple(
+            member
+            for arg in get_args(annotation)
+            if arg is not type(None)
+            for member in _members(arg)
+        )
     return (annotation,)
 
 
 def _is_text(annotation: object) -> bool:
-    if annotation is Any or annotation is UUID:
+    # pydantic 2's EmailStr validates a str but is not a subclass of it.
+    if annotation in (Any, UUID, EmailStr):
         return True
     return (
         isinstance(annotation, type)
@@ -501,12 +508,12 @@ def _sample_container(kind: object, slot: str, tokens: Tokens) -> object:
         return {}
     if isinstance(kind, type) and issubclass(kind, BaseModel):
         values: dict[str, Any] = {
-            name: sample(field.outer_type_, f"{slot}.{name}", tokens)
-            for name, field in kind.__fields__.items()
-            if field.required or admits_text(field.outer_type_)
+            name: sample(field.annotation, f"{slot}.{name}", tokens)
+            for name, field in kind.model_fields.items()
+            if field.is_required() or admits_text(field.annotation)
         }
-        # construct() skips validation, so a hostile value reaches the method as it is.
-        return kind.construct(**values)
+        # model_construct() skips validation, so a hostile value reaches the method as it is.
+        return kind.model_construct(**values)
     msg = f"No sample value of {kind!r} for {slot}: teach sample() the type."
     raise TypeError(msg)
 
@@ -527,11 +534,23 @@ def accepted(method: Callable[..., Any], slot: str) -> Callable[[object], bool]:
     more values than ``path_segment()`` does, with pydantic's ``ValidationError``, a
     ``ValueError``. A field of a model argument is built unvalidated, so it lets anything in.
     """
-    model = getattr(getattr(method, "__func__", method), "model", None)
-    field = None if model is None else model.__fields__.get(slot)
-    if field is None:
+    parameter = inspect.signature(method, eval_str=True).parameters.get(slot)
+    if parameter is None:
         return lambda _value: True
-    return lambda value: field.validate(value, {}, loc=slot)[1] is None
+    adapter: TypeAdapter[object] = (
+        TypeAdapter(parameter.annotation)
+        if _is_model(parameter.annotation)
+        else TypeAdapter(parameter.annotation, config=VALIDATE_CALL_CONFIG)
+    )
+
+    def accepts(value: object) -> bool:
+        try:
+            adapter.validate_python(value)
+        except ValidationError:
+            return False
+        return True
+
+    return accepts
 
 
 def describe(outcome: Outcome, baseline: Outcome, token: str, name: str) -> tuple[object, ...]:

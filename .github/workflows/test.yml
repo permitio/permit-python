@@ -59,22 +59,7 @@ jobs:
     # A run takes 5-6 minutes, the PDP wait included. The limit stops a hung
     # test from holding a runner for GitHub's default of six hours.
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        pydantic-version: ['pydantic<2.0.0', 'pydantic>=2.0.0']
-        # `include` only attaches extra keys to the two existing entries; it
-        # adds no new jobs and leaves the job names below untouched. Each
-        # lane installs the matching dependency group from pyproject.toml, so
-        # both pydantic resolutions come from uv.lock.
-        include:
-          - pydantic-version: 'pydantic<2.0.0'
-            dependency-group: pydantic-v1
-            pydantic-major: '1'
-          - pydantic-version: 'pydantic>=2.0.0'
-            dependency-group: pydantic-v2
-            pydantic-major: '2'
-    name: pytest (Pydantic ${{ matrix.pydantic-version }})
+    name: pytest
     # A run GitHub starts for Dependabot gets Dependabot's secrets, not the
     # repository's, so PROJECT_API_KEY is empty and no scratch environment can be
     # made. On a Dependabot pull request the e2e steps skip, and a step runs the
@@ -100,14 +85,11 @@ jobs:
           # interpreter (downloaded by uv if the runner does not have it).
           python-version: "3.14.10"
           enable-cache: true
-          # The two lanes share uv.lock but install different pydantic
-          # majors, so they need separate cache entries.
-          cache-suffix: ${{ matrix.dependency-group }}
 
       # Values reach the shell through env: rather than ${{ }} interpolation
       # into the script body. zizmor flags the interpolated form as
       # template-injection; env-passing is the canonical fix.
-      - name: Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ matrix.pydantic-version }}
+      - name: Creation env ${{ env.ENV_NAME }}-${{ github.run_id }}-pytest
         if: env.RUN_E2E == 'true'
         id: create_env
         env:
@@ -117,11 +99,12 @@ jobs:
           # A rerun gets its own key: the previous attempt's environment may
           # still be in deletion, and reusing its key races with that delete.
           RUN_ATTEMPT: ${{ github.run_attempt }}
-          PYDANTIC_SUFFIX: ${{ matrix.pydantic-version == 'pydantic<2.0.0' && 'v1' || 'v2' }}
+          # Keeps this job's key apart from the e2e-unpinned-pdp legs' keys.
+          ENV_SUFFIX: pytest
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${PYDANTIC_SUFFIX}"
+          ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${ENV_SUFFIX}"
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
           # curl reads the Authorization header from stdin (-H @-), and printf is a
@@ -190,31 +173,10 @@ jobs:
       # --locked fails the job if uv.lock is out of date with pyproject.toml
       # instead of silently re-resolving.
       - name: Install dependencies
-        env:
-          DEPENDENCY_GROUP: ${{ matrix.dependency-group }}
-        run: uv sync --locked --group "${DEPENDENCY_GROUP}"
+        run: uv sync --locked
 
       - name: Show installed packages
         run: uv pip list
-
-      # Proves the lane runs the pydantic major its name claims. Without it a
-      # resolution change could quietly run both lanes on the same major.
-      - name: Verify pydantic major
-        env:
-          EXPECTED_MAJOR: ${{ matrix.pydantic-major }}
-        run: |
-          set -euo pipefail
-          uv run --no-sync python - <<'PY'
-          import os
-          import sys
-
-          import pydantic
-
-          expected = os.environ["EXPECTED_MAJOR"]
-          print(f"python {sys.version.split()[0]}, pydantic {pydantic.VERSION}")
-          if str(pydantic.VERSION).split(".")[0] != expected:
-              sys.exit(f"expected pydantic {expected}.x, got {pydantic.VERSION}")
-          PY
 
       # Waited for here rather than immediately after `docker run`, so the
       # PDP's bootstrap (fetch config, pull the policy bundle, start OPA)
@@ -260,7 +222,7 @@ jobs:
           PROJECT_PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PDP_API_KEY: ${{ env.ENV_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
-            ${{ runner.temp }}/api-coverage/e2e-${{ matrix.dependency-group }}.jsonl
+            ${{ runner.temp }}/api-coverage/e2e-pytest.jsonl
         run: >-
           uv run --no-sync coverage run -m pytest -s --cache-clear
           --junitxml="${RUNNER_TEMP}/junit.xml" --ignore=tests/test_environment_copy_e2e.py tests/
@@ -290,8 +252,8 @@ jobs:
 
       # copy_async() and get_copy_result() take a project-level key, and the scratch
       # environment's key is environment-level, so tests/test_environment_copy_e2e.py runs
-      # here, in one lane, with the CI project's key (PER-20664). Only this pytest process
-      # gets that key: tests/endpoints/test_envs.py would use it too, and it makes and
+      # here, in a pytest process of its own, with the CI project's key (PER-20664). Only
+      # that process gets the key: tests/endpoints/test_envs.py would use it too, and it makes and
       # deletes environments with fixed keys in the CI project, which concurrent runs
       # share. The test names its two environments <COPY_ENV_PREFIX>-source and -target,
       # and deletes both when it ends, whether it passes or fails. A cancelled run (a newer
@@ -300,7 +262,7 @@ jobs:
       # both by key. It needs no PDP. --no-skips: the test skips when the key is not
       # project-level, and then it tested nothing.
       - name: Environment copy test (project-level key)
-        if: env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'
+        if: env.RUN_E2E == 'true'
         env:
           PROJECT_PDP_API_KEY: ${{ secrets.PROJECT_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
@@ -320,25 +282,25 @@ jobs:
         if: ${{ !cancelled() && env.RUN_E2E == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: api-coverage-e2e-${{ matrix.dependency-group }}
+          name: api-coverage-e2e-pytest
           path: ${{ runner.temp }}/api-coverage/
           retention-days: 7
           if-no-files-found: warn
 
-      # The line coverage data of this lane's pytest runs, for the `Coverage report` job,
+      # The line coverage data of this job's pytest runs, for the `Coverage report` job,
       # which reads it minutes later. No file when no run started (on a fork pull request,
       # which has no secrets, the scratch environment step fails first). continue-on-error:
       # the report is advisory, so a failed upload must not fail this job, which CI and a
       # release need.
       # The report names the artifacts its total comes from, so the data goes up in a
       # directory named after the artifact: download-artifact makes one itself only when
-      # more than one artifact matches, and the lone artifact left when the other lane
-      # fails early is the one the report most needs to name.
+      # more than one artifact matches, and the lone artifact left when the other jobs
+      # fail early is the one the report most needs to name.
       - name: Put the coverage data in a directory named after its artifact
         if: ${{ !cancelled() }}
         continue-on-error: true
         env:
-          ARTIFACT: coverage-data-pytest-${{ matrix.dependency-group }}
+          ARTIFACT: coverage-data-pytest
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -353,7 +315,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-data-pytest-${{ matrix.dependency-group }}
+          name: coverage-data-pytest
           path: coverage-upload/
           retention-days: 3
           if-no-files-found: ignore
@@ -366,7 +328,7 @@ jobs:
       # scratch environment's API key, any other Permit key, JWTs and bearer tokens
       # are replaced before the log is written, as an artifact is not masked the way
       # the job log is. The job log shows the first and last 512 KiB; the
-      # pdp-log-${{ matrix.dependency-group }} artifact holds all of it.
+      # pdp-log-pytest artifact holds all of it.
       - name: PDP logs
         if: failure() && env.RUN_E2E == 'true'
         env:
@@ -413,7 +375,7 @@ jobs:
         if: failure() && env.RUN_E2E == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pdp-log-${{ matrix.dependency-group }}
+          name: pdp-log-pytest
           path: ${{ runner.temp }}/pdp-log/
           retention-days: 7
           if-no-files-found: warn
@@ -461,13 +423,13 @@ jobs:
           fi
 
       # The environment-copy test's two environments, which its teardown deletes unless
-      # a cancel or the job's timeout killed it first (see the step that runs it). Runs in
-      # that step's lane, whatever happened before it; with no COPY_ENV_PREFIX that step
-      # never started, so there is nothing to delete. A 404 means the environment was
+      # a cancel or the job's timeout killed it first (see the step that runs it). Runs
+      # whatever happened before it; with no COPY_ENV_PREFIX that step never started, so
+      # there is nothing to delete. A 404 means the environment was
       # never made or the test already deleted it. As in the step above, a failed delete
       # warns and does not fail the job.
       - name: Delete the environment-copy test's environments
-        if: always() && matrix.dependency-group == 'pydantic-v2'
+        if: always()
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           COPY_ENV_PREFIX: ${{ env.COPY_ENV_PREFIX }}
@@ -497,7 +459,7 @@ jobs:
   # The e2e tests against PDPs this repository does not pin. CI does not need
   # this job (it is in ADVISORY_JOBS in the Workflow Hardening job), so a new PDP
   # release or a change to the cloud PDP shows up here without blocking a PR.
-  # - latest PDP image: the suite against permitio/pdp-v2:latest, on pydantic 2.
+  # - latest PDP image: the suite against permitio/pdp-v2:latest.
   #   Red here with `pytest` green means the newest PDP release behaves unlike
   #   PINNED_PDP_IMAGE.
   # - cloud PDP: tests/test_cloud_pdp_e2e.py against the hosted cloud PDP. Its
@@ -509,7 +471,7 @@ jobs:
   #   the SDK's error for its 404. The module skips wherever PDP_URL points at
   #   a PDP container (see that module).
   # Each leg makes its own scratch environment, keyed by run, attempt and leg,
-  # so it never shares one with a `pytest` lane, the other leg or a re-run.
+  # so it never shares one with `pytest`, the other leg or a re-run.
   # Skipped on a Dependabot pull request, which has no PROJECT_API_KEY (see
   # RUN_E2E in `pytest`). zizmor's bot-conditions audit flags github.actor, as
   # Dependabot can be the last actor on a pull request someone else opened; the
@@ -518,8 +480,8 @@ jobs:
   e2e-unpinned-pdp:
     if: ${{ github.event_name != 'release' && !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }} # zizmor: ignore[bot-conditions]
     name: e2e (${{ matrix.pdp }})
-    # Starts once both `pytest` lanes pass, so it never repeats a failure they
-    # already report. With them green, a red latest-PDP leg points at the PDP.
+    # Starts once `pytest` passes, so it never repeats a failure it already
+    # reports. With it green, a red latest-PDP leg points at the PDP.
     needs: pytest
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -554,10 +516,8 @@ jobs:
           version-file: "uv.lock"
           require-checksums: true
           python-version: "3.14.10"
+          # The entry `pytest` saves: the same lock and Python, so the same packages.
           enable-cache: true
-          # The entry the pydantic 2 lane of `pytest` saves: the same lock,
-          # group and Python, so the same packages.
-          cache-suffix: pydantic-v2
 
       # As in `pytest`, values reach the shell through env:, never ${{ }}.
       - name: Create the scratch environment
@@ -630,7 +590,7 @@ jobs:
           docker image inspect --format '{{join .RepoDigests ", "}}' "${PDP_IMAGE}"
 
       - name: Install dependencies
-        run: uv sync --locked --group pydantic-v2
+        run: uv sync --locked
 
       - name: Show installed packages
         run: uv pip list
@@ -807,7 +767,7 @@ jobs:
           fi
 
   # The SDK's line coverage (PER-20793), unrelated to the API Coverage job below: combines
-  # the coverage data the `pytest` lanes and the e2e-unpinned-pdp legs upload and writes the
+  # the coverage data the `pytest` job and the e2e-unpinned-pdp legs upload and writes the
   # artifacts it came from, the total and a per-file table to the job summary
   # (.github/scripts/coverage_summary.sh).
   # A report, not a check: CI does not need it (it is in ADVISORY_JOBS in the Workflow
@@ -875,9 +835,9 @@ jobs:
   # fail the job. The weekly api-coverage.yml runs it against the live spec.
   api-coverage:
     name: API Coverage
-    # Waits for `pytest` only to read its lanes' e2e request records, and runs
-    # whether they passed or failed. A fork PR has no secrets, so its `pytest` lanes
-    # fail before any test runs: no record, and the e2e column says "not run".
+    # Waits for `pytest` only to read its e2e request records, and runs whether it
+    # passed or failed. A fork PR has no secrets, so its `pytest` job fails before
+    # any test runs: no record, and the e2e column says "not run".
     needs: pytest
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -896,12 +856,11 @@ jobs:
           version-file: "uv.lock"
           require-checksums: true
           python-version: "3.14.10"
+          # The entry `pytest` saves.
           enable-cache: true
-          # The entry the pydantic 2 lane of `pytest` saves.
-          cache-suffix: pydantic-v2
 
       - name: Install dependencies
-        run: uv sync --locked --group pydantic-v2
+        run: uv sync --locked
 
       - name: Offline tests with the request recorder
         run: >-
@@ -971,17 +930,10 @@ jobs:
       fail-fast: false
       matrix:
         # floor: the lowest version of every runtime dependency pyproject.toml
-        # allows on that Python, which for pydantic is a pydantic 1 release.
-        # pydantic-v2-floor: the same with pydantic held to 2, i.e. the lowest
-        # pydantic 2 a consumer can install on that Python.
-        # pydantic-v2: what a fresh install gets.
-        # Python 3.14 also runs the newest pydantic 1, because it has its own
-        # pydantic requirement and pydantic calls v1's 3.14 support minimal.
+        # allows on that Python, pydantic's floor for that Python included.
+        # latest: what a fresh install gets.
         python-version: ['3.11', '3.12', '3.13', '3.14']
-        deps: [floor, pydantic-v2-floor, pydantic-v2]
-        include:
-          - python-version: '3.14'
-            deps: pydantic-v1
+        deps: [floor, latest]
     name: compatibility (Python ${{ matrix.python-version }}, ${{ matrix.deps }})
     steps:
       - name: Checkout code
@@ -1024,19 +976,8 @@ jobs:
                 --resolution lowest-direct pyproject.toml -o "${RUNNER_TEMP}/floor.txt"
               uv pip install "${resolve[@]}" . --group dev -c "${RUNNER_TEMP}/floor.txt"
               ;;
-            pydantic-v2-floor)
-              echo "pydantic>=2" > "${RUNNER_TEMP}/pydantic-v2.txt"
-              uv pip compile --quiet "${resolve[@]}" --python "$(command -v python)" \
-                --resolution lowest-direct pyproject.toml -c "${RUNNER_TEMP}/pydantic-v2.txt" \
-                -o "${RUNNER_TEMP}/floor.txt"
-              grep '^pydantic==' "${RUNNER_TEMP}/floor.txt"
-              uv pip install "${resolve[@]}" . --group dev -c "${RUNNER_TEMP}/floor.txt"
-              ;;
-            pydantic-v1)
-              uv pip install "${resolve[@]}" . --group dev "pydantic[email]<2"
-              ;;
-            pydantic-v2)
-              uv pip install "${resolve[@]}" . --group dev "pydantic[email]>=2"
+            latest)
+              uv pip install "${resolve[@]}" . --group dev
               ;;
             *)
               echo "::error title=Unknown dependency set::${DEPS}"
@@ -1053,7 +994,7 @@ jobs:
       # them. The release build in python-sdk-publish.yml runs the same
       # script on the files it publishes.
       - name: Check the wheel and sdist contents
-        if: matrix.python-version == '3.14' && matrix.deps == 'pydantic-v2'
+        if: matrix.python-version == '3.14' && matrix.deps == 'latest'
         run: |
           set -euo pipefail
           uv build --no-sources --out-dir "${RUNNER_TEMP}/dist"
@@ -1072,15 +1013,11 @@ jobs:
   # scanner, checked against each other and against the SDK. They run apart from
   # the SDK's suite, with skills/tests/pytest.ini.
   migration-skill:
-    name: Migration Skill Tests (pydantic ${{ matrix.pydantic }})
+    name: Migration Skill Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        pydantic: ['1', '2']
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1095,17 +1032,12 @@ jobs:
           require-checksums: true
           python-version: '3.14'
           enable-cache: true
-          # The two lanes share uv.lock but install different pydantic
-          # majors, so they need separate cache entries.
-          cache-suffix: pydantic-v${{ matrix.pydantic }}
 
-      # The locked environment the pytest job runs, with the pydantic major this
-      # lane names. --locked fails the job if uv.lock is out of date with
-      # pyproject.toml instead of silently re-resolving.
+      # The locked environment the pytest job runs. --locked fails the job if
+      # uv.lock is out of date with pyproject.toml instead of silently
+      # re-resolving.
       - name: Install dependencies
-        env:
-          PYDANTIC_MAJOR: ${{ matrix.pydantic }}
-        run: uv sync --locked --group "pydantic-v${PYDANTIC_MAJOR}"
+        run: uv sync --locked
 
       - name: Migration skill tests
         run: uv run --no-sync pytest -q -c skills/tests/pytest.ini skills/tests
@@ -1114,7 +1046,6 @@ jobs:
       # must still run there. --no-project keeps the SDK's environment and its
       # requires-python out of it.
       - name: Run the scanner on Python 3.9
-        if: matrix.pydantic == '2'
         run: |
           set -euo pipefail
           uv run --no-project --python 3.9 python \
@@ -1248,19 +1179,12 @@ jobs:
       # prek itself needs only the locked dev group. The ruff, mypy, ty and typos
       # hooks are `repo: local` and run through `uv run --locked`, which syncs
       # .venv to the default groups first: the project, its dependencies
-      # (pydantic 2) and the dev tools, so mypy and ty check against the SDK's
-      # real dependencies.
+      # and the dev tools, so mypy and ty check against the SDK's real
+      # dependencies.
       - name: Run prek
         run: >-
           uv run --locked --only-dev
           prek run --all-files --show-diff-on-failure --color=always
-
-      # The SDK imports pydantic differently per major, so mypy and ty check it
-      # against pydantic 1 as well (the hooks above ran against pydantic 2).
-      - name: Type-check against pydantic 1
-        run: |
-          uv run --locked --group pydantic-v1 mypy
-          uv run --locked --group pydantic-v1 ty check
 
   # The dependency audit (.github/actions/dependency-audit), on every PR and
   # every push to main. security.yml runs the same audit weekly.

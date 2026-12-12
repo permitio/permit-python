@@ -14,12 +14,11 @@ is pre-populated, so no API key and no ``/v2/api-key/scope`` lookup are needed.
 
 import asyncio
 import inspect
-import re
 from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 from werkzeug import Request
 
@@ -302,7 +301,7 @@ def test_list_detailed_returns_the_page_as_its_detailed_model(
     result = invoke(config, flavour, call(f"api.{module}.list_detailed"))
 
     assert type(result) is model
-    assert result == model.parse_obj(page)
+    assert result == model.model_validate(page)
     assert len(httpserver.log) == 1
 
 
@@ -453,34 +452,35 @@ def test_list_detailed_refuses_a_project_context_before_sending(
 
 INSTANCES = f"{FACTS}/resource_instances"
 
-# The calls of list() that pydantic refuses, and the error each one names.
+# The calls of list() that pydantic refuses, and the error each one gives: its type, and the
+# argument it locates, by name or by position (self is 0, so detailed_key's place is 5).
 REFUSED = {
     "detailed-key": (
         call("api.resource_instances.list", detailed_key=True),
-        "unexpected keyword argument: 'detailed_key'",
+        ("unexpected_keyword_argument", ("detailed_key",)),
     ),
     "detailed-key-none": (
         call("api.resource_instances.list", detailed_key=None),
-        "unexpected keyword argument: 'detailed_key'",
+        ("unexpected_keyword_argument", ("detailed_key",)),
     ),
     "unknown-keyword": (
         call("api.resource_instances.list", no_such_argument=True),
-        "unexpected keyword argument: 'no_such_argument'",
+        ("unexpected_keyword_argument", ("no_such_argument",)),
     ),
     # detailed_key was the fifth positional argument. search_key, after it, is keyword only,
     # so a 3.x call that passed detailed_key by position fails, where an int such as 1 would
     # otherwise be sent as the search string "1".
     "fifth-positional": (
         call("api.resource_instances.list", 1, 100, None, None, True),  # noqa: FBT003
-        "5 positional arguments expected but 6 given",
+        ("unexpected_positional_argument", (5,)),
     ),
     "fifth-positional-1": (
         call("api.resource_instances.list", 1, 100, None, None, 1),
-        "5 positional arguments expected but 6 given",
+        ("unexpected_positional_argument", (5,)),
     ),
     "fifth-positional-0": (
         call("api.resource_instances.list", 1, 100, None, None, 0),
-        "5 positional arguments expected but 6 given",
+        ("unexpected_positional_argument", (5,)),
     ),
 }
 
@@ -488,11 +488,16 @@ REFUSED = {
 @pytest.mark.parametrize("flavour", FLAVOURS)
 @pytest.mark.parametrize(("target", "error"), REFUSED.values(), ids=REFUSED.keys())
 def test_list_refuses_detailed_key_as_an_argument_it_never_had(
-    httpserver: HTTPServer, config: PermitConfig, target: Call, error: str, flavour: str
+    httpserver: HTTPServer,
+    config: PermitConfig,
+    target: Call,
+    error: tuple[str, tuple[int | str, ...]],
+    flavour: str,
 ) -> None:
-    with pytest.raises(ValidationError, match=re.escape(error)):
+    with pytest.raises(ValidationError) as caught:
         invoke(config, flavour, target)
 
+    assert [(item["type"], item["loc"]) for item in caught.value.errors()] == [error]
     assert httpserver.log == []
 
 
