@@ -71,25 +71,20 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
     ignore:
-      # pydantic is updated by hand, for every update type. The SDK supports
-      # both majors on purpose (permit/utils/pydantic_version.py), and
-      # [project].dependencies has one pydantic line per Python range, with
-      # floors and `!=` exclusions whose reasons are in the comments there.
-      # Dependabot cannot keep those lines correct:
-      # - it skips a requirement whose marker contains `<`, so the
-      #   python_version < "3.13" line would never be updated;
-      # - on the lines it does update, it rewrites each `!=X.Y.*` exclusion as
-      #   `!=X.Y.0.dev`, which lets the X.Y releases back in (as PR #130 did to
-      #   the old requirements.txt);
-      # - a major bump would drop pydantic 1 support.
+      # pydantic is updated by hand, for every update type.
+      # [project].dependencies has one pydantic line per Python range, each
+      # floored at the lowest release that passes the suite on that Python
+      # (the comments there say why). Dependabot skips a requirement whose
+      # marker contains `<`, so it would never update the
+      # python_version < "3.14" line.
       # An ignore with no update-types also stops Dependabot security updates
       # for pydantic. The dependency audit scans the newest pydantic and its
-      # pydantic 1 and pydantic 2 floors (resolved for Python 3.11), and
-      # fails on a fixable advisory. The pydantic versions in uv.lock move with
+      # floors (resolved for Python 3.11 and 3.14), and fails on a fixable
+      # advisory. The pydantic version in uv.lock moves with
       # `uv lock --upgrade-package pydantic`.
       #
       # Removal gate: drop this entry once pydantic is one requirement with no
-      # `!=` exclusions and no `<` marker.
+      # `<` marker.
       - dependency-name: "pydantic"
       # uv_build, the build backend in [build-system], is updated by hand
       # together with the uv version and checksum that python-sdk-publish.yml's
@@ -152,6 +147,73 @@ updates:
       security:
         applies-to: security-updates
         patterns: ["*"]
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+
+  # release/3.x, from which 3.x gets security fixes for 12 months after 4.0.0
+  # (CONTRIBUTING.md, "Releasing a 3.x security fix"). Dependabot opens security
+  # updates against the default branch only, and an entry with `target-branch`
+  # makes version updates alone, with none of the options of the entries above.
+  # So these two keep the branch's dev and docs pins and its action pins current:
+  # the dependency audit of a pull request into release/3.x fails on a HIGH
+  # advisory in the dev or docs tree too, and its release workflow runs those
+  # actions. Runtime dependencies are left out (`allow` below): a 3.x release
+  # raises a runtime floor only for an advisory, by hand, in the fix picked from
+  # main, and the weekly scan of release/3.x (security.yml) finds such advisories.
+  # Minor and patch updates only, in one pull request per ecosystem a week. The
+  # pre-commit hooks get no entry: they run in CI only and ship nothing.
+  #
+  # While release/3.x does not exist, Dependabot fails these two entries ("The
+  # branch 'release/3.x' specified in the target-branch field does not exist")
+  # and runs the others. Delete them when the 12 months end.
+  - package-ecosystem: "uv"
+    directory: "/"
+    target-branch: "release/3.x"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    # See the entry for main.
+    versioning-strategy: increase
+    allow:
+      # The dependency groups (dev, docs and the pydantic lanes), not
+      # [project].dependencies.
+      - dependency-type: "development"
+    cooldown:
+      default-days: 7
+    groups:
+      release-3x:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      # pydantic and uv_build are updated by hand; see the entry for main.
+      - dependency-name: "pydantic"
+      - dependency-name: "uv_build"
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    target-branch: "release/3.x"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    groups:
+      release-3x:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps"
       prefix-development: "deps-dev"

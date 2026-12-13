@@ -31,5 +31,3 @@ well-formed `http` or `https` URL with a user name or password; some of the othe
 ::: permit.exceptions.PermitContextError
 
 ::: permit.exceptions.PermitContextChangeError
-
-::: permit.exceptions.PermitException

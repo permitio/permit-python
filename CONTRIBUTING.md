@@ -26,9 +26,7 @@ The SDK itself supports Python 3.11 and later.
 
 The ruff, mypy, ty and typos hooks run through `uv run --locked`, which syncs `.venv` to `uv.lock`
 before running the tool, so the versions in `uv.lock` are the only ones in play; the hooks fail
-if `uv.lock` is out of date with `pyproject.toml`. That sync uses the default groups, so a commit
-also switches a `.venv` synced with `--group pydantic-v1` back to pydantic 2.x. To run every
-hook on every file, as CI does:
+if `uv.lock` is out of date with `pyproject.toml`. To run every hook on every file, as CI does:
 
 ```sh
 uv run prek run --all-files
@@ -61,17 +59,10 @@ The same checks one tool at a time:
 uv run ruff check              # lint (the rule set is `select = ["ALL"]` minus justified ignores)
 uv run ruff format             # format
 uv run mypy                    # strict type check of every Python file but the generated models
+                               # and the 4.0 skill's scripts/scan.py, which the next line checks
+uv run mypy skills/permit-python-4-migration/scripts/scan.py
 uv run ty check                # the same files with ty's default rules
 uv run typos                   # spelling
-```
-
-The SDK is type-checked against both pydantic majors, because it imports pydantic differently
-per major. CI runs mypy and ty once more under pydantic 1; do the same locally when touching a
-pydantic import:
-
-```sh
-uv run --group pydantic-v1 mypy
-uv run --group pydantic-v1 ty check
 ```
 
 ## Dependencies
@@ -88,14 +79,23 @@ uv run --group pydantic-v1 ty check
   groups minor and patch runtime updates in the `runtime` group of `.github/dependabot.yml`,
   apart from the dev pins, so add a new runtime dependency to that group's patterns. Update
   the comment above the floor too. For every runtime dependency but pydantic, a new one
-  included, `skills/tests` fails until section C3 of `MIGRATION.md` and of the migration
-  skill's `references/changes.md`, and the skill's `scripts/scan.py`, name the new floor.
-  Read the new release's changelog too, and describe in both C3 sections any change your
-  users will see, as they do for loguru 0.8.0's default format. pydantic is the exception:
-  Dependabot does not update it, and its floors are set per Python range for the reasons in
-  the comments above its lines.
+  included, `skills/tests` fails until section V3 of `MIGRATION.md` and of the
+  permit-python-4-migration skill's `references/changes.md`, and that skill's
+  `scripts/scan.py`, name the new floor. Read the new release's changelog too, and describe in
+  both V3 sections any change your users will see. The permit-python-3-migration skill and
+  section C3 describe permit 3.2.0's floors, and stay at them. pydantic is the exception:
+  Dependabot does not update it, and it has one floor per Python range: the lowest release
+  that installs on that Python, has no known advisory and passes the offline suite there,
+  for the reasons in the comments above its lines. The `compatibility` job's `floor` legs
+  run the suite on those floors.
 - Dev tools are exact pins in the `dev` dependency group, which `uv sync` installs by
   default.
+- The `uv` pin there is the uv CI runs. Every `astral-sh/setup-uv` step but the publish
+  build job's reads its version from `uv.lock`, and each sets `require-checksums`, so it
+  installs only a uv whose checksum the pinned setup-uv release bundles. A Dependabot pull
+  request that moves the `uv` pin past that release's checksums fails every job that
+  installs uv, at that step, until setup-uv moves to a release that bundles the new uv.
+  Merge that setup-uv update first, then have Dependabot rebase the uv one.
 - After changing either, run `uv lock` and commit `uv.lock` with the change. The `uv-lock`
   hook fails while the two disagree, and CI installs with `uv sync --locked`, which refuses
   a stale lock.
@@ -106,18 +106,18 @@ uv run --group pydantic-v1 ty check
   `--exclude-newer-package` to `uv lock` on the command line is not enough: `uv.lock`
   records the options it was locked with, so `uv lock --check` and `uv sync --locked` then
   reject it. Once the release is 7 days old, remove the entry and run `uv lock` again.
-- The dependency audit (`.github/scripts/audit-deps.sh`) resolves ten trees. On Python 3.11
-  it resolves the runtime dependencies alone at their current resolution and, under each
-  pydantic major, with `--resolution lowest-direct` (each runtime dependency at its floor) and
-  with `--resolution lowest` (every package, transitive ones included, at the lowest release
-  the ranges allow). On Python 3.14 it resolves them at their current resolution and with
-  `--resolution lowest` under each pydantic major. The other two trees are the runtime plus
+- The dependency audit (`.github/scripts/audit-deps.sh`) resolves seven trees. On Python 3.11
+  it resolves the runtime dependencies alone at their current resolution, with
+  `--resolution lowest-direct` (each runtime dependency at its floor) and with
+  `--resolution lowest` (every package, transitive ones included, at the lowest release the
+  ranges allow). On Python 3.14 it resolves them at their current resolution and with
+  `--resolution lowest`. The other two trees are the runtime plus
   `dev` dependencies on Python 3.11, and the runtime plus `docs` dependencies on Python 3.14
   at the versions `uv.lock` pins, which build the API reference site. A fixable HIGH or
   CRITICAL advisory in any tree fails the pull request and weekly audits; the release gate
   reads the runtime trees only, so an advisory in a tool of the `dev` or `docs` group does
   not hold up a release.
-- The six lowest-version trees are the ones `uv lock` and Dependabot never reach:
+- The three lowest-version trees are the ones `uv lock` and Dependabot never reach:
   Dependabot's uv updates move `uv.lock` without raising a floor, and the minimum of a
   transitive dependency is set by the package that requires it, not by `pyproject.toml`.
   When one of them has a blocking advisory, the gate's log, its annotation, the report's
@@ -134,8 +134,7 @@ uv run --group pydantic-v1 ty check
 - The audit scans the lowest and the newest versions the ranges allow, not the releases
   between them (PER-20598). An advisory confined to a range in the middle, such as
   CVE-2026-104874 in multidict 6.7.0 to 6.9.0 while the floor was 4.5, reaches none of the
-  trees, and neither does the pydantic 2 floor on Python 3.13 (2.8.0), which lies between
-  the 3.11 and 3.14 floors. Raise the floor past such a range by hand when its advisory is
+  trees. Raise the floor past such a range by hand when its advisory is
   published, with a test like the multidict one in `tests/test_offline_regressions.py`.
 - When the fixed version of an advisory cannot be installed on a supported Python,
   `.github/scripts/audit_exceptions.json` can accept that advisory there. An entry has `id`
@@ -175,22 +174,46 @@ against local mock servers and need no PDP, API key or network access:
 uv run pytest -m "not e2e"
 ```
 
-Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`), except the
-one `import permit` issues on pydantic 1 on purpose. The migration skill's and the CI
-scripts' tests do the same with their own configs.
+Any warning fails the test that raised it (`filterwarnings` in `[tool.pytest]`). The
+migration skill's and the CI scripts' tests do the same with their own configs.
+
+A test that runs longer than 120 seconds gets the stack of every thread printed
+(`faulthandler_timeout` in `[tool.pytest]`); the test goes on running. A test that hangs is
+then named in the log before the CI job's timeout cancels the run. `test_ci_checks.py` keeps
+the setting below the timeout of every job that runs these tests.
+
+`tests/test_wire_compat_offline.py` compares what each case of `tests/wire_compat.py` sends and
+returns with what permit 3.2.0 did, recorded in `tests/fixtures/wire_compat_3_2_0.json`. The record
+is 3.2.0's, so a change to what this SDK sends or returns doesn't call for a new one: the requests
+must stay the same, and a deliberate change to a result goes in the test's `EXPECTED_CHANGES` and
+in MIGRATION.md. Record again after adding a case to `CASES`, since the test fails while a case
+has no record, or after changing one, with `scripts/record_wire_compat.py` and permit 3.2.0 from
+PyPI, once on pydantic 1 and once on pydantic 2; the two records must be the same file.
+`--exclude-newer-package permit=false` exempts permit 3.2.0 from the 7-day cooldown in
+`pyproject.toml`, which `uv pip` applies too:
+
+```sh
+uv venv --python 3.12 /tmp/p320
+uv pip install --python /tmp/p320 --exclude-newer-package permit=false permit==3.2.0
+uv venv --python 3.12 /tmp/p320-1
+uv pip install --python /tmp/p320-1 --exclude-newer-package permit=false permit==3.2.0 'pydantic<2'
+/tmp/p320/bin/python -I scripts/record_wire_compat.py /tmp/record.json
+/tmp/p320-1/bin/python -I scripts/record_wire_compat.py /tmp/record-1.json
+cmp /tmp/record.json /tmp/record-1.json && cp /tmp/record.json tests/fixtures/wire_compat_3_2_0.json
+```
 
 ### Skipped tests
 
 A skipped test is a test that did not run, so CI fails a run that skipped one without a
-ticket. The `pytest` jobs and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
+ticket. The `pytest` job and both legs of `e2e-unpinned-pdp` write a JUnit XML report,
 and `.github/scripts/check_skipped_tests.py` reads it: each skipped test's reason must
 name a ticket (`pytest.skip("... until PER-123 is deployed")`), or an entry of
 `.github/scripts/skipped_tests_allowlist.json` must name the test, the reason and a
 ticket: the ticket that explains the skip, or that the test waits for. Entries are for
-tests that skip by design in some runs, such as the pydantic 1 tests on pydantic 2, and
-for tests CI cannot run yet. `e2e (cloud PDP)`, and the step of `pytest (Pydantic
-pydantic>=2.0.0)` that runs `tests/test_environment_copy_e2e.py` (see [End-to-end
-tests](#end-to-end-tests)), fail on any skipped test. The check runs only in those jobs; to
+tests that skip by design in some runs, such as the cloud PDP tests wherever a PDP container
+runs, and for tests CI cannot run yet. `e2e (cloud PDP)`, and the step of `pytest` that runs
+`tests/test_environment_copy_e2e.py` (see [End-to-end tests](#end-to-end-tests)), fail on any
+skipped test. The check runs only in those jobs; to
 run it on a local run:
 
 ```sh
@@ -199,37 +222,36 @@ uv run python .github/scripts/check_skipped_tests.py junit.xml \
   --allowlist .github/scripts/skipped_tests_allowlist.json
 ```
 
-### Both pydantic majors
-
-The SDK supports pydantic 1 and 2, and CI runs the suite once per major. Each major is a
-dependency group, and both resolutions are in `uv.lock`:
-
-```sh
-uv run --group pydantic-v1 pytest -m "not e2e"   # pydantic 1.x
-uv run --group pydantic-v2 pytest -m "not e2e"   # pydantic 2.x
-```
-
-`uv run` syncs `.venv` to the groups it is given before running the command, so pass the
-group every time: a plain `uv run` switches back to the default resolution (pydantic 2.x).
-
 ### Other Python versions
 
 ```sh
-uv run --python 3.11 --group pydantic-v2 pytest -m "not e2e"
+uv run --python 3.11 pytest -m "not e2e"
 ```
 
 `--python` rebuilds `.venv` with that interpreter, and the next `uv run` without it
 rebuilds `.venv` with the `.python-version` one.
 
 CI's `compatibility` job runs the offline tests on Python 3.11 to 3.14, both at the lowest
-versions the runtime requirements allow and at the newest.
+versions the runtime requirements allow (pydantic's floor for that Python included) and at
+the newest.
 
 ### Type checking
 
 `tests/test_typing_surface.py` runs mypy on `tests/type_check/consumer.py` the way a user's
 project sees an installed permit, and fails while `permit/_sync_types.pyi` is out of date
 (see [Regenerating the sync stubs](#regenerating-the-sync-stubs)). The `mypy` hook
-type-checks the SDK itself, strictly and with the pydantic plugin (see [Setup](#setup)).
+type-checks the SDK itself, strictly and with the pydantic plugin (see [Setup](#setup)). It
+leaves out the permit-python-4-migration skill's `scripts/scan.py`, which mypy would map to
+the same module, `scan`, as the 3.x skill's, and the `mypy-4-migration-scanner` hook checks
+that file on its own, with the same settings. The two runs by hand:
+
+```sh
+uv run mypy
+uv run mypy skills/permit-python-4-migration/scripts/scan.py
+```
+
+`tests/test_mypy_config.py` plants type errors in a copy of the configuration and checks
+that one of the two runs reports each.
 
 The `ty` hook runs [ty](https://docs.astral.sh/ty/) on the files mypy checks, except
 `tests/type_check`, with its default rules and the settings in `[tool.ty]` in `pyproject.toml`.
@@ -258,12 +280,19 @@ uv run --locked python -m tests.benchmark_connection_reuse --calls 500
 
 ### The migration skill's tests
 
-`skills/tests` checks `MIGRATION.md` and the permit-python-3-migration skill against each
-other and against the SDK. It runs apart from the SDK's suite, with its own pytest config:
+`skills/tests` checks `MIGRATION.md` and the permit-python-3-migration and
+permit-python-4-migration skills against each other and against the SDK. It runs apart from
+the SDK's suite, with its own pytest config. It also runs both skills' scanners on Python 3.8,
+3.9 and 3.10, as projects on those Pythons run them, through `uv run --no-project --python`;
+uv downloads each of those Pythons the first time:
 
 ```sh
 uv run python -m pytest -c skills/tests/pytest.ini skills/tests
 ```
+
+If uv doesn't have one of those Pythons and can't download it (offline, or with
+`UV_PYTHON_DOWNLOADS=never`), its tests fail; `-k "not oldest_pythons"` leaves out the tests on
+all three.
 
 See [skills/tests/README.md](skills/tests/README.md).
 
@@ -272,18 +301,24 @@ See [skills/tests/README.md](skills/tests/README.md).
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
 API coverage report, the docs build gate, the skipped-test check, the secret scans (see
 [Secret scanning](#secret-scanning)), the coverage summary (see
-[Coverage report](#coverage-report)) and the release tag check (see
+[Coverage report](#coverage-report)) and the release tag and branch checks (see
 [Releasing](#releasing)), with their tests, and the tests of the `CI` job,
 the job-list check and the local actions' shellcheck (see [CI](#ci)). They need only pytest
 and the standard library, and run with their own pytest config, which turns every warning
 into an error. `test_ci_checks.py` also runs the bash of those three steps, read from
 `test.yml`, so it needs bash, jq, [yq](https://github.com/mikefarah/yq) v4 and shellcheck on
-`PATH`, as GitHub's runners have them. Its last tests check that every Slack post in the
+`PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
+sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
+setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
 workflows fails its job when Slack rejects it, and that the workflows read no secret but
 those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
 workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq, and `test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
+`test_check_release_branch.py` runs the branch check, and the steps of `python-sdk-publish.yml`
+and `docs-deploy.yml` that call it, against planted git repositories with a stand-in for `gh`,
+checks that the publish workflow's tag checks accept the same tags, and runs the step of
+`security.yml` that starts the weekly scan of `release/3.x`, so it needs git.
 `test_secret_scans.py` runs the secret scan scripts and steps against planted git
 repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
 and curl.
@@ -302,7 +337,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_format_audit.py .github/scripts/test_check_schema_drift.py \
   .github/scripts/test_api_coverage.py .github/scripts/test_ci_checks.py \
   .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
-  .github/scripts/test_check_release_version.py \
+  .github/scripts/test_check_release_version.py .github/scripts/test_check_release_branch.py \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
   .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
@@ -313,20 +348,19 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
 The tests marked `e2e` talk to a real Permit environment through a running PDP. `uv run
 pytest` with no arguments runs the whole suite (`testpaths` is `tests/`).
 
-`.github/workflows/test.yml` runs the e2e tests in four jobs. Each job creates its own
+`.github/workflows/test.yml` runs the e2e tests in three jobs. Each job creates its own
 scratch environment in the CI project and deletes it when the job ends, whether the tests
 passed or not:
 
-- `pytest (Pydantic pydantic<2.0.0)` and `pytest (Pydantic pydantic>=2.0.0)`, which the `CI`
-  job needs, run the whole suite against a PDP container. Its image is `PINNED_PDP_IMAGE` at
+- `pytest`, which the `CI` job needs, runs the whole suite against a PDP container. Its image is `PINNED_PDP_IMAGE` at
   the top of the workflow: `permitio/pdp-v2` pinned by version and digest, so a new PDP
   release cannot fail `CI`.
-- `e2e (latest PDP image)` does not block a pull request: `CI` does not need it. Once both
-  `pytest` jobs pass, it runs the whole suite on pydantic 2 against `permitio/pdp-v2:latest`
+- `e2e (latest PDP image)` does not block a pull request: `CI` does not need it. Once
+  `pytest` passes, it runs the whole suite against `permitio/pdp-v2:latest`
   and logs the digest `:latest` resolved to. If it fails while `pytest` passes, the newest
   PDP release behaves differently from the pinned one.
 - `e2e (cloud PDP)`, the other leg of that job, does not block a pull request either. Once
-  both `pytest` jobs pass, it runs `tests/test_cloud_pdp_e2e.py` against the hosted cloud
+  `pytest` passes, it runs `tests/test_cloud_pdp_e2e.py` against the hosted cloud
   PDP, `https://cloudpdp.api.permit.io`, with no container. Its tests create a small RBAC
   policy in the scratch environment, wait for the cloud PDP to apply it, and check the exact
   answers of `check`, `bulk_check`, `get_user_permissions`, `get_user_tenants` and
@@ -337,8 +371,8 @@ passed or not:
 
 A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
 no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
-opened, while Dependabot is the one that last updated it, the `pytest` jobs skip their e2e
-steps, run the suite with `-m "not e2e"` and say so in their job summary, and both `e2e`
+opened, while Dependabot is the one that last updated it, the `pytest` job skips its e2e
+steps, runs the suite with `-m "not e2e"` and says so in its job summary, and both `e2e`
 legs are skipped. The e2e tests run on `main` once the pull request merges. A push by anyone
 else to that pull request runs them as usual.
 
@@ -359,14 +393,14 @@ The jobs set:
 - `ORG_PDP_API_KEY` and `PROJECT_PDP_API_KEY`: the same key, read by
   `tests/endpoints/test_envs.py`. Its two tests need an organization-level and a
   project-level key, so they skip in CI, each with an allowlist entry.
-- `PERMIT_API_COVERAGE_RECORD`, in the `pytest` jobs only: where the request recorder writes
+- `PERMIT_API_COVERAGE_RECORD`, in the `pytest` job only: where the request recorder writes
   the requests the tests send. The `API Coverage` job reads the e2e tests' requests from
   it (see "API coverage report").
 
 `tests/test_environment_copy_e2e.py`, the e2e test of `environments.copy_async()` and
 `get_copy_result()`, needs a project-level key, which the scratch environment's key is not.
 So the jobs above leave it out (`--ignore`), and the `Environment copy test (project-level
-key)` step of `pytest (Pydantic pydantic>=2.0.0)` runs it on its own, with
+key)` step of `pytest` runs it on its own, with
 `PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
 that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
 fixed keys in the CI project, which concurrent runs share. The test makes two environments
@@ -389,7 +423,7 @@ PROJECT_PDP_API_KEY="$PROJECT_API_KEY" uv run pytest tests/test_environment_copy
 ```
 
 Without `API_TIER=prod` (or an explicit `PDP_CONTROL_PLANE`), `tests/conftest.py` sends API
-calls to `http://localhost:8000`. To reproduce the `pytest` jobs locally with an
+calls to `http://localhost:8000`. To reproduce the `pytest` job locally with an
 environment-level API key, on the PDP image they pin:
 
 ```sh
@@ -473,11 +507,15 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 `.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
-[Secret scanning](#secret-scanning)) and posts the results to Slack. It gates no pull
-request. Neither do the schema drift check (`schema-drift.yml`) and the weekly API coverage
-run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
-[Releasing](#releasing)) skips only the release workflow's Security Gate: nothing skips the
-`Dependency Audit` job or the weekly audit.
+[Secret scanning](#secret-scanning)) and posts the results to Slack. Each Slack message
+names the branch it scanned. A run on `main` also starts the workflow on `release/3.x`, where
+that branch's own copy does the same with its own scripts (see
+[Releasing a 3.x security fix](#releasing-a-3x-security-fix)); when it cannot start it,
+because `release/3.x` does not exist or GitHub refused, the job that starts it fails and the
+`main` message says so. It gates no pull request. Neither do the schema drift check
+(`schema-drift.yml`) and the weekly API coverage run (`api-coverage.yml`). The
+`RELEASE_SKIP_AUDIT_GATE` variable (see [Releasing](#releasing)) skips only the release
+workflow's Security Gate: nothing skips the `Dependency Audit` job or the weekly audit.
 
 actionlint shellchecks the bash in workflows but not in the local actions under
 `.github/actions`, so the `Shellcheck the local actions` step of `Workflow Hardening` does
@@ -495,13 +533,13 @@ that list (Settings, Actions, General) before a pull request uses it.
 ### Coverage report
 
 The `Coverage report` job shows the SDK's line coverage, which is a different thing from the
-[API coverage report](#api-coverage-report). The `pytest` jobs and both legs of
+[API coverage report](#api-coverage-report). The `pytest` job and both legs of
 `e2e-unpinned-pdp` run their tests under `coverage run`, with the settings in
 `[tool.coverage]` in `pyproject.toml`: the `permit` package is measured, without the
 generated `permit/api/models.py`. Each job uploads its data in a directory named after its
 artifact, and the job combines it and writes the artifacts the data came from, the total and
 a table of the files with lines no test ran to its job summary
-(`.github/scripts/coverage_summary.sh`). A lane that failed before its tests ran uploads no
+(`.github/scripts/coverage_summary.sh`). A job that failed before its tests ran uploads no
 data, and a data file coverage cannot read is left out (the summary says how many, from
 which artifacts), so check the artifact list before reading a lower total as your change's.
 It never blocks a merge: `CI` does not need it, it sets `continue-on-error`, and when there
@@ -562,7 +600,7 @@ The workflows read two repository secrets and no other:
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
   scratch environment with it, read that environment's API key, and delete the environment
-  when they end. The pydantic 2 `pytest` job also gives it to
+  when they end. The `pytest` job also gives it to
   `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
   key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
   get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
@@ -620,9 +658,9 @@ imported class, which `builtins.` cannot reach.
 
 ## Regenerating the API models
 
-`permit/api/models.py` is generated from the Permit OpenAPI spec, then hand-edited at the top
-so the same models work under both pydantic majors. Regenerating overwrites that edit, so it
-has to be restored by hand.
+`permit/api/models.py` is generated from the Permit OpenAPI spec as pydantic 2 models whose
+base class is `permit.api.model_base.PermitBaseModel`, then hand-edited in a few places.
+Regenerating overwrites those edits, so they have to be re-applied by hand.
 
 1. Regenerate:
 
@@ -634,75 +672,44 @@ has to be restored by hand.
    the current file. Its `--exclude-newer` date freezes the generator's dependencies and
    formatters, so an unchanged spec regenerates the same models, and those dependencies do
    not install on Python 3.14, hence `--python 3.11`. The comments in the script explain the
-   generator flags, such as `--use-default-kwarg`.
+   generator flags, such as `--use-default-kwarg` and `--base-class`.
 
-2. Restore the compatibility header. The generator writes a single import line such as:
+2. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
+   whose reason says "by hand", the block of old class names at the end of the file when there
+   is one (step 4), the `_missing_` method of `ErrorCode`, which makes a code the API adds
+   later parse instead of failing the error body, and `PermitBaseModel` as the first base of
+   `EmailConfigurationCreate` and `EmailConfigurationRead`, without which their validation
+   errors show the refused value, an SMTP password or a Mailgun API key. The schema drift
+   check sees none of the three, but `tests/test_public_names.py` fails while `__all__` lists
+   a name the models no longer define, `tests/test_regenerated_models_offline.py` fails
+   without the method, and `tests/test_validation_errors_hide_input_offline.py` fails without
+   the base.
 
-   ```py
-   from pydantic import AnyUrl, BaseModel, EmailStr, Extra, Field, conint, constr
-   ```
-
-   Replace it with the header the committed file has, keeping exactly the names the generator
-   imported in every branch:
-
-   ```py
-   import typing as _typing
-
-   # Private, or permit/__init__.py's `from permit.api.models import *` would export it.
-   from ..utils.pydantic_version import PYDANTIC_VERSION as _PYDANTIC_VERSION
-
-   if _typing.TYPE_CHECKING:
-       # The v1 API is what runs under either pydantic major, so type-check against it.
-       from pydantic.v1 import AnyUrl, BaseModel, Extra, Field, conint, constr
-
-       # pydantic.v1 declares EmailStr as a str subclass, so a type checker would reject
-       # a plain str for an email field. At runtime these fields take and hold a plain
-       # str; pydantic 2 types its own EmailStr as str for the same reason.
-       EmailStr = str
-   elif _PYDANTIC_VERSION < (2, 0):
-       from pydantic import AnyUrl, BaseModel, EmailStr, Extra, Field, conint, constr
-   else:
-       from pydantic.v1 import AnyUrl, BaseModel, EmailStr, Extra, Field, conint, constr
-   ```
-
-   Without it, the v1-style models do not load under pydantic 2. Keep `PYDANTIC_VERSION`
-   imported under the private `_PYDANTIC_VERSION` alias.
-
-3. Re-apply the hand fixes: the entries in `.github/scripts/schema_drift_allowlist.json`
-   whose reason says "by hand", the block of old class names at the end of the file, and the
-   `_missing_` method of `ErrorCode`, which makes a code the API adds later parse instead of
-   failing the error body. The schema drift check sees neither the block nor the method, but
-   `tests/test_fix_permit_exception_deprecation.py` fails while `__all__` lists a name the
-   models no longer define, and `tests/test_regenerated_models_offline.py` fails without the
-   method.
-
-4. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
+3. Do not run `ruff format` on it: `permit/api/models.py` is excluded from ruff and typos
    in `pyproject.toml` and keeps the generator's formatting, so the diff shows only API changes.
 
-5. Add each new model to `__all__` in `permit/__init__.py`: `from permit import *` binds only
+4. Add each new model to `__all__` in `permit/__init__.py`: `from permit import *` binds only
    the names `__all__` lists, and type checkers treat only those as exported.
-   `tests/test_fix_permit_exception_deprecation.py` fails until the list matches. A name the
-   models import for their own use, such as one from `typing`, goes in that test's
-   `NOT_EXPORTED` instead. Keep every name a release exported until the next major: when the
-   schema renames a class, add the old name to the block at the end of the file as an alias of
-   the new class; when it drops one, keep the class by hand with an allowlist entry. Add
-   either to the README's Deprecations list.
+   `tests/test_public_names.py` fails until the list matches. A name the models import for
+   their own use, such as one from `typing`, goes in that test's `NOT_EXPORTED` instead. Keep
+   every name a release exported until the next major: when the schema renames a class, add the
+   old name to the block at the end of the file as an alias of the new class; when it drops one,
+   keep the class by hand with an allowlist entry. List either in the README's Deprecations
+   section, so users know the next major removes it.
 
-6. Run the schema drift check, the offline tests under both pydantic majors (see above) and
-   `uv run prek run --all-files`.
+5. Run the schema drift check, the offline tests and `uv run prek run --all-files`.
 
 ### Schema drift check
 
-`.github/scripts/check_schema_drift.py` runs the same generator with the same flags (a unit
-test keeps it equal to `scripts/generate_models.sh`) and compares the result with
-`permit/api/models.py` by structure: classes, fields, types, required or optional, defaults,
-aliases, `Config.extra` and enum members. A difference that makes the SDK send what the API
-rejects, or reject what it returns, fails the check. A class or optional field the SDK lacks
-is only reported. That includes a class deleted from `permit/api/models.py`: the schema has
-classes no SDK method uses, and a class the SDK does not have cannot change what it sends or
-parses. Known differences are listed in `.github/scripts/schema_drift_allowlist.json` with a
-one-line reason each, and an entry that no longer matches fails the check until it is
-removed.
+`.github/scripts/check_schema_drift.py` runs the same generator with the same flags (a unit test
+keeps it equal to `scripts/generate_models.sh`) and compares the result with `permit/api/models.py`
+by structure: classes, whether each is a `RootModel`, fields, types, required or optional, defaults,
+aliases, the `extra` of `model_config` and enum members. A difference that makes the SDK send what
+the API rejects, or reject what it returns, fails the check. A class or optional field the SDK lacks
+is only reported. That includes a class deleted from `permit/api/models.py`: the schema has classes
+no SDK method uses, and a class the SDK does not have cannot change what it sends or parses. Known
+differences are listed in `.github/scripts/schema_drift_allowlist.json` with a one-line reason each,
+and an entry that no longer matches fails the check until it is removed.
 
 ```sh
 uv run python .github/scripts/check_schema_drift.py --models permit/api/models.py \
@@ -806,8 +813,8 @@ new method's wire test there in the same change, so that its operation never nee
 CI runs the report in two places:
 
 - The `API Coverage` job in `.github/workflows/test.yml`, on every pull request, against
-  the committed snapshots. The `pytest` jobs record their requests too, and the report's
-  end-to-end column shows which operations their e2e tests got a 2xx or 3xx answer from,
+  the committed snapshots. The `pytest` job records its requests too, and the report's
+  end-to-end column shows which operations its e2e tests got a 2xx or 3xx answer from,
   or "not run" when there is no record.
 - `.github/workflows/api-coverage.yml`, weekly and on manual dispatch, against the live
   control-plane spec. It lists how the live spec differs from the committed snapshot,
@@ -860,7 +867,7 @@ on any broken link in the site:
   that resolves to nothing, or a `:::` line that names no object.
 - `--strict` checks only the links of the pages under `docs/`, before they are rendered. The
   links in docstrings, and in `README.md` and `MIGRATION.md`, which the home page and
-  "Upgrading to 3.0" include, come later, so the gate reads the built site: each relative
+  "Upgrading" include, come later, so the gate reads the built site: each relative
   link must reach a page or file of the site, and its `#anchor` an id on that page. It lists
   each broken one with the built page that has it, such as
   `reference/api/roles/index.html: ../../nope/: reference/nope/index.html does not exist`.
@@ -910,8 +917,7 @@ makes the build log a warning, so `tests/test_docs_griffe_extension.py` checks e
 docstring, the stub's and the models' included, and names each one it finds.
 
 `scripts/docs_griffe_extension.py` makes the pages show what a type checker sees: the blocking
-classes come from `permit/_sync_types.pyi`, a method decorated as deprecated gets a
-`deprecated` label and its decorator's message, a `@contextmanager` method returns an
+classes come from `permit/_sync_types.pyi`, a `@contextmanager` method returns an
 `AbstractContextManager` of what it yields, and a pydantic field's `Field(description=...)`
 becomes its docstring, with each placeholder the API spec writes in it put in backticks.
 `tests/test_docs_griffe_extension.py`, part of the offline suite, checks it.
@@ -921,7 +927,7 @@ becomes its docstring, with each placeholder the API spec writes in it put in ba
   Reference section; list it above that pattern to place it in the order of `nav`. Any other
   page needs an entry in a section of the plugin, or the gate fails for want of its Markdown
   copy. A line `::: permit.module.Name` renders that object. The home page and
-  "Upgrading to 3.0" include `README.md` and `MIGRATION.md`: edit those files, and link from
+  "Upgrading" include `README.md` and `MIGRATION.md`: edit those files, and link from
   them with absolute URLs, which work on GitHub, PyPI and the site alike. In them, and on any
   page, indent a list, a table, a code block or a second paragraph that belongs to a list item
   by 4 spaces, and leave a blank line above the next item after such a block. GitHub nests a
@@ -939,11 +945,21 @@ becomes its docstring, with each placeholder the API spec writes in it put in ba
 Pull requests build the site but never deploy it. `.github/workflows/docs-deploy.yml`
 (Deploy Docs) builds it through the same gate and deploys it to GitHub Pages when a release
 is published, or a prerelease is changed to a release (a prerelease itself does not deploy),
-and when started by hand with Run workflow. The site has one version, the latest release's.
-The `github-pages` environment accepts deploys from `main` and from `v*` tags only; the
-publish workflow fails a release tagged `X.Y.Z` without the `v` before it builds. Deploy
-Docs does not wait for the PyPI upload ([Releasing](#releasing)): if the publish workflow
-fails, the site documents a version PyPI does not have until the release is fixed.
+and when started by hand with Run workflow. The site has one version, the newest release's
+from `main`. Deploy Docs' first job, **Release from main**, decides with the release branch
+check (`.github/scripts/check_release_branch.py --docs`, see [Releasing](#releasing)): a run
+on `main` deploys, and so does a run on the tag of a release that check passes from `main`. A
+3.x release, or a run started on a 3.x tag, builds and deploys nothing. Any other ref fails
+the job and deploys nothing: a tag not in the release form, a 4.x tag on a commit that is not
+on `main`, or a branch other than `main`.
+
+A release runs Deploy Docs as it is at the tagged commit, and older commits' copies do not
+have that job. So the `github-pages` environment (Settings, Environments) also accepts
+deploys only from `main` and from tags matching `v[4-9]*` or `v[1-9][0-9]*`, the tags of 4.x
+and later. It refuses `v3.*`, a tag with a leading zero such as `v03.2.1`, and any other tag,
+such as `vdocs`. Deploy Docs does not wait for the PyPI upload ([Releasing](#releasing)): if
+the publish workflow fails, the site documents a version PyPI does not have until the release
+is fixed.
 
 ## Building
 
@@ -965,48 +981,64 @@ To release version `X.Y.Z`:
    months after 4.0.0's release date. On 4.0.0, also put that date in the text above the
    table. Merge it.
 2. Publish a GitHub release whose tag is `vX.Y.Z`, on that merge commit. Keep the `v`: the
-   `github-pages` environment accepts the API reference site's deploy from `v*` tags and
-   `main` only (see [The API reference site](#the-api-reference-site)).
+   `github-pages` environment accepts the API reference site's deploy only from `main` and
+   from `v` tags of 4.x and later (see [The API reference site](#the-api-reference-site)).
 
-These steps release from `main`. A 3.x security release after 4.0.0 needs a release process
-from a maintenance branch first, which does not exist yet (PER-20797): the publish workflow
-refuses a release whose tagged commit is not on `main`, and Deploy Docs deploys the site for
-every release that is not a prerelease, so a 3.x release would replace the 4.x API reference
-site.
+These steps release 4.x and later from `main`. 3.x is released from `release/3.x` instead
+(see [Releasing a 3.x security fix](#releasing-a-3x-security-fix)).
+
+The publish workflow fails a release while `SECURITY.md` still says `YYYY-MM-DD` (step 1).
+`MIGRATION.md` tells users to download `permit-python-4-migration.skill` from the 4.0.0
+release, so before you publish 4.0.0, build it from the merge commit of step 1 and attach it
+to the GitHub release. Attach a new one to a later release that changes the skill:
+
+```sh
+cd skills
+zip -r ../permit-python-4-migration.skill permit-python-4-migration -x '*/__pycache__/*'
+```
 
 Publishing a GitHub release runs `.github/workflows/python-sdk-publish.yml`. It runs on
 `published` only, so saving a draft publishes nothing. The release tag must be `vX.Y.Z`,
-optionally with a PEP 440 suffix such as `rc1` or `.post1`. Any other tag fails the build,
-including `X.Y.Z` without the `v`, which the `pypi` environment would refuse to deploy
-after the build, and the hyphenated `X.Y.Z-rc.N` form older releases used. Its
-`X.Y.Z` must equal the `X.Y.Z` that `[project].version` in `pyproject.toml` begins with at
-the tagged commit (`.github/scripts/check_release_version.py`), so a tag on a commit that
-does not declare that version, such as one on `main` before the version-bump pull request
-merged, fails before anything is built. The check does not tie the tag to the merge commit:
+optionally followed by `aN`, `bN` or `rcN`, then `.postN`, then `.devN`, with no leading zero
+in any number: a version as PEP 440 normalizes it, such as `v4.0.0rc1` or `v4.0.0.post1`.
+Any other tag fails the release before the build, including `X.Y.Z` without the `v`, which
+the `pypi` environment would refuse to deploy after the build, the hyphenated `X.Y.Z-rc.N`
+form older releases used, and `vX.Y.Z.N`, which would publish a final release the commit
+does not declare. Its `X.Y.Z` must equal the `X.Y.Z` that
+`[project].version` in `pyproject.toml` begins with at the tagged commit
+(`.github/scripts/check_release_version.py`), so a tag on a commit that does not declare that
+version, such as one on `main` before the version-bump pull request merged, fails before
+anything is built. The check does not tie the tag to the merge commit:
 a tag on a later commit that still declares the version passes it, so tag the commit that
 step 2 above names. The tag then sets the published version, suffix included: the build
 writes it into `[project].version`. PyPI accepts each version once, so a version published
 from the wrong commit could not be replaced.
 
 A published GitHub release is immutable, and its tag cannot be moved. So when a release
-fails a check that runs before the build (**Tagged commit is on main**, or the tag check
-of **Build distribution**), fixing it takes a new release with a new tag on the right
-commit: the next patch version, or the same version with a `.post1` suffix. A release
-whose later job failed, such as a flaky test or an upload PyPI refused, can re-run that job
-on the same tag.
+fails a check that runs before the build because of its tag or its commit (**Tagged commit is
+on its release branch**, or the tag check of **Build distribution**), fixing it takes a new
+release with a new tag on the right commit: the next patch version, or the same version with
+a `.post1` suffix. A 3.x release that failed the branch check only for being Latest, a
+release whose branch check did not run because a git or gh command failed, such as for a
+GitHub outage or a token error (**Release branch check did not run**), and a release whose
+later job failed, such as a flaky test or an upload PyPI refused, can re-run that job on the
+same tag.
 
 Publish one release at a time. A second release waits for the first to finish rather than
 cancelling it, but GitHub keeps only one waiting run: a third release cancels the waiting
 one, which must then be re-run. Two checks run first, and the build starts only if both
 pass:
 
-- **Tagged commit is on main** fails unless the tagged commit is on `main`
-  (`git merge-base --is-ancestor`). A release runs the workflow as it is at the tagged
-  commit, so the job fails a release from a commit that is not on `main` only when that
+- **Tagged commit is on its release branch** fails unless the tagged commit is on the
+  branch the tag's major version is released from: `main` for 4.x and later, `release/3.x`
+  for 3.x (`.github/scripts/check_release_branch.py`, `git merge-base --is-ancestor`). It
+  fails a tag of any other major, and a 3.x release while `release/3.x` does not exist or
+  while the release is marked Latest. A release runs the workflow as it is at the tagged
+  commit, so the job fails a release from a commit that is not on its branch only when that
   commit's workflow has the job, as an older branch's may not. Releases from other commits
   are stopped by the `pypi` environment's rules and the release-tag ruleset (below).
 - **Tests** runs every job of `.github/workflows/test.yml` on the tagged commit, through
-  `workflow_call`, as `CI` runs them on a pull request: the `pytest` jobs with their e2e
+  `workflow_call`, as `CI` runs them on a pull request: the `pytest` job with its e2e
   tests, the offline tests on every supported Python, the secret scan, the CI script tests
   and the rest. It takes about ten minutes, and its e2e jobs create and delete scratch
   environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
@@ -1055,3 +1087,82 @@ publishing, delete that secret and revoke the token on pypi.org: nothing reads i
 
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
 **Tests** are `test.yml`'s, with their own caches and timeouts.
+
+### Releasing a 3.x security fix
+
+From 4.0.0, `main` is 4.x. 3.x gets security fixes, and only those, for 12 months after
+4.0.0's release date, the date `SECURITY.md` gives. A security fix includes a runtime floor
+raised past an advisory rated HIGH or above. They are released from `release/3.x`, a branch
+cut from the `v3.2.0` tag, which the same rules as `main` protect: pull requests only, the `CI`
+check and a code owner's review, no force push and no deletion.
+
+1. Fix it on `main` first, in a pull request, as any change, and merge it. Fix it on
+   `release/3.x` alone only when `main` does not have the problem.
+2. Pick the fix into a branch from `release/3.x`, and open a pull request into
+   `release/3.x`:
+
+   ```sh
+   git fetch origin release/3.x
+   git switch -c fix/3x-<what> origin/release/3.x
+   git cherry-pick -x <the merge commit on main>
+   ```
+
+   Resolve what does not apply, and keep the change to the fix itself: no feature, no
+   refactor, no dependency update beyond the floors the advisory needs. Its `CI` runs
+   `release/3.x`'s own `test.yml`.
+3. In that pull request or one after it, run `uv version --no-sync 3.Y.Z` with the next
+   patch version, and merge it.
+4. Publish the release on that merge commit, and do not mark it Latest. With the GitHub CLI:
+
+   ```sh
+   gh release create v3.Y.Z --target <the merge commit on release/3.x> --latest=false \
+     --title v3.Y.Z --notes-file <notes>
+   ```
+
+   On the web, choose the commit as the target and clear **Set as the latest release**.
+   GitHub marks a new release Latest unless told not to, and Latest belongs to the newest
+   release from `main`.
+
+The release runs `release/3.x`'s copy of `python-sdk-publish.yml`, with the checks and jobs
+described above. **Tagged commit is on its release branch** fails it when the tagged commit is
+not on `release/3.x`, and when the release is marked Latest; for the latter, mark the newest
+release from `main` Latest (`gh release edit <its tag> --latest`) and re-run the failed jobs.
+`release/3.x`'s Deploy Docs builds and deploys nothing for a `v3.*` tag, so the API reference
+site stays on 4.x.
+
+`release/3.x` gets no Dependabot security updates: GitHub opens those against the default
+branch only. Every Monday, `security.yml` on `main` starts `release/3.x`'s own copy of the
+workflow, which audits that branch's dependency trees and scans its history, and posts the
+result to Slack under the branch's name. If `release/3.x` does not exist, the job that starts
+it fails, and `main`'s message says that `release/3.x` was not scanned. Two Dependabot entries
+with `target-branch: release/3.x` keep that branch's dependency-group pins (dev and docs) and
+its action pins current, in one pull request per ecosystem a week, minor and patch updates
+only. They leave the runtime dependencies alone: raise a runtime floor on `release/3.x` by
+hand, for an advisory only.
+
+`.github/scripts/check_release_branch.py` says which branch releases which major version
+(`MAIN_MAJOR` and `MAINTENANCE_BRANCHES`). Deploy Docs runs it with `--docs`, so it skips the
+tags of each maintenance branch from the same list.
+
+When the 12 months end, stop releasing 3.x, and keep `release/3.x` as the record of what 3.x
+shipped. In one pull request into `main`:
+
+- In `.github/workflows/security.yml`, delete the `release-3x` job, `release-3x` from the
+  `needs` of the `notify` job, and, in its **Render Slack message** step, the
+  `RELEASE_3X_RESULT` line and the `if` that posts the `release/3.x scan` line.
+- In `.github/dependabot.yml`, delete the two entries with `target-branch: "release/3.x"`
+  and the comment above them.
+- In `.github/scripts/check_release_branch.py`, delete the 3 from `MAINTENANCE_BRANCHES`,
+  which leaves it empty. The branch check then fails a 3.x tag, and Deploy Docs fails a run
+  on one rather than skipping it. The Latest check and the `--docs` skip stay, unused until
+  another major gets a maintenance branch.
+- In `.github/scripts`, delete the tests and parameters marked `release_3x`
+  (`rg -n release_3x .github/scripts`), the rest of the "weekly scan of release/3.x"
+  section of `test_check_release_branch.py`, the `release_3x` marker in `pytest.ini`, and
+  `release-3x` from the `notify` `needs` that `test_secret_scans.py` expects.
+- Update what `SECURITY.md` (the 3.x row and the text above the table), `README.md`
+  ("3.x support") and this file say about 3.x releases, and the comments and docstrings
+  that `rg -n 'release/3\.x|release-3x|release_3x' .github` still finds.
+
+The CI script tests (see [The CI scripts' tests](#the-ci-scripts-tests)) and
+`uv run prek run --all-files` then pass.

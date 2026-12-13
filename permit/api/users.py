@@ -1,19 +1,21 @@
-from typing import TYPE_CHECKING, Any, Union, cast
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 import builtins
+from typing import TYPE_CHECKING, Annotated, Any, Union, cast
+
+# The errors of a TypeAdapter hold the values it refused, which _converted_by_pydantic_1
+# reads. The error _refuse_a_dict_pydantic_1_converted raises reaches the caller through
+# validated_call, which leaves them out.
+from pydantic import (
+    AfterValidator,
+    Field,
+    TypeAdapter,  # noqa: TID251
+    ValidationError,
+)
+from pydantic_core import ErrorDetails
 
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.encoders import jsonable_encoder
+from permit.api.model_base import validated_call
 from permit.api.models import (
     PaginatedResultUserRead,
     RoleAssignmentCreate,
@@ -32,15 +34,65 @@ from permit.api.models import (
 from permit.utils.model_input import ModelInput, ModelListInput
 from permit.utils.path_segments import path_segment
 
-# sync() sends a dict that is not a valid UserCreate as it is, so the annotation
-# validate_arguments reads keeps the bare `dict` it always had: `Dict[str, Any]`
-# would copy that dict and coerce its keys. Type checkers get `Dict[str, Any]`,
-# since pyright's strict mode reports a bare `dict` parameter as partially unknown.
+_USER_CREATE = TypeAdapter(UserCreate)
+
+
+def _converted_by_pydantic_1(error: ErrorDetails) -> bool:
+    """Whether pydantic 1 converted the value ``error`` refuses.
+
+    It turned a bool into a string, and pairs, such as a list of them or a model of another
+    class, into a dict or a model.
+    """
+    if error["type"] == "string_type":
+        return isinstance(error["input"], bool)
+    if error["type"] in {"dict_type", "model_type"}:
+        try:
+            dict(error["input"])
+        except (TypeError, ValueError):
+            return False
+        return True
+    return False
+
+
+def _refuse_a_dict_pydantic_1_converted(
+    user: UserCreate | dict[str, Any],
+) -> UserCreate | dict[str, Any]:
+    """Raise for a dict that is not a valid UserCreate only for values pydantic 1 converted.
+
+    permit 3 sent such a dict as the UserCreate pydantic 1 made of it, so sending it as it
+    is would send another body.
+
+    Raises:
+        pydantic.ValidationError: UserCreate's errors for the dict.
+    """
+    if not isinstance(user, dict):
+        return user
+    try:
+        _USER_CREATE.validate_python(user)
+    except ValidationError as error:
+        if all(_converted_by_pydantic_1(line) for line in error.errors()):
+            raise
+    return user
+
+
+# sync() sends a dict as the UserCreate it validates into, numbers in string fields
+# included, as permit 3 did. `union_mode="left_to_right"` tries UserCreate first, as
+# pydantic 1 did: pydantic 2's default union mode keeps a dict that would need such a
+# conversion as the dict it was, so `{"key": 123}` would be refused for its int key.
+# A dict that is not a valid UserCreate is sent as it is, as permit 3 did, but for one whose
+# only invalid values are of the kinds pydantic 1 converted and pydantic 2 refuses: permit 3
+# sent that one converted, so sync() raises (`_refuse_a_dict_pydantic_1_converted`).
+# The annotation keeps the bare `dict` it always had: `Dict[str, Any]` would copy that dict
+# and coerce its keys. Type checkers get `Dict[str, Any]`, since pyright's strict mode
+# reports a bare `dict` parameter as partially unknown.
 if TYPE_CHECKING:
     _UserSyncInput = UserCreate | dict[str, Any]
 else:
-    # validate_arguments reads this annotation, so it stays exactly as it was.
-    _UserSyncInput = Union[UserCreate, dict]  # noqa: UP007
+    _UserSyncInput = Annotated[
+        Union[UserCreate, dict],  # noqa: UP007 - the runtime annotation stays a typing.Union
+        Field(union_mode="left_to_right"),
+        AfterValidator(_refuse_a_dict_pydantic_1_converted),
+    ]
 
 
 class UsersApi(BasePermitApi):
@@ -70,7 +122,7 @@ class UsersApi(BasePermitApi):
             f"/v2/facts/{self.config.api_context.project}/{self.config.api_context.environment}/bulk/users"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> PaginatedResultUserRead:
         """Retrieves a list of users.
 
@@ -101,7 +153,7 @@ class UsersApi(BasePermitApi):
     async def _get(self, user: str) -> UserRead:
         return await self.__users.get(f"/{user}", model=UserRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, user_key: str) -> UserRead:
         """Retrieves a user by its key.
 
@@ -127,7 +179,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(user)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, user_key: str) -> UserRead:
         """Retrieves a user by its key.
 
@@ -155,7 +207,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(user)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, user_id: str) -> UserRead:
         """Retrieves a user by its ID.
 
@@ -183,7 +235,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(user)
 
-    @validate_arguments
+    @validated_call
     async def create(self, user_data: ModelInput[UserCreate]) -> UserRead:
         """Creates a new user.
 
@@ -206,7 +258,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.post("", model=UserRead, json=user_data)
 
-    @validate_arguments
+    @validated_call
     async def update(self, user_key: str, user_data: ModelInput[UserUpdate]) -> UserRead:
         """Updates a user.
 
@@ -233,7 +285,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.patch(f"/{user}", model=UserRead, json=user_data)
 
-    @validate_arguments
+    @validated_call
     async def sync(self, user: _UserSyncInput) -> UserRead:
         """Synchronizes user data by creating or updating a user.
 
@@ -242,12 +294,19 @@ class UsersApi(BasePermitApi):
         this method raises as a ``PermitApiError`` that says so.
 
         Args:
-            user: The data of the user to be synchronized.
+            user: The data of the user to be synchronized: a UserCreate, or a dict. A dict that
+                is a valid UserCreate is sent as that UserCreate. Another dict is sent as it
+                is, but for the ones ``pydantic.ValidationError`` names below.
 
         Returns:
             the result of the user creation or update operation.
 
         Raises:
+            pydantic.ValidationError: If ``user`` is neither a UserCreate nor a dict, or is a
+                dict whose only invalid values are bools where strings go, or pairs where a
+                dict or a model goes, which permit 3 converted. Nothing is sent then.
+            KeyError: If ``user`` is a dict without a ``key``, or with a ``key`` of None.
+                Nothing is sent then.
             PermitApiError: If the API returns an error HTTP status code.
             PermitContextError: If the configured ApiContext does not match the required endpoint
                 context.
@@ -267,7 +326,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.put(f"/{key}", model=UserRead, json=user)
 
-    @validate_arguments
+    @validated_call
     async def delete(self, user_key: str) -> None:
         """Deletes a user.
 
@@ -290,7 +349,7 @@ class UsersApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.delete(f"/{user}")
 
-    @validate_arguments
+    @validated_call
     async def bulk_create(self, users: ModelListInput[UserCreate]) -> UserCreateBulkOperationResult:
         """Creates users in bulk.
 
@@ -311,7 +370,7 @@ class UsersApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         users = cast("list[UserCreate]", users)
         return await self.__bulk_operations.post(
             "",
@@ -319,7 +378,7 @@ class UsersApi(BasePermitApi):
             json=UserCreateBulkOperation(operations=users),
         )
 
-    @validate_arguments
+    @validated_call
     async def bulk_replace(
         self, users: ModelListInput[UserCreate]
     ) -> UserReplaceBulkOperationResult:
@@ -345,7 +404,7 @@ class UsersApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         users = cast("list[UserCreate]", users)
         return await self.__bulk_operations.put(
             "",
@@ -353,7 +412,7 @@ class UsersApi(BasePermitApi):
             json=UserReplaceBulkOperation(operations=users),
         )
 
-    @validate_arguments
+    @validated_call
     async def bulk_delete(self, users: builtins.list[str]) -> UserDeleteBulkOperationResult:
         """Deletes users in bulk.
 
@@ -381,7 +440,7 @@ class UsersApi(BasePermitApi):
             json=UserDeleteBulkOperation(idents=users),
         )
 
-    @validate_arguments
+    @validated_call
     async def assign_role(self, assignment: ModelInput[RoleAssignmentCreate]) -> RoleAssignmentRead:
         """Assigns a role to a user in the scope of a given tenant.
 
@@ -402,7 +461,7 @@ class UsersApi(BasePermitApi):
             ValueError: If ``assignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``, ``?``,
                 ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
-        # validate_arguments has already turned a dict argument into the model.
+        # validate_call has already turned a dict argument into the model.
         assignment = cast("RoleAssignmentCreate", assignment)
         user = path_segment(assignment.user, name="assignment.user")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
@@ -410,10 +469,10 @@ class UsersApi(BasePermitApi):
         return await self.__users.post(
             f"/{user}/roles",
             model=RoleAssignmentRead,
-            json=assignment.copy(exclude={"user"}),
+            json=jsonable_encoder(assignment, exclude={"user"}, exclude_unset=True),
         )
 
-    @validate_arguments
+    @validated_call
     async def unassign_role(self, unassignment: ModelInput[RoleAssignmentRemove]) -> None:
         """Unassigns a role from a user in the scope of a given tenant.
 
@@ -431,17 +490,17 @@ class UsersApi(BasePermitApi):
             ValueError: If ``unassignment.user`` is empty, ``"."`` or ``".."``, or has a ``/``,
                 ``?``, ``#``, ``%``, backslash or control character. Nothing is sent then.
         """
-        # validate_arguments has already turned a dict argument into the model.
+        # validate_call has already turned a dict argument into the model.
         unassignment = cast("RoleAssignmentRemove", unassignment)
         user = path_segment(unassignment.user, name="unassignment.user")
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__users.delete(
             f"/{user}/roles",
-            json=unassignment.copy(exclude={"user"}),
+            json=jsonable_encoder(unassignment, exclude={"user"}, exclude_unset=True),
         )
 
-    @validate_arguments
+    @validated_call
     async def get_assigned_roles(
         self,
         user: str,

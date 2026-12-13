@@ -36,7 +36,7 @@ theme:
 nav:
   - Home: index.md
   - Async or blocking client: clients.md
-  - Upgrading to 3.0: migration.md
+  - Upgrading: migration.md
   - Reference:
       - reference/index.md
       - Async client: reference/permit.md
@@ -67,7 +67,6 @@ nav:
           - User attributes: reference/api/user-attributes.md
           - User invites: reference/api/user-invites.md
           - Users: reference/api/users.md
-          - Deprecated methods: reference/api/deprecated.md
       - PDP API (permit.pdp_api): reference/pdp-api.md
       - Elements (permit.elements): reference/elements.md
       - Models: reference/models.md
@@ -106,7 +105,7 @@ plugins:
         Guides:
           - index.md: The README, from installation and connections to logging and deprecations
           - clients.md: How the async client and the blocking client differ, and which to choose
-          - migration.md: What changed in 3.0.0, and what to change when upgrading from 2.x
+          - migration.md: What changed in 4.0.0 and 3.0.0, and how to upgrade from 3.x or 2.x
         # In the order of nav; a pattern lists its pages in path order. The last one adds any
         # other page under reference/. A page that matches twice is listed once.
         Reference:
@@ -130,8 +129,8 @@ plugins:
             docstring_style: google
             extensions:
               - scripts/docs_griffe_extension.py
-            # Private names, and the `class Config:` block of each pydantic model.
-            filters: ["!^_", "!^Config$"]
+            # Private names, and the `model_config` setting of each pydantic model.
+            filters: ["!^_", "!^model_config$"]
             heading_level: 2
             members_order: source
             merge_init_into_class: true

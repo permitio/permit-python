@@ -15,21 +15,17 @@ needed. Timeouts are tested with every other request in
 ``tests/test_request_timeouts_offline.py``.
 """
 
-import asyncio
-import inspect
-from operator import attrgetter
 from typing import Any
 
 import pytest
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 from pytest_httpserver import HTTPServer
 
-from permit import Permit, TenantDetails
+from permit import TenantDetails
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Enforcer
 from permit.exceptions import PermitConnectionError
-from permit.sync import Permit as SyncPermit
-from tests.utils import JSON_HEADERS, Call, call, sent, sent_headers
+from tests.utils import JSON_HEADERS, Call, call, invoke_permit, sent, sent_headers
 
 FLAVOURS = ["async", "sync"]
 ALL_TENANTS = "/allowed/all-tenants"
@@ -42,21 +38,6 @@ ATTRIBUTES = {"department": "eng", "level": 3}
 # The tenant the default multi_tenancy settings give a resource without one. A resource given
 # as a type alone is sent with a null key, as check() sends it.
 DEFAULT_TENANT = {"tenant": "default", "context": {"tenant": "default"}}
-
-
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on a new async or blocking client, then close it."""
-    if flavour == "async":
-
-        async def run() -> object:
-            async with Permit(config) as permit:
-                return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-
-        return asyncio.run(run())
-    with SyncPermit(config) as permit:
-        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
 
 
 def entry(key: str, *, allow: object = True, **tenant: object) -> dict[str, Any]:
@@ -79,7 +60,7 @@ def raise_from(
 ) -> PermitConnectionError:
     """Call ``target``, which must raise PermitConnectionError after exactly one request."""
     with pytest.raises(PermitConnectionError) as raised:
-        invoke(config, flavour, target)
+        invoke_permit(config, flavour, target)
 
     assert len(httpserver.log) == 1
     return raised.value
@@ -178,7 +159,7 @@ def test_check_all_tenants_posts_the_user_action_resource_and_context_to_the_pdp
 ) -> None:
     httpserver.expect_request(ALL_TENANTS, method="POST").respond_with_json(answer())
 
-    invoke(config, flavour, target)
+    invoke_permit(config, flavour, target)
 
     assert [sent(request) for request, _ in httpserver.log] == [
         {"method": "POST", "path": ALL_TENANTS, "query": [], "body": body}
@@ -193,8 +174,8 @@ def test_check_all_tenants_sends_the_query_check_sends_for_the_same_arguments(
     httpserver.expect_request(ALL_TENANTS, method="POST").respond_with_json(answer())
     httpserver.expect_request(CHECK, method="POST").respond_with_json({"allow": True})
 
-    invoke(config, "async", target)
-    invoke(config, "async", call("check", *target.args, **target.kwargs))
+    invoke_permit(config, "async", target)
+    invoke_permit(config, "async", call("check", *target.args, **target.kwargs))
 
     [(all_tenants, _), (check, _)] = httpserver.log
     assert (all_tenants.path, check.path) == (ALL_TENANTS, CHECK)
@@ -224,7 +205,7 @@ def test_check_all_tenants_rejects_a_user_without_a_key_before_sending(
     httpserver: HTTPServer, config: PermitConfig, user: dict[str, Any], flavour: str
 ) -> None:
     with pytest.raises(ValidationError):
-        invoke(config, flavour, call("check_all_tenants", user, "read", "document"))
+        invoke_permit(config, flavour, call("check_all_tenants", user, "read", "document"))
 
     assert httpserver.log == []
 
@@ -244,7 +225,7 @@ def test_check_all_tenants_returns_each_allowed_tenant_with_its_key_and_attribut
         )
     )
 
-    tenants = invoke(config, flavour, QUERY)
+    tenants = invoke_permit(config, flavour, QUERY)
 
     assert tenants == [
         TenantDetails(key="t2", attributes={"tier": "gold", "region": {"name": "eu"}}),
@@ -261,7 +242,7 @@ def test_check_all_tenants_returns_an_empty_list_when_the_user_is_allowed_in_no_
 ) -> None:
     httpserver.expect_request(ALL_TENANTS, method="POST").respond_with_json(answer())
 
-    assert invoke(config, flavour, QUERY) == []
+    assert invoke_permit(config, flavour, QUERY) == []
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
@@ -273,7 +254,7 @@ def test_check_all_tenants_leaves_out_a_tenant_the_pdp_answers_allow_false_for(
         answer(entry("t1", allow=False), entry("t2"), entry("t3", allow=False))
     )
 
-    assert invoke(config, flavour, QUERY) == [TenantDetails(key="t2", attributes={})]
+    assert invoke_permit(config, flavour, QUERY) == [TenantDetails(key="t2", attributes={})]
 
 
 # 200 answers the SDK cannot read, and what the error says is wrong with each.
@@ -460,6 +441,6 @@ def test_check_all_tenants_raises_a_connection_error_when_the_pdp_is_unreachable
     with pytest.raises(
         PermitConnectionError, match="cannot connect to the PDP container"
     ) as raised:
-        invoke(config, flavour, QUERY)
+        invoke_permit(config, flavour, QUERY)
 
     assert raised.value.original_error is not None

@@ -77,7 +77,6 @@ COMMENTER = "commenter"
 EDITOR = "editor"
 ADMIN = "admin"
 MEMBER = "member"
-WATCHER = "watcher"
 
 # Every key this module creates is derived from unique_key(). The whole e2e
 # suite runs against a single shared environment, so a fixed key ("Account",

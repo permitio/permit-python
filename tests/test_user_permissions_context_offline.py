@@ -9,8 +9,6 @@ request is served by a local ``pytest_httpserver``, so no API key or PDP is need
 """
 
 import asyncio
-import inspect
-from operator import attrgetter
 from typing import Any, NamedTuple
 
 import pytest
@@ -21,7 +19,7 @@ from permit import Permit
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Enforcer
 from permit.sync import Permit as SyncPermit
-from tests.utils import Call, call
+from tests.utils import Call, call, invoke_permit
 
 FLAVOURS = ["async", "sync"]
 USER_PERMISSIONS = "/user-permissions"
@@ -91,16 +89,6 @@ WITH_CONTEXT = {
 }
 
 
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on the async or the blocking client."""
-    permit = Permit(config) if flavour == "async" else SyncPermit(config)
-    result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    if flavour == "async":
-        return asyncio.run(result)
-    assert not inspect.isawaitable(result)
-    return result
-
-
 def sent_bodies(httpserver: HTTPServer) -> list[bytes]:
     return [request.get_data() for request, _ in httpserver.log]
 
@@ -120,7 +108,7 @@ def test_get_user_permissions_sends_exactly_this_body(
 ) -> None:
     httpserver.expect_request(USER_PERMISSIONS, method="POST").respond_with_json(PERMISSIONS)
 
-    result = invoke(config, flavour, case.call)
+    result = invoke_permit(config, flavour, case.call)
 
     assert sent_bodies(httpserver) == [case.body]
     assert [request.path for request, _ in httpserver.log] == [USER_PERMISSIONS]

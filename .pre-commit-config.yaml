@@ -80,6 +80,16 @@ repos:
         files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
         pass_filenames: false
         require_serial: true
+      # The run above excludes the 4.0 migration skill's scripts/scan.py, which mypy
+      # would map to the same module as the 3.x skill's (see [tool.mypy]). A file named
+      # on the command line is checked whatever `exclude` says.
+      - id: mypy-4-migration-scanner
+        name: mypy (permit-python-4-migration scanner)
+        entry: uv run --locked mypy skills/permit-python-4-migration/scripts/scan.py
+        language: system
+        files: (^skills/permit-python-4-migration/scripts/.*\.py|^pyproject\.toml|^uv\.lock)$
+        pass_filenames: false
+        require_serial: true
       # The second type checker, run alongside mypy with its default rules
       # (PER-19237). Like the mypy hook, it takes no file names, since ty checks the
       # [tool.ty.src] set in pyproject.toml as a whole, and it runs when a Python

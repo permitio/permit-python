@@ -13,7 +13,6 @@ import json
 import os
 import pprint
 import re
-import socket
 import socketserver
 import subprocess
 import sys
@@ -35,7 +34,6 @@ from pytest_httpserver import HTTPServer
 from werkzeug import Request, Response
 from yarl import URL
 
-import permit.logger as permit_logger
 from permit import Permit, PermitConfig
 from permit.api.base import SimpleHttpClient
 from permit.config import LoggerConfig
@@ -52,7 +50,7 @@ from permit.utils.sdk_logger import (
     url_refusal,
     without_userinfo,
 )
-from tests.utils import chained_exceptions
+from tests.utils import chained_exceptions, closed_port
 
 SENTINEL = "permit_key_SENTINEL_9f8e7d6c5b4a39281706f5e4d3c2b1a0"
 # The key as given and as aiohttp lower-cases it in some of its error messages.
@@ -62,51 +60,10 @@ PROJECT_ID = "00000000-0000-4000-8000-00000000000b"
 ENV_ID = "00000000-0000-4000-8000-00000000000c"
 USERS = f"/v2/facts/{PROJECT_ID}/{ENV_ID}/users"
 WAIT_FOR_SYNC_WARNING = "Tried to wait for synced facts"
-# The start of the DeprecationWarning a client created with log.log_as_json issues (PER-16688,
-# tests/test_fix_log_as_json_deprecation.py).
-LOG_AS_JSON_DEPRECATED = r"^log\.log_as_json \(json\) is deprecated"
 
 
-def _probe() -> None:
-    logger.log("TRACE", "permit logging probe")
-
-
-def _permit_records_enabled() -> bool:
-    """Whether loguru lets the records of the permit package through right now.
-
-    loguru has no getter for this, so log a TRACE record from a function whose module name
-    is in the package, and see whether a sink receives it.
-    """
-    received: list[str] = []
-    probe_module = "permit._logging_probe"
-    sink_id = logger.add(
-        received.append, level="TRACE", filter=lambda record: record["name"] == probe_module
-    )
-    try:
-        types.FunctionType(_probe.__code__, {"__name__": probe_module, "logger": logger})()
-    finally:
-        logger.remove(sink_id)
-    return bool(received)
-
-
-@pytest.fixture(autouse=True)
-def isolated_logging(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Start as a fresh process does, and put the SdkLogger and loguru's switches back after.
-
-    Restoring loguru's switch for "permit" also drops any switch a test set for a module of
-    the package.
-    """
-    monkeypatch.setattr(permit_logger, "_warned_levels", set())
-    was_enabled = _permit_records_enabled()
-    saved = vars(sdk_logger).copy()
-    vars(sdk_logger).update(vars(SdkLogger()))
-    logger.enable("permit")
-    yield
-    vars(sdk_logger).update(saved)
-    if was_enabled:
-        logger.enable("permit")
-    else:
-        logger.disable("permit")
+# Each test starts as a fresh process does, with the SDK's log settings put back after.
+pytestmark = pytest.mark.usefixtures("isolated_logging")
 
 
 @dataclass
@@ -247,50 +204,16 @@ def assert_api_key_not_logged(
     assert app_sinks.stderr().count(" | permit.") == len(app_sinks.sdk_records())
 
 
-LOG_LEVELS = [
-    pytest.param({"level": "debug"}, {"DEBUG", "WARNING", "ERROR"}, id="debug"),
-    pytest.param({"level": "info"}, {"WARNING", "ERROR"}, id="info"),
-    pytest.param({}, {"WARNING", "ERROR"}, id="unset"),
-]
-AS_JSON = [pytest.param(True, id="json"), pytest.param(False, id="text")]
-
-
-@pytest.mark.parametrize(("log", "expected_levels"), LOG_LEVELS)
-@pytest.mark.parametrize("as_json", AS_JSON)
-async def test_async_client_never_logs_the_api_key(
-    httpserver: HTTPServer,
-    app_sinks: AppSinks,
-    log: dict[str, str],
-    expected_levels: set[str],
-    *,
-    as_json: bool,
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
+async def test_a_client_never_logs_the_api_key(
+    httpserver: HTTPServer, app_sinks: AppSinks, client_class: type[Permit]
 ) -> None:
+    """Not even at debug, which logs every kind of record the SDK has."""
     serve(httpserver)
 
-    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
-        permit = Permit(make_config(httpserver, enable=True, json=as_json, **log))
-    await use_async_client(permit)
+    await use_client(client_class(make_config(httpserver, enable=True, level="debug")))
 
-    assert_api_key_not_logged(httpserver, app_sinks, expected_levels)
-
-
-@pytest.mark.parametrize(("log", "expected_levels"), LOG_LEVELS)
-@pytest.mark.parametrize("as_json", AS_JSON)
-def test_sync_client_never_logs_the_api_key(
-    httpserver: HTTPServer,
-    app_sinks: AppSinks,
-    log: dict[str, str],
-    expected_levels: set[str],
-    *,
-    as_json: bool,
-) -> None:
-    serve(httpserver)
-
-    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
-        permit = SyncPermit(make_config(httpserver, enable=True, json=as_json, **log))
-    use_sync_client(permit)
-
-    assert_api_key_not_logged(httpserver, app_sinks, expected_levels)
+    assert_api_key_not_logged(httpserver, app_sinks, {"DEBUG", "WARNING", "ERROR"})
 
 
 def echo_the_key(request: Request) -> Response:
@@ -597,22 +520,6 @@ def test_records_name_the_sdk_module_that_logged_them(
     assert "| permit.permit:wait_for_sync:" in app_sinks.stderr()
 
 
-@pytest.mark.parametrize("as_json", AS_JSON)
-def test_log_as_json_leaves_the_format_to_the_application_sinks(
-    httpserver: HTTPServer, app_sinks: AppSinks, *, as_json: bool
-) -> None:
-    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
-        permit = SyncPermit(make_config(httpserver, enable=True, json=as_json))
-    with permit.wait_for_sync():
-        pass
-
-    # One text line in the stderr sink and one JSON line in the JSON sink: the SDK
-    # neither adds a JSON sink of its own nor changes the application's.
-    [line] = [line for line in app_sinks.stderr().splitlines() if WAIT_FOR_SYNC_WARNING in line]
-    assert "| WARNING  | permit.permit:wait_for_sync:" in line
-    assert len(app_sinks.wait_for_sync_warnings()) == 1
-
-
 DISABLED = [
     pytest.param({}, id="unset"),
     pytest.param({"enable": False}, id="false"),
@@ -621,24 +528,14 @@ DISABLED = [
 ]
 
 
+@pytest.mark.parametrize("client_class", CLIENT_CLASSES)
 @pytest.mark.parametrize("log", DISABLED)
-async def test_async_client_with_logging_disabled_logs_nothing(
-    httpserver: HTTPServer, app_sinks: AppSinks, log: dict[str, Any]
+async def test_a_client_with_logging_disabled_logs_nothing(
+    httpserver: HTTPServer, app_sinks: AppSinks, log: dict[str, Any], client_class: type[Permit]
 ) -> None:
     serve(httpserver)
 
-    await use_async_client(Permit(make_config(httpserver, **log)))
-
-    assert app_sinks.everything() == ""
-
-
-@pytest.mark.parametrize("log", DISABLED)
-def test_sync_client_with_logging_disabled_logs_nothing(
-    httpserver: HTTPServer, app_sinks: AppSinks, log: dict[str, Any]
-) -> None:
-    serve(httpserver)
-
-    use_sync_client(SyncPermit(make_config(httpserver, **log)))
+    await use_client(client_class(make_config(httpserver, **log)))
 
     assert app_sinks.everything() == ""
 
@@ -778,12 +675,11 @@ def _next_handler_id() -> int:
 def test_creating_many_clients_adds_no_sinks(httpserver: HTTPServer, app_sinks: AppSinks) -> None:
     first_free_id = _next_handler_id()
 
-    with pytest.deprecated_call(match=LOG_AS_JSON_DEPRECATED):
-        clients = [
-            client_class(make_config(httpserver, enable=True, json=True, label=f"client-{index}"))
-            for index in range(20)
-            for client_class in (Permit, SyncPermit)
-        ]
+    clients = [
+        client_class(make_config(httpserver, enable=True, label=f"client-{index}"))
+        for index in range(20)
+        for client_class in (Permit, SyncPermit)
+    ]
 
     assert _next_handler_id() == first_free_id + 1
     with clients[-1].wait_for_sync():
@@ -1356,7 +1252,7 @@ def test_repr_and_str_of_the_config_hide_a_url_that_requests_refuse(
         for secret in SECRETS:
             assert secret not in shown
     assert getattr(config, setting) == url
-    assert getattr(config.copy(), setting) == url
+    assert getattr(config.model_copy(), setting) == url
 
 
 def redirect_to_a_url_with_credentials(_: Request) -> Response:
@@ -1603,38 +1499,6 @@ def test_a_key_in_the_label_is_redacted(httpserver: HTTPServer, app_sinks: AppSi
     assert records
     for record in records:
         assert SENTINEL not in record["message"]
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        pytest.param(lambda auth: f"<html>rejected key {auth}</html>".encode(), id="html"),
-        pytest.param(lambda auth: f'{{"detail": "rejected key {auth}"'.encode(), id="truncated"),
-        pytest.param(lambda auth: b"\xff rejected key " + auth.encode(), id="not-utf-8"),
-    ],
-)
-async def test_an_error_body_labelled_json_that_is_not_json_raises_a_permit_api_error(
-    httpserver: HTTPServer, body: Callable[[str], bytes]
-) -> None:
-    serve(httpserver)
-
-    def handler(request: Request) -> Response:
-        return Response(
-            body(request.headers["Authorization"]),
-            status=502,
-            content_type="application/json; charset=utf-8",
-        )
-
-    httpserver.expect_request(f"{USERS}/user-6", method="GET").respond_with_handler(handler)
-    permit = Permit(make_config(httpserver))
-
-    with pytest.raises(PermitApiError) as caught:
-        await permit.api.users.get("user-6")
-
-    assert caught.value.status_code == 502
-    assert caught.value.details is not None
-    assert f"rejected key Bearer {REDACTED}" in caught.value.details["details"]
-    assert_holds_no_key(caught.value)
 
 
 def answer_with_the_key_in_the_content_type(request: Request) -> Response:
@@ -2243,13 +2107,6 @@ async def test_an_error_that_cannot_be_scrubbed_is_neither_attached_nor_the_caus
         for chained in chained_exceptions(caught.value)
     )
     assert SENTINEL not in "".join(traceback.format_exception(caught.value))
-
-
-def closed_port() -> int:
-    """A port on 127.0.0.1 nothing listens on: a connection to it is refused."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return cast("int", probe.getsockname()[1])
 
 
 class AppStringHeadersError(Exception):

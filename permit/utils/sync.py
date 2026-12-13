@@ -7,6 +7,8 @@ import inspect
 import os
 import sys
 import threading
+import time
+import traceback
 import warnings
 import weakref
 from collections.abc import Awaitable, Callable, Coroutine
@@ -16,6 +18,7 @@ from functools import wraps
 from types import FrameType, FunctionType
 from typing import (
     Any,
+    Generic,
     NamedTuple,
     TypeGuard,
     TypeVar,
@@ -24,7 +27,8 @@ from typing import (
 
 from typing_extensions import ParamSpec
 
-from permit.utils.sdk_logger import sdk_logger
+from permit.exceptions import PermitConnectionError
+from permit.utils.sdk_logger import Message, redact_url_userinfo, sdk_logger
 
 P = ParamSpec("P")
 T = TypeVar("T")
@@ -42,7 +46,7 @@ into the coroutine function such a wrapper consumes.
 
 
 class _CallSite(NamedTuple):
-    """The line that called a blocking method, as `warnings.warn` records a frame."""
+    """A line of code that a warning is attributed to, as `warnings.warn` records a frame."""
 
     filename: str
     lineno: int
@@ -57,8 +61,8 @@ class _CallSite(NamedTuple):
     def from_frame(cls, frame: FrameType | None) -> "_CallSite":
         """The line `frame` is running, or, with no frame, the place `warnings.warn` blames then.
 
-        There is no frame when C code calls the blocking method directly, as it does an
-        atexit hook or a function started with `_thread.start_new_thread`.
+        There is no frame when C code makes the call directly, as it does an atexit hook or a
+        function started with `_thread.start_new_thread`.
         """
         if frame is None:
             return cls("<sys>", 0, sys.__dict__)
@@ -118,28 +122,26 @@ def creation_site(instance: object) -> _CallSite:
         del here, frame
 
 
-_blocking_call_site: ContextVar[_CallSite | None] = ContextVar(
-    "permit_blocking_call_site", default=None
-)
-"""The line that made the blocking call whose coroutine runs in this context, otherwise None.
+_in_blocking_call: ContextVar[bool] = ContextVar("permit_in_blocking_call", default=False)
+"""True in the context of a coroutine that a blocking call runs.
 
-The coroutine runs under asyncio, whose frames stand between it and that line, so code in it
-reads this to attribute a warning to the caller.
+The converted methods that coroutine calls hand back their coroutines for it to await,
+rather than block.
 """
 
 
-def _run_in_new_event_loop(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
-    token = _blocking_call_site.set(call_site)
+def _run_in_new_event_loop(coroutine: Coroutine[Any, Any, T]) -> T:
+    token = _in_blocking_call.set(True)
     try:
         return asyncio.run(coroutine)
     finally:
-        _blocking_call_site.reset(token)
+        _in_blocking_call.reset(token)
 
 
-def _run_blocking(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
-    """Run `coroutine` to completion for the blocking call made at `call_site`.
+def _run_blocking(coroutine: Coroutine[Any, Any, T]) -> T:
+    """Run `coroutine` to completion for a blocking call, with `_in_blocking_call` set.
 
-    The coroutine sees `call_site` in `_blocking_call_site`, even when it runs in another thread.
+    It is set for the coroutine even when it runs in another thread.
     """
     try:
         asyncio.get_running_loop()
@@ -150,28 +152,26 @@ def _run_blocking(coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
     # Outside the `except` block, or every exception the coroutine raises would carry the
     # RuntimeError of this check as its context.
     if not in_running_loop:
-        return _run_in_new_event_loop(coroutine, call_site)
+        return _run_in_new_event_loop(coroutine)
 
     # This thread already drives a running event loop, which cannot be reused:
     # `loop.run_until_complete()` refuses to re-enter it and scheduling onto it
     # from here would deadlock, since we have to block until the result is in.
     # A dedicated thread with an event loop of its own is the only way out.
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="permit-sync") as executor:
-        return executor.submit(_run_in_new_event_loop, coroutine, call_site).result()
+        return executor.submit(_run_in_new_event_loop, coroutine).result()
 
 
 def run_coroutine_sync(coroutine: Coroutine[Any, Any, T]) -> T:
     """Run `coroutine` to completion and return its result.
 
     Args:
-        coroutine: The coroutine to run. A method marked with `deprecated` that it awaits
-            warns at the line that called this function.
+        coroutine: The coroutine to run.
 
     Returns:
         Whatever the coroutine returns.
     """
-    caller = sys._getframe(0).f_back  # noqa: SLF001 - the documented way to read a caller's frame
-    return _run_blocking(coroutine, _CallSite.from_frame(caller))
+    return _run_blocking(coroutine)
 
 
 _CALL_ON_LOOP_THREAD = (
@@ -183,6 +183,24 @@ _CLOSE_ON_LOOP_THREAD = (
     "permit.sync.Permit.close() was called on the client's own event loop thread ({thread}), "
     "which close() stops and joins. Call it from another thread."
 )
+
+_LOOP_FAILED = (
+    "The event loop of a Permit sync client failed on the error above, which ended its thread, "
+    "before this blocking call completed: the server may or may not have received the "
+    "request. The client can make no more calls: close it and create a new client."
+)
+
+_LOOP_STOPPED = (
+    "The event loop of this Permit sync client stopped because of the error above, so the "
+    "client can make no more calls. Close it and create a new client."
+)
+
+_CLOSE_CHECK_INTERVAL = 0.1
+"""How often, in seconds, a call or close() waiting for another thread's close() checks its thread.
+
+That close() wakes them as it ends, unless an interrupt, such as KeyboardInterrupt, cuts it
+short first: then the thread having stopped tells them it is done.
+"""
 
 _BACKGROUND_LOOP_ATTRIBUTE = "_permit_background_loop"
 """The attribute through which an object of a `SyncClass` class reaches its client's loop.
@@ -196,20 +214,174 @@ background loop.
 class _Raised(NamedTuple):
     """The exception a blocking call's coroutine raised, carried to the caller as a result.
 
-    `asyncio.run_coroutine_threadsafe` copies an exception into the caller's future through
-    asyncio's own conversion, which on Python 3.11 and 3.12 replaces a `TimeoutError` with a
-    new one that has neither its traceback nor its cause. As a result it is not converted, so
-    the caller raises the exception the coroutine raised.
+    The caller raises it once it has dropped its own references to it, outside any `except`
+    block: the exception's traceback then holds no reference cycle, and it gets no other
+    exception as its context.
     """
 
-    error: Exception
+    error: BaseException
+
+
+class _Call(Generic[T]):
+    """A coroutine for the loop's thread, and its future: a blocking call, or a close()'s work.
+
+    The coroutine belongs to whichever thread claims it first. The loop's thread claims it to
+    start it. The calling thread claims it when it gives up on the call, which a
+    KeyboardInterrupt can make it do at any point, even while it queues the call. So the
+    calling thread closes the coroutine only when the loop has not started it and never will;
+    otherwise it cancels the coroutine's task, and the coroutine gets a CancelledError on the
+    loop's thread, where it runs.
+    """
+
+    def __init__(self, coroutine: Coroutine[Any, Any, T]) -> None:
+        self.coroutine = coroutine
+        self.future: concurrent.futures.Future[T | _Raised] = concurrent.futures.Future()
+        self._claimed = threading.Lock()
+        # What stopped the loop with the call in flight, if that is why it was cancelled. Read
+        # and written on the loop's thread only.
+        self.stopped_by: SystemExit | KeyboardInterrupt | None = None
+
+    def claim(self) -> bool:
+        """Claim the coroutine; True for the first thread that asks, False for the other."""
+        return self._claimed.acquire(blocking=False)
+
+    def follow(self, task: "asyncio.Task[T | _Raised]") -> None:
+        """Link the future to `task`, which runs the coroutine. Called on the loop's thread.
+
+        The task's outcome becomes the future's, as it is. Cancelling the future cancels the
+        task, on the loop's thread.
+        """
+        loop = task.get_loop()
+
+        def cancel_task(future: concurrent.futures.Future[T | _Raised]) -> None:
+            if future.cancelled():
+                loop.call_soon_threadsafe(task.cancel)
+
+        task.add_done_callback(self._finish)
+        self.future.add_done_callback(cancel_task)
+
+    def _finish(self, task: "asyncio.Task[T | _Raised]") -> None:
+        if task.cancelled():
+            if self.stopped_by is None:
+                self.future.cancel()
+            elif self.future.set_running_or_notify_cancel():
+                self.future.set_result(_Raised(_exit_for_caller(self.stopped_by)))
+        elif self.future.set_running_or_notify_cancel():
+            error = task.exception()
+            if error is None:
+                self.future.set_result(task.result())
+            else:
+                self.future.set_exception(error)
+
+    def give_up(self) -> None:
+        """Stop the call, for a caller that no longer waits for it; a no-op once it is done."""
+        if self.claim():
+            self.coroutine.close()
+        else:
+            self.future.cancel()
+
+
+_EXIT_LOG_INTERVAL = 1.0
+"""The least time, in seconds, between two log lines about the exits that stop a loop.
+
+An exit is a SystemExit or KeyboardInterrupt from a task or callback on the event loop of a
+sync client, which stops the loop.
+"""
+
+_FAST_RESTARTS = 10
+"""How many exits in a row, with no blocking call completing in between, a loop restarts at once.
+
+After that, it waits `_RESTART_DELAY` seconds before each restart, so that a task or callback
+that keeps raising does not keep a CPU busy.
+"""
+
+_RESTART_DELAY = 1.0
+"""How long, in seconds, a loop waits before a restart once `_FAST_RESTARTS` is reached."""
+
+
+class _ExitLog:
+    """Logs the exits that stop a loop without flooding the log.
+
+    An exit that comes after `_EXIT_LOG_INTERVAL` seconds without one is logged in full, with
+    its traceback. The ones that follow it are counted, and the count logged once per interval
+    at most. Used on the loop's thread only. It never raises: what logging raises goes to
+    stderr.
+    """
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self._counted = 0
+        # Set while a line logged less than an interval ago keeps the next exits to a count.
+        self._interval: asyncio.TimerHandle | None = None
+
+    def add(self, error: SystemExit | KeyboardInterrupt, *, calls: int, stopping: bool) -> None:
+        """Log `error`, or count it if an interval that started with a line is not over.
+
+        Args:
+            error: What a task or callback on the loop raised.
+            calls: How many blocking calls were in flight; each raises the exit too.
+            stopping: Whether the loop was asked to stop, so that it does not restart.
+        """
+        if self._interval is not None:
+            self._counted += 1
+            return
+        self._log(lambda: _exit_message(error, calls=calls, stopping=stopping))
+        self._interval = self._loop.call_later(_EXIT_LOG_INTERVAL, self._end_interval)
+
+    def _end_interval(self) -> None:
+        self._interval = None
+        if self._counted:
+            self._log_count()
+            self._interval = self._loop.call_later(_EXIT_LOG_INTERVAL, self._end_interval)
+
+    def close(self) -> None:
+        """Log the count of the exits not logged yet, as the loop stops for good."""
+        if self._interval is not None:
+            self._interval.cancel()
+            self._interval = None
+        if self._counted:
+            self._log_count()
+
+    def _log_count(self) -> None:
+        counted, self._counted = self._counted, 0
+        times = "once more" if counted == 1 else f"{counted} more times"
+        self._log(
+            "A task or callback left running on the event loop of a Permit sync client raised "
+            f"SystemExit or KeyboardInterrupt {times} since the last message about it."
+        )
+
+    @staticmethod
+    def _log(message: Message) -> None:
+        """Log `message` at ERROR; if logging raises, write what it raised to stderr instead.
+
+        A sink that calls sys.exit() on an ERROR record raises, for one. Raised here, on the
+        loop's thread and outside any call, it would end the thread, and the calls in flight
+        would wait forever. loguru writes the errors of a sink to stderr itself, but not
+        SystemExit or KeyboardInterrupt, nor what a sink added with catch=False raises.
+        """
+        try:
+            sdk_logger.error(message)
+        except BaseException as failure:  # noqa: BLE001 - written to stderr below
+            if sys.stderr:
+                report = "".join(traceback.format_exception(failure))
+                # Redacted as a log line is: an exit's arguments may hold a secret.
+                report = redact_url_userinfo(sdk_logger.scrub(report))
+                # As loguru does: a failing stderr leaves nowhere to report it.
+                with contextlib.suppress(OSError):
+                    sys.stderr.write(
+                        "--- Logging error in the Permit SDK ---\n"
+                        f"{report}--- End of logging error ---\n"
+                    )
 
 
 class _LoopThread:
     """An event loop that runs in a daemon thread until it is shut down.
 
     It tracks the tasks it runs for blocking calls, so that a shutdown can wait for them, or
-    cancel them.
+    cancel them. A SystemExit or KeyboardInterrupt from any other task or callback on the loop,
+    such as a task a call left running, makes asyncio stop the loop: the calls in flight then
+    raise it too, and the loop runs on for the next ones. So it does after a `loop.stop()`
+    from code a call runs: only a shutdown ends it.
     """
 
     def __init__(self) -> None:
@@ -217,18 +389,73 @@ class _LoopThread:
         # Set, before any call is cancelled, by a close() that cancels the calls in flight.
         self.calls_cancelled = False
         # Read and written on the loop's thread only.
-        self._tasks: set[asyncio.Task[Any]] = set()
+        self._tasks: dict[asyncio.Task[Any], _Call[Any]] = {}
         self._stopping: asyncio.Task[None] | None = None
-        self.thread = threading.Thread(target=self._serve, name="permit-sync-loop", daemon=True)
+        self._stop_asked = False
+        self._exit_log = _ExitLog(self.loop)
+        # The exits that stopped the loop since a blocking call last completed.
+        self._exits_in_a_row = 0
+        # The calls handed to the loop that it has not finished. Changed from any thread.
+        self._calls: set[_Call[Any]] = set()
+        # What failed the loop, if anything did: written on the loop's thread before `_served`
+        # is set, read once it is.
+        self.failure: BaseException | None = None
+        self._served = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="permit-sync-loop", daemon=True)
         self.thread.start()
 
     def _serve(self) -> None:
         try:
-            self.loop.run_forever()
-            self.loop.run_until_complete(self._settle())
-            self.loop.run_until_complete(self.loop.shutdown_asyncgens())
+            self._run_until_stopped()
+            self._run_through_exits(self.loop.create_task(self._settle()))
+            self._run_through_exits(self.loop.create_task(self.loop.shutdown_asyncgens()))
+            self._exit_log.close()
         finally:
             self.loop.close()
+
+    def _run_through_exits(self, work: "asyncio.Task[None]") -> None:
+        """Run the stopped loop until `work` is done, handling each exit that stops it meanwhile.
+
+        An exit is handled as one before the stop, rather than ending the thread with `work`
+        not done. Each run gets further: the handles the raising one left queued run first.
+        """
+        while not work.done():
+            try:
+                self.loop.run_until_complete(work)
+            except (KeyboardInterrupt, SystemExit) as error:
+                self._exited(error)
+
+    def _run_until_stopped(self) -> None:
+        """Run the loop until `_stop` stops it, restarting it after any other stop.
+
+        After `_FAST_RESTARTS` exits in a row with no blocking call completing in between, each
+        restart waits `_RESTART_DELAY` seconds first.
+        """
+        while True:
+            try:
+                self.loop.run_forever()
+            except (KeyboardInterrupt, SystemExit) as error:
+                self._exited(error)
+                self._exits_in_a_row += 1
+                if self._exits_in_a_row > _FAST_RESTARTS and not self._stop_asked:
+                    time.sleep(_RESTART_DELAY)
+            # Not the loop's own state: it forgets a stop asked for in an iteration that raised.
+            if self._stop_asked:
+                return
+
+    def _exited(self, error: SystemExit | KeyboardInterrupt) -> None:
+        """Cancel the calls in flight, which then raise `error` too, and log it."""
+        self._cancel_calls(error)
+        self._exit_log.add(error, calls=len(self._tasks), stopping=self._stop_asked)
+
+    def _stop(self) -> None:
+        self._stop_asked = True
+        self.loop.stop()
+
+    def _cancel_calls(self, stopped_by: SystemExit | KeyboardInterrupt) -> None:
+        for task, call in self._tasks.items():
+            call.stopped_by = stopped_by
+            task.cancel()
 
     async def _settle(self) -> None:
         """Finish the tasks still on the stopped loop: tracked ones run, any other is cancelled.
@@ -239,82 +466,145 @@ class _LoopThread:
         """
         current = asyncio.current_task()
         while others := asyncio.all_tasks() - {current}:
-            for task in others - self._tasks:
+            for task in others - self._tasks.keys():
                 task.cancel()
             await asyncio.wait(others)
 
-    async def _track(self, coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T | _Raised:
-        """Await `coroutine` as a tracked task that runs for the blocking call made at `call_site`.
+    async def _track(self, call: _Call[T]) -> T | _Raised:
+        """Await the coroutine of `call` as a tracked task.
 
         The task runs in a copy of the context of the thread that submitted it, as
-        `call_soon_threadsafe` documents, and `_blocking_call_site` is set in that copy.
+        `call_soon_threadsafe` documents, and `_in_blocking_call` is set in that copy.
 
         Returns:
-            What the coroutine returns, or the exception it raises, as a `_Raised`. A
-                cancellation, of the task or from the coroutine, is raised.
+            What the coroutine returns, or the exception it raises, SystemExit and
+                KeyboardInterrupt included, as a `_Raised`. A cancellation, of the task or
+                from the coroutine, is raised.
         """
         # Never None: this coroutine only ever runs as a task.
         task = cast("asyncio.Task[Any]", asyncio.current_task())
-        self._tasks.add(task)
+        self._tasks[task] = call
         try:
-            _blocking_call_site.set(call_site)
-            return await coroutine
+            _in_blocking_call.set(True)
+            return await call.coroutine
         except Exception as error:  # noqa: BLE001 - the blocking caller raises it
             return _Raised(error)
+        except (KeyboardInterrupt, SystemExit) as error:
+            # asyncio would raise these out of the loop, which would end its thread and leave
+            # the call waiting forever. The blocking caller raises them, in its own thread.
+            return _Raised(error)
         finally:
-            self._tasks.discard(task)
+            del self._tasks[task]
             # An exception the coroutine raised keeps this frame in its traceback, and the
-            # task keeps the exception: without this, the three form a cycle that holds the
-            # coroutine's objects until the cyclic garbage collector runs.
-            del task
+            # task, like the call's future, keeps the exception: without this, they form a
+            # cycle that holds the coroutine's objects until the cyclic garbage collector runs.
+            del task, call
 
-    def submit(
-        self, coroutine: Coroutine[Any, Any, T], call_site: _CallSite
-    ) -> concurrent.futures.Future[T | _Raised]:
-        """Start `coroutine` on the loop, for the blocking call made at `call_site`.
+    def submit(self, call: _Call[Any]) -> None:
+        """Queue `call` to start on the loop as a tracked task, unless its caller gives up first.
 
         Args:
-            coroutine: The coroutine to run.
-            call_site: The line that made the blocking call.
-
-        Returns:
-            The future of the coroutine's result, or of the exception it raised, as a
-                `_Raised`.
+            call: The blocking call to start.
 
         Raises:
-            RuntimeError: If the loop is closed. `coroutine` is closed, never started.
+            RuntimeError: If the loop is closed. A loop that calls can still reach is closed only
+                by a failure, as close() takes its thread from them first: the error then says
+                to close the client and create a new one, and is caused by that failure.
         """
-        tracked = self._track(coroutine, call_site)
         try:
-            return asyncio.run_coroutine_threadsafe(tracked, self.loop)
+            self._hand_over(self._start, call)
+        except RuntimeError:
+            if not self.loop.is_closed():
+                raise
+            # The loop's thread closes the loop, then records what failed it.
+            self._served.wait()
+            if self.failure is None:
+                raise
+            raise RuntimeError(_LOOP_STOPPED) from self.failure
+
+    def _hand_over(self, start: Callable[[_Call[Any]], None], call: _Call[Any]) -> None:
+        """Queue `start(call)` on the loop, keeping `call` to fail if the loop fails first."""
+        self._calls.add(call)
+        try:
+            self.loop.call_soon_threadsafe(start, call)
         except BaseException:
-            tracked.close()
-            coroutine.close()
+            self._calls.discard(call)
             raise
+
+    def _start(self, call: _Call[T]) -> None:
+        if call.claim():
+            tracked = self._track(call)
+            task = self.loop.create_task(tracked)
+            task.add_done_callback(self._call_done)
+            # Before follow()'s callback, which lets the caller go on.
+            task.add_done_callback(lambda _: self._calls.discard(call))
+            call.follow(task)
+        else:
+            self._calls.discard(call)
+
+    def _call_done(self, task: "asyncio.Task[Any]") -> None:
+        if not task.cancelled():
+            self._exits_in_a_row = 0
+
+    def _start_untracked(self, call: _Call[None]) -> None:
+        if call.claim():
+            task = self.loop.create_task(call.coroutine)
+            task.add_done_callback(lambda _: self._calls.discard(call))
+            call.follow(task)
+        else:
+            self._calls.discard(call)
+
+    def _run(self) -> None:
+        """Serve the loop in its thread; if the loop fails, fail the calls it has not finished.
+
+        The loop fails when it raises an error of its own, rather than a task or callback on
+        it, as a failing selector makes it. The thread then ends on that error, which it
+        reports as any thread does.
+        """
+        try:
+            self._serve()
+        except BaseException as error:
+            self.failure = error
+            self._fail_calls(error)
+            raise
+        finally:
+            self._served.set()
+
+    def _fail_calls(self, error: BaseException) -> None:
+        """Fail each call the loop has not finished, as `error` failed the loop and closed it.
+
+        A call it never started has its coroutine closed. Each call raises a RuntimeError of
+        its own, caused by `error`.
+        """
+        while self._calls:
+            call = self._calls.pop()
+            if call.claim():
+                call.coroutine.close()
+            if call.future.set_running_or_notify_cancel():
+                failed = RuntimeError(_LOOP_FAILED)
+                failed.__cause__ = error
+                call.future.set_exception(failed)
 
     async def drain(self, *, cancel: bool) -> None:
         """Wait until no tracked task is left, cancelling each one first when `cancel` is True."""
         current = asyncio.current_task()
-        while pending := self._tasks - {current}:
+        while pending := self._tasks.keys() - {current}:
             if cancel:
                 for task in pending:
                     task.cancel()
             await asyncio.wait(pending)
 
     async def _drain_and_close(
-        self, close_sessions: CloseSessions | None, *, cancel_calls: bool, call_site: _CallSite
+        self, close_sessions: CloseSessions | None, *, cancel_calls: bool
     ) -> None:
-        # The sessions' close() may await the client's own converted methods, which must hand
-        # back their coroutines rather than block, as they do in any blocking call's coroutine.
-        _blocking_call_site.set(call_site)
         await self.drain(cancel=cancel_calls)
         if close_sessions is not None:
             await close_sessions()
 
-    def close(
-        self, close_sessions: CloseSessions | None, *, cancel_calls: bool, call_site: _CallSite
-    ) -> None:
+    def close(self, close_sessions: CloseSessions | None, *, cancel_calls: bool) -> None:
         """Wait for (or cancel) the tracked tasks, run `close_sessions`, then stop and join.
+
+        A loop that failed is closed, and its thread has ended: then this only joins it.
 
         Args:
             close_sessions: The coroutine function that closes the sessions opened on this
@@ -322,31 +612,49 @@ class _LoopThread:
             cancel_calls: Cancel the blocking calls in flight instead of waiting for them, as
                 the exit hook does. Each such call raises a PermitConnectionError that
                 says the client was closed as the interpreter exits.
-            call_site: The line that called close().
         """
         if cancel_calls:
             self.calls_cancelled = True
-        drained = self._drain_and_close(
-            close_sessions, cancel_calls=cancel_calls, call_site=call_site
-        )
+        if self.loop.is_closed():
+            self.thread.join()
+            return
+        drained: Coroutine[Any, Any, None] | None = None
+        call: _Call[None] | None = None
         try:
-            asyncio.run_coroutine_threadsafe(drained, self.loop).result()
+            drained = self._drain_and_close(close_sessions, cancel_calls=cancel_calls)
+            call = _Call(drained)
+            # Untracked, unlike a blocking call: it is what waits for those, and a task that
+            # stops the loop by raising SystemExit or KeyboardInterrupt does not cancel it.
+            self._hand_over(self._start_untracked, call)
+            call.future.result()
         finally:
-            self.loop.call_soon_threadsafe(self.loop.stop)
+            # As for a blocking call, when queuing or waiting was interrupted.
+            if call is not None:
+                call.give_up()
+            elif drained is not None:
+                drained.close()
+            # A loop that failed meanwhile is closed: there is nothing left to stop then.
+            with contextlib.suppress(RuntimeError):
+                self.loop.call_soon_threadsafe(self._stop)
             self.thread.join()
 
     def stop_soon(self) -> None:
-        """Stop the loop once its tracked tasks are done, without waiting; safe in a finalizer."""
+        """Stop the loop once its tracked tasks are done, without waiting; safe in a finalizer.
+
+        A no-op once the loop has stopped, or was asked to.
+        """
         # A closed loop raises; there is nothing left to stop then.
         with contextlib.suppress(RuntimeError):
             self.loop.call_soon_threadsafe(self._start_stopping)
 
     def _start_stopping(self) -> None:
-        self._stopping = self.loop.create_task(self._drain_and_stop())
+        # After a stop, the loop runs only to settle, which stopping it again would cut short.
+        if not self._stop_asked:
+            self._stopping = self.loop.create_task(self._drain_and_stop())
 
     async def _drain_and_stop(self) -> None:
         await self.drain(cancel=False)
-        self.loop.stop()
+        self._stop()
 
 
 class _BackgroundLoop:
@@ -399,46 +707,56 @@ class _BackgroundLoop:
         with self._lock:
             self._closer = close_sessions
 
-    def run(self, coroutine: Coroutine[Any, Any, T], call_site: _CallSite) -> T:
-        """Run `coroutine` on the loop for the blocking call made at `call_site`, and wait.
+    def run(self, coroutine: Coroutine[Any, Any, T]) -> T:
+        """Run `coroutine` on the loop for a blocking call, and wait.
 
         Args:
             coroutine: The coroutine of the blocking call.
-            call_site: The line that made the blocking call.
 
         Returns:
             Whatever the coroutine returns.
 
         Raises:
             RuntimeError: If called from the loop's own thread, where waiting would deadlock.
+                Also if the loop fails before the call completes, as a failing selector can
+                make it: then caused by that failure. Each later call, until the client is
+                closed, raises one too, caused by that failure, saying to close the client
+                and create a new one.
             PermitConnectionError: If the client was closed as the interpreter exits, which
                 cancels the calls still in flight.
+            concurrent.futures.CancelledError: If the coroutine raises CancelledError, or
+                code other than the exit hook cancels its task.
+            SystemExit: If the coroutine raises it. Also if a task or callback left running
+                on the loop raises it while the call is in flight, which cancels the call:
+                then a new SystemExit with the same code, caused by that one. A coroutine
+                that handles the cancellation returns or raises as it chooses instead.
+            KeyboardInterrupt: In the same two cases as SystemExit, and when Ctrl+C
+                interrupts the wait, which cancels the call on the loop.
         """
-        future: concurrent.futures.Future[T | _Raised] | None = None
+        call: _Call[T] | None = None
         loop_thread: _LoopThread | None = None
         try:
+            call = _Call(coroutine)
             with self._lock:
                 loop_thread = self._thread_for_call()
-                future = loop_thread.submit(coroutine, call_site)
-            outcome = future.result()
+                loop_thread.submit(call)
+            outcome = call.future.result()
         except concurrent.futures.CancelledError:
             if loop_thread is None or not loop_thread.calls_cancelled:
                 raise
             outcome = _Raised(_cancelled_at_exit())
-        except BaseException:
-            if future is None:
-                coroutine.close()
-            raise
         finally:
-            if future is not None:
-                # A no-op once the call is done. When waiting was interrupted, such as by
-                # KeyboardInterrupt, it cancels the call, as asyncio.run() would.
-                future.cancel()
+            # When queuing or waiting was interrupted, such as by KeyboardInterrupt, this stops
+            # the call, as asyncio.run() would. A no-op once the call is done.
+            if call is None:
+                coroutine.close()
+            else:
+                call.give_up()
         if not isinstance(outcome, _Raised):
             return outcome
         error = outcome.error
         # The error's traceback will hold this frame: drop what would lead back to the error.
-        del outcome, future
+        del outcome, call
         try:
             raise error
         finally:
@@ -454,9 +772,8 @@ class _BackgroundLoop:
             RuntimeError: If the caller is the loop thread, or the one a close() is stopping,
                 where waiting would deadlock.
         """
-        while self._thread is None and self._closing is not None:
-            self._refuse_on(self._closing, _CALL_ON_LOOP_THREAD)
-            self._closed.wait()
+        if self._thread is None:
+            self._wait_for_close(_CALL_ON_LOOP_THREAD)
         if self._thread is None:
             self._thread = _LoopThread()
             stop_when_collected: weakref.finalize[[], _BackgroundLoop] = weakref.finalize(
@@ -471,6 +788,22 @@ class _BackgroundLoop:
             self._refuse_on(self._thread, _CALL_ON_LOOP_THREAD)
         return self._thread
 
+    def _wait_for_close(self, message: str) -> None:
+        """Wait until no close() is stopping a thread. Called with the lock held.
+
+        A close() that an interrupt, such as KeyboardInterrupt, cut short may never say it is
+        done: its thread having stopped is enough.
+
+        Raises:
+            RuntimeError: With `message`, if the caller is the thread a close() is stopping.
+        """
+        while self._closing is not None:
+            self._refuse_on(self._closing, message)
+            if not self._closing.thread.is_alive():
+                self._closing = None
+                return
+            self._closed.wait(_CLOSE_CHECK_INTERVAL)
+
     @staticmethod
     def _refuse_on(loop_thread: _LoopThread, message: str) -> None:
         """Raise RuntimeError with `message` if the caller runs on `loop_thread`."""
@@ -481,7 +814,10 @@ class _BackgroundLoop:
         """Close the sessions opened on the loop and stop its thread, if it is running.
 
         A close() that another thread runs is waited for first. So when this returns, the
-        thread has stopped, unless a call started a new one since.
+        thread has stopped, unless a call started a new one since. If an interrupt, such as
+        KeyboardInterrupt, comes while it waits, it still waits for the calls in flight and
+        stops the thread before raising it; a second interrupt stops that wait, and the
+        thread then stops on its own once its calls are done.
 
         Args:
             cancel_calls: Cancel the blocking calls in flight instead of waiting for them, as
@@ -490,30 +826,42 @@ class _BackgroundLoop:
 
         Raises:
             RuntimeError: If called from the loop's own thread, which it would have to join.
+                Also if the loop fails while this waits for its calls: then caused by that
+                failure.
+            Exception: Whatever closing the sessions raised, once the thread has stopped.
         """
-        caller = sys._getframe(0).f_back  # noqa: SLF001 - see run_coroutine_sync
-        call_site = _CallSite.from_frame(caller)
-        with self._lock:
-            while self._closing is not None:
-                self._refuse_on(self._closing, _CLOSE_ON_LOOP_THREAD)
-                self._closed.wait()
-            loop_thread = self._thread
-            if loop_thread is None:
-                return
-            self._refuse_on(loop_thread, _CLOSE_ON_LOOP_THREAD)
-            self._thread = None
-            self._closing = loop_thread
-            if self._stop_when_collected is not None:
-                self._stop_when_collected.detach()
-                self._stop_when_collected = None
-            _running_loops.discard(self)
-            close_sessions = None if self._closer is None else self._closer()
+        loop_thread: _LoopThread | None = None
         try:
-            loop_thread.close(close_sessions, cancel_calls=cancel_calls, call_site=call_site)
-        finally:
             with self._lock:
+                self._wait_for_close(_CLOSE_ON_LOOP_THREAD)
+                if self._thread is None:
+                    return
+                self._refuse_on(self._thread, _CLOSE_ON_LOOP_THREAD)
+                loop_thread = self._closing = self._thread
+                self._thread = None
+                if self._stop_when_collected is not None:
+                    self._stop_when_collected.detach()
+                    self._stop_when_collected = None
+                _running_loops.discard(self)
+                close_sessions = None if self._closer is None else self._closer()
+            loop_thread.close(close_sessions, cancel_calls=cancel_calls)
+        finally:
+            # Also when an interrupt, such as KeyboardInterrupt, cut this close() short.
+            if loop_thread is not None:
+                self._end_close(loop_thread)
+
+    def _end_close(self, loop_thread: _LoopThread) -> None:
+        """End the close() that took `loop_thread`, letting the calls and close()s waiting go on."""
+        with self._lock:
+            # Unless a call or close() that found the thread stopped has gone on already:
+            # another close() may have begun since.
+            if self._closing is loop_thread:
                 self._closing = None
-                self._closed.notify_all()
+            self._closed.notify_all()
+        # Joined by now, unless an interrupt cut the close() short. Nothing else would stop it
+        # then, as this object no longer refers to it.
+        if loop_thread.thread.is_alive():
+            loop_thread.stop_soon()
 
     def forget_thread(self) -> None:
         """In a child process made by fork(): drop the thread, which the fork did not copy.
@@ -547,7 +895,15 @@ def _close_running_loops() -> None:
     The calls still in flight can only come from daemon threads by then, and are cancelled
     rather than waited for, so they cannot hold up the exit.
     """
-    for background_loop in list(_running_loops):
+    while True:
+        try:
+            running = list(_running_loops)
+        except RuntimeError:
+            # Before Python 3.14, a WeakSet raises if another thread adds to it as it is
+            # copied, as a daemon thread making a client's first call can: copy it again.
+            continue
+        break
+    for background_loop in running:
         _close_at_exit(background_loop)
 
 
@@ -560,15 +916,53 @@ def _close_at_exit(background_loop: _BackgroundLoop) -> None:
 
 def _cancelled_at_exit() -> Exception:
     """The error a blocking call raises when the exit hook cancelled it in flight."""
-    # permit.exceptions imports this module, through permit.utils.deprecation.
-    from permit.exceptions import PermitConnectionError  # noqa: PLC0415
-
     return PermitConnectionError(
         "A Permit sync client was closed as the interpreter exits, with this blocking call "
         "still waiting for its answer, so the call was cancelled. The server may or may not "
         "have received the request. To let calls finish, close the client before the "
         "program exits: permit.close() waits for the calls in flight."
     )
+
+
+def _exit_message(error: SystemExit | KeyboardInterrupt, *, calls: int, stopping: bool) -> str:
+    """The log message for `error`, an exit from a task or callback on a sync client's loop."""
+    if calls:
+        in_flight = "Each blocking call in flight raises it too."
+    else:
+        in_flight = "No blocking call was in flight."
+    then = "The loop was asked to stop, and stops." if stopping else "The loop restarts."
+    return (
+        "A task or callback left running on the event loop of a Permit sync client raised "
+        f"{error!r}, which stopped the loop. {in_flight} {then}\n"
+        + "".join(traceback.format_exception(error))
+    )
+
+
+def _exit_for_caller(cause: SystemExit | KeyboardInterrupt) -> SystemExit | KeyboardInterrupt:
+    """What a blocking call raises when a task or callback on its loop raised `cause` in flight.
+
+    A new SystemExit or KeyboardInterrupt, whichever `cause` is, with its arguments, where
+    asyncio.run() would raise `cause` itself: `except Exception` does not catch it, and a
+    SystemExit keeps its exit code. Each call gets one of its own, so that threads do not
+    share a traceback. A subclass of either gives a plain SystemExit or KeyboardInterrupt:
+    making the subclass would run its code here, in a callback on the loop. The cause's
+    repr() is not used either: it may raise, which would leave the call waiting forever.
+    """
+    error: SystemExit | KeyboardInterrupt
+    if isinstance(cause, SystemExit):
+        error = SystemExit(*cause.args)
+        # The exit code, which may have been set after the cause was made.
+        error.code = cause.code
+    else:
+        error = KeyboardInterrupt(*cause.args)
+    error.add_note(
+        "A task or callback left running on the event loop of a Permit sync client raised the "
+        "cause above while this blocking call was in flight. The call was cancelled: the "
+        "server may or may not have received the request. The loop runs on for the next calls."
+    )
+    # Also sets __suppress_context__, as `raise ... from cause` would.
+    error.__cause__ = cause
+    return error
 
 
 def _forget_threads_after_fork() -> None:
@@ -605,17 +999,14 @@ def async_to_sync(func: Callable[P, Coroutine[Any, Any, T]]) -> Callable[P, T]:
 
     @wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> T:
-        if _blocking_call_site.get() is not None:
+        if _in_blocking_call.get():
             # The coroutine itself, for the coroutine a blocking call drives to await.
             return func(*args, **kwargs)  # type: ignore[return-value]  # ty: ignore[invalid-explicit-return]
-        # Read in the caller's thread, while its frame is the one that called us.
-        caller = sys._getframe(0).f_back  # noqa: SLF001 - see run_coroutine_sync
-        call_site = _CallSite.from_frame(caller)
         background_loop = _background_loop_of(args[0]) if args else None
         coroutine = func(*args, **kwargs)
         if background_loop is None:
-            return _run_blocking(coroutine, call_site)
-        return background_loop.run(coroutine, call_site)
+            return _run_blocking(coroutine)
+        return background_loop.run(coroutine)
 
     setattr(wrapper, SYNC_WRAPPER_MARKER, True)
     return wrapper
@@ -626,12 +1017,11 @@ def iscoroutine_func(
 ) -> TypeGuard[Callable[..., Awaitable[object]]]:
     """Whether calling `callable` produces an awaitable.
 
-    `inspect.iscoroutinefunction` on its own is not enough: a decorator may wrap
-    an `async def` in a plain function that returns the inner coroutine (pydantic's
-    `validate_arguments` does exactly that), so the chain of `functools.wraps`
-    targets and `functools.partial` objects has to be walked. The walk stops at
-    wrappers produced by `async_to_sync`, which consume the coroutine they wrap
-    and therefore are not async themselves.
+    `inspect.iscoroutinefunction` on its own is not enough: a decorator may wrap an `async def`
+    in a plain function that returns the inner coroutine, so the chain of `functools.wraps`
+    targets and `functools.partial` objects has to be walked. The walk stops at wrappers
+    produced by `async_to_sync`, which consume the coroutine they wrap and therefore are not
+    async themselves.
 
     Args:
         callable: The callable to inspect.

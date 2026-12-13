@@ -1,17 +1,6 @@
-from typing import TYPE_CHECKING
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     ResourceActionGroupCreate,
     ResourceActionGroupRead,
@@ -30,7 +19,7 @@ class ResourceActionGroupsApi(BasePermitApi):
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/resources"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(
         self, resource_key: str, page: int = 1, per_page: int = 100
     ) -> list[ResourceActionGroupRead]:
@@ -66,7 +55,7 @@ class ResourceActionGroupsApi(BasePermitApi):
             model=ResourceActionGroupRead,
         )
 
-    @validate_arguments
+    @validated_call
     async def get(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its key.
 
@@ -90,7 +79,7 @@ class ResourceActionGroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(resource, group)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, resource_key: str, group_key: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its key.
 
@@ -116,7 +105,7 @@ class ResourceActionGroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(resource, group)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, resource_id: str, group_id: str) -> ResourceActionGroupRead:
         """Retrieves a action group by its ID.
 
@@ -142,7 +131,7 @@ class ResourceActionGroupsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self._get(resource, group)
 
-    @validate_arguments
+    @validated_call
     async def create(
         self, resource_key: str, group_data: ModelInput[ResourceActionGroupCreate]
     ) -> ResourceActionGroupRead:
@@ -171,7 +160,7 @@ class ResourceActionGroupsApi(BasePermitApi):
             json=group_data,
         )
 
-    @validate_arguments
+    @validated_call
     async def update(
         self, resource_key: str, group_key: str, group_data: ModelInput[ResourceActionGroupUpdate]
     ) -> ResourceActionGroupRead:
@@ -202,7 +191,7 @@ class ResourceActionGroupsApi(BasePermitApi):
             json=group_data,
         )
 
-    @validate_arguments
+    @validated_call
     async def delete(self, resource_key: str, group_key: str) -> None:
         """Deletes a action group.
 

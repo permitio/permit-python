@@ -7,9 +7,6 @@
 <!-- Tick what applies; delete the lines that don't. CONTRIBUTING.md has the details. -->
 
 - [ ] `uv run prek run --all-files` and `uv run pytest -m "not e2e"` pass.
-- [ ] A changed pydantic import also passes under pydantic 1:
-      `uv run --group pydantic-v1 pytest -m "not e2e"`, `uv run --group pydantic-v1 mypy` and
-      `uv run --group pydantic-v1 ty check`.
 - [ ] A dependency change commits `uv.lock` with `pyproject.toml`; a runtime dependency's floor
       (but pydantic's) is raised to the release `uv.lock` pins, and section C3 of
       `MIGRATION.md` and of the migration skill, and the skill's `scripts/scan.py`, name it

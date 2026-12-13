@@ -23,8 +23,6 @@ def test_the_benchmark_reports_one_connection_per_client() -> None:
             sys.executable,
             "-W",
             "error",
-            "-W",
-            "ignore:Support for pydantic 1 is deprecated:DeprecationWarning",
             "-m",
             "tests.benchmark_connection_reuse",
             "--calls",

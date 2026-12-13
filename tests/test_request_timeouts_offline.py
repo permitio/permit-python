@@ -21,13 +21,12 @@ import socketserver
 import threading
 import time
 import traceback
-from collections.abc import Awaitable, Callable, Generator, Iterator
+from collections.abc import Awaitable, Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, ClassVar, NamedTuple, TypedDict, cast
 
 import aiohttp
 import pytest
-from loguru import logger
 from typing_extensions import Unpack
 
 from permit import Permit, PermitConfig
@@ -35,8 +34,7 @@ from permit.api.base import SimpleHttpClient
 from permit.config import LoggerConfig
 from permit.exceptions import PermitConnectionError
 from permit.sync import Permit as SyncPermit
-from permit.utils.sdk_logger import sdk_logger
-from tests.utils import FACTS, chained_exceptions, offline_config
+from tests.utils import FACTS, SdkRecord, chained_exceptions, offline_config
 
 SENTINEL = "permit_key_SENTINEL_5b1e0c9d7a3f42e8b6d4c2a0f9e8d7c6"
 TIMEOUT = 1
@@ -307,21 +305,6 @@ async def outcomes(
     return {case.id: result for case, result in zip(cases, results, strict=True)}
 
 
-@pytest.fixture
-def sdk_errors() -> Iterator[list[str]]:
-    """The messages of the ERROR records the SDK logs during the test."""
-    saved = vars(sdk_logger).copy()
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda message: messages.append(message.record["message"]),
-        level="ERROR",
-        filter="permit",
-    )
-    yield messages
-    logger.remove(sink_id)
-    vars(sdk_logger).update(saved)
-
-
 @pytest.mark.parametrize(("stall", "cases"), STALLS)
 @pytest.mark.parametrize("client_class", CLIENT_CLASSES)
 async def test_a_request_that_takes_longer_than_its_timeout_raises_permit_connection_error(
@@ -329,12 +312,13 @@ async def test_a_request_that_takes_longer_than_its_timeout_raises_permit_connec
     stall: str,
     cases: list[Case],
     monkeypatch: pytest.MonkeyPatch,
-    sdk_errors: list[str],
+    sdk_records: list[SdkRecord],
 ) -> None:
     with stalling_server(_FIRST_BYTES.get(stall, b"")) as server, stalled_lookups(monkeypatch):
         url = f"http://{STALLED_HOST}" if stall == "lookup" else server.url
         results = await outcomes(client_class, url, cases, api_timeout=TIMEOUT, pdp_timeout=TIMEOUT)
         requests = server.requests
+    sdk_errors = [record.message for record in sdk_records if record.level == "ERROR"]
 
     for case in cases:
         error, seconds = results[case.id]
@@ -527,7 +511,7 @@ async def test_a_timeout_given_to_a_request_is_the_one_its_error_names() -> None
 
 
 async def test_a_timeout_error_shows_the_request_url_without_its_credentials(
-    sdk_errors: list[str],
+    sdk_records: list[SdkRecord],
 ) -> None:
     """A SimpleHttpClient without an Authorization header sends a URL's credentials.
 
@@ -546,6 +530,7 @@ async def test_a_timeout_error_shows_the_request_url_without_its_credentials(
         requests = server.requests
 
     assert requests == [("GET", "/probe")]
+    sdk_errors = [record.message for record in sdk_records if record.level == "ERROR"]
     message = str(caught.value)
     assert f"GET {server.url}/probe timed out after {TIMEOUT} s before" in message
     assert any(f"GET {server.url}/probe timed out" in logged for logged in sdk_errors)

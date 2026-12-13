@@ -1,13 +1,20 @@
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Final, Protocol, TypeVar
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from loguru import logger
 
 from permit.exceptions import PermitApiError, PermitConnectionError
 from permit.sync import Permit as SyncPermit
-from tests.utils import handle_api_error, handle_cleanup_error, unique_key
+from tests.utils import (
+    PER_PAGE,
+    KeyedT,
+    handle_api_error,
+    handle_cleanup_error,
+    print_break,
+    unique_key,
+)
 
 if TYPE_CHECKING:
     from permit import RoleAssignmentRead
@@ -16,14 +23,9 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.e2e
 
 
-def print_break() -> None:
-    print("\n\n ----------- \n\n")
-
-
 # Every object below is created with a key derived from unique_key(): the whole
 # e2e suite shares one environment, so a fixed key like "document" or "admin" is
 # shared mutable state that other tests create, assert on and delete.
-PER_PAGE: Final[int] = 100
 PROPAGATION_TIMEOUT: Final[float] = 30.0
 PROPAGATION_INTERVAL: Final[float] = 0.5
 
@@ -47,14 +49,6 @@ def wait_until(
         if time.monotonic() >= deadline:
             pytest.fail(f"timed out after {timeout}s waiting for {description}")
         time.sleep(interval)
-
-
-class _Keyed(Protocol):
-    @property
-    def key(self) -> str: ...
-
-
-KeyedT = TypeVar("KeyedT", bound=_Keyed)
 
 
 def find_by_key(list_page: Callable[[int], list[KeyedT]], key: str) -> KeyedT | None:
@@ -268,7 +262,7 @@ def test_permission_check_e2e(sync_permit: SyncPermit) -> None:
         print_break()
 
         logger.info("testing positive permission check with complete user object")
-        assert permit.check(user.dict(), "read", {"type": document.key, "tenant": tenant.key})
+        assert permit.check(user.model_dump(), "read", {"type": document.key, "tenant": tenant.key})
 
         print_break()
 
@@ -292,7 +286,7 @@ def test_permission_check_e2e(sync_permit: SyncPermit) -> None:
                     },
                 },
                 {
-                    "user": user.dict(),
+                    "user": user.model_dump(),
                     "action": "read",
                     "resource": {"type": document.key, "tenant": tenant.key},
                 },
@@ -356,7 +350,7 @@ def test_permission_check_e2e(sync_permit: SyncPermit) -> None:
         logger.info("testing previously negative permission check, should now be positive")
         wait_until(
             lambda: permit.check(
-                user.dict(), "create", {"type": document.key, "tenant": tenant.key}
+                user.model_dump(), "create", {"type": document.key, "tenant": tenant.key}
             ),
             f"user '{user_key}' to be allowed to create '{resource_key}' after the role change",
         )

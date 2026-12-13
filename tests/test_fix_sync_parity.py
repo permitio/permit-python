@@ -20,6 +20,7 @@ method of the async class it subclasses.
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from permit import Permit as AsyncPermit
 from permit.sync import Permit as SyncPermit
@@ -41,9 +42,13 @@ def public_names(obj: object) -> set[str]:
     """Public attributes of ``obj``'s class, plus ``obj``'s own public instance attributes.
 
     A callable's ``__dict__`` is left out: a bound method exposes its function's, where
-    decorators such as pydantic's ``validate_arguments`` keep helpers like ``raw_function``.
+    decorators such as pydantic's ``validate_call`` keep helpers like ``raw_function``. So is
+    pydantic's own API on a model, such as the configuration: it is the same on both clients,
+    and pydantic warns when some of it, such as ``model_fields``, is read on an instance.
     """
     names = set(dir(type(obj)))
+    if isinstance(obj, BaseModel):
+        names -= set(dir(BaseModel))
     if not callable(obj):
         names |= set(getattr(obj, "__dict__", {}))
     return {name for name in names if not name.startswith("_")}

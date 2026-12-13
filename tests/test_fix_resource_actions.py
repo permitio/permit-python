@@ -8,9 +8,10 @@ served by a local ``pytest_httpserver`` and the API context is pre-populated, so
 key and no ``/v2/api-key/scope`` lookup are needed.
 """
 
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
+from pydantic import BaseModel
 from pytest_httpserver import HTTPServer
 
 from permit.api.models import (
@@ -25,15 +26,6 @@ from permit.api.resource_action_groups import ResourceActionGroupsApi
 from permit.api.resource_actions import ResourceActionsApi
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiError
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import BaseModel
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import BaseModel
-else:
-    from pydantic.v1 import BaseModel
 from tests.utils import JSON_HEADERS, NOT_FOUND, SCHEMA, Call, call, invoke, sent, sent_headers
 
 RESOURCES = f"{SCHEMA}/resources"
@@ -322,10 +314,10 @@ def test_request_and_response(
     elif isinstance(case.response, list):
         assert isinstance(result, list)
         assert [type(item) for item in result] == [case.model] * len(case.response)
-        assert result == [case.model.parse_obj(item) for item in case.response]
+        assert result == [case.model.model_validate(item) for item in case.response]
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 @pytest.mark.parametrize("flavour", ["async", "sync"])

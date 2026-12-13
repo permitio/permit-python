@@ -1,15 +1,11 @@
 import contextlib
 import contextvars
 import threading
-import warnings
 
 from loguru import logger
 
 from permit.config import PermitConfig
-from permit.utils.sdk_logger import PACKAGE, sdk_logger
-from permit.utils.sync import _CallSite
-
-PERMIT_MODULE = PACKAGE
+from permit.utils.sdk_logger import sdk_logger
 
 # The names Python's logging module also accepts, and the ones the Node SDK's logger uses.
 _LEVEL_ALIASES = {"WARN": "WARNING", "FATAL": "CRITICAL"}
@@ -25,14 +21,8 @@ keep_log_settings: contextvars.ContextVar[bool] = contextvars.ContextVar(
 _warned_levels: set[str] = set()
 _warned_levels_lock = threading.Lock()
 
-LOG_AS_JSON_DEPRECATED = (
-    "log.log_as_json (json) is deprecated and will be removed in permit 4.0. It has no effect: "
-    "remove it from the log settings. For JSON logs, replace loguru's default sink with a "
-    "serialized one: logger.remove(), then logger.add(sys.stderr, serialize=True)."
-)
 
-
-def configure_logger(config: PermitConfig, *, created_at: _CallSite | None = None) -> None:
+def configure_logger(config: PermitConfig) -> None:
     """Apply the `log` settings of `config` to the SDK's log records.
 
     The settings are process-wide, as loguru's logger is: the client created last decides
@@ -49,11 +39,6 @@ def configure_logger(config: PermitConfig, *, created_at: _CallSite | None = Non
       overrides an application-wide `logger.disable("")` for the SDK's records.
     - `log.level` drops the SDK's records below that severity before they reach any sink.
     - `log.label` is put in brackets before each message.
-    - `log.log_as_json` (`json`) is deprecated, not applied, and removed in permit 4.0:
-      loguru serializes per sink. When the configuration sets it, to True or False, a
-      `DeprecationWarning` that says so is issued at `created_at`. For JSON output, the
-      application replaces loguru's default sink with a serialized one: `logger.remove()`,
-      then `logger.add(sys.stderr, serialize=True)`.
 
     Whatever the settings, the API key in `config.token` is replaced with `[REDACTED]` in
     every message the SDK logs, in the messages and error bodies of the exceptions it
@@ -65,26 +50,14 @@ def configure_logger(config: PermitConfig, *, created_at: _CallSite | None = Non
     process, and uses INFO.
 
     While `keep_log_settings` is set (`Permit.wait_for_sync` deriving a client), only the
-    key is registered for redaction: the process's log settings stay as they are, and
-    `log.log_as_json` issues no warning.
+    key is registered for redaction: the process's log settings stay as they are.
 
     Args:
         config: The SDK configuration.
-        created_at: The line a deprecation warning is attributed to: the line that created
-            the client, from `permit.utils.sync.creation_site`. None attributes it to the
-            line that called this function.
-
-    Warns:
-        DeprecationWarning: When `config.log` sets `log_as_json`, which permit 4.0 removes.
     """
     sdk_logger.redact(config.token)
     if keep_log_settings.get():
         return
-    if "log_as_json" in config.log.__fields_set__:
-        if created_at is None:
-            warnings.warn(LOG_AS_JSON_DEPRECATED, DeprecationWarning, stacklevel=2)
-        else:
-            created_at.warn(LOG_AS_JSON_DEPRECATED, DeprecationWarning)
     if not config.log.enable:
         sdk_logger.disable()
         return
@@ -106,8 +79,9 @@ def configure_logger(config: PermitConfig, *, created_at: _CallSite | None = Non
 
 def _level_no(level: str) -> int | None:
     level = level.strip()
-    # A severity number, as loguru accepts it (pydantic turns `10` into "10"). isdecimal,
-    # not isdigit: it is true for exactly the digits int() reads, and "²" is not one.
+    # A severity number, as loguru accepts it, written as a string of digits such as "10".
+    # isdecimal, not isdigit: it is true for exactly the digits int() reads, and "²" is not
+    # one.
     if level.isdecimal():
         return int(level)
     upper = level.upper()

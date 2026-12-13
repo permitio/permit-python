@@ -72,6 +72,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version-file: "uv.lock"
+          require-checksums: true
 
       # Exit 1 is new drift or a stale allowlist entry; exit 2 means the
       # comparison did not run. Both fail the job; the summary says which.

@@ -1,10 +1,10 @@
-"""Tests for the CI job, two Workflow Hardening checks and the dependency audit's gate.
+"""Tests for the CI job, two Workflow Hardening checks, the dependency audit's gate and setup-uv.
 
 The gate tests read the workflows and the local actions: no `if:` or `continue-on-error`
 may skip the audit action's gate step or the steps and jobs that run the action, but for
 test.yml's audit job in a release, and no workflow but the release workflow may read
-RELEASE_SKIP_AUDIT_GATE. The release must build only after its main check, whose step
-runs here against a planted origin, and after test.yml, to which it grants every
+RELEASE_SKIP_AUDIT_GATE. The release must build only after its branch check
+(test_check_release_branch.py runs it) and after test.yml, to which it grants every
 permission test.yml's jobs ask for and passes PROJECT_API_KEY by name.
 
 The CI job, the job-list check and the local actions' shellcheck are bash in a workflow
@@ -12,12 +12,12 @@ The CI job, the job-list check and the local actions' shellcheck are bash in a w
 block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` step,
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
-The pre-commit job's pydantic 1 step must run the mypy and ty hooks' commands again
-under pydantic 1. On a Dependabot pull request the `pytest` jobs run the offline tests
-only. A push to a PR cancels its older runs, and only the CI job and the
-cleanup steps call always(). The last tests read every workflow: each Slack post must fail its
-job when Slack rejects it, and the workflows, the local actions and dependabot.yml
-must read no secret but those CONTRIBUTING.md lists under "Repository secrets".
+On a Dependabot pull request the `pytest` job runs the offline tests only, and a test that
+hangs gets its stack printed before any job that runs the SDK's tests times out. A push to a PR
+cancels its older runs, and only the CI job and the cleanup steps call always(). The last
+tests read every workflow: each Slack post must fail its job when Slack rejects it, and the
+workflows, the local actions and dependabot.yml must read no secret but those
+CONTRIBUTING.md lists under "Repository secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -624,6 +625,40 @@ def test_audit_gate_step_names_why_the_gate_failed(
     assert errors[0].startswith(message)
 
 
+# --- the uv that setup-uv installs --------------------------------------------
+
+SETUP_UV = "astral-sh/setup-uv@"
+
+
+def setup_uv_steps() -> list[tuple[str, dict[str, Any]]]:
+    steps: list[tuple[str, dict[str, Any]]] = []
+    for path in workflow_files():
+        for job_id, job in read_workflow(path)["jobs"].items():
+            steps.extend(
+                (f"{path.name}: {job_id}: {step.get('name')}", step)
+                for step in job.get("steps", [])
+            )
+    for path in action_files():
+        steps.extend(
+            (f"{path.parent.name}: {step.get('name')}", step)
+            for step in read_workflow(path)["runs"].get("steps", [])
+        )
+    return [
+        (where, step) for where, step in steps if str(step.get("uses", "")).startswith(SETUP_UV)
+    ]
+
+
+def test_every_setup_uv_step_requires_a_bundled_checksum() -> None:
+    # Without require-checksums, setup-uv checks a uv newer than the checksums bundled in its
+    # pinned release only against a checksum it downloads at run time.
+    steps = setup_uv_steps()
+    assert steps, "found no setup-uv step"
+    unchecked = [
+        where for where, step in steps if step.get("with", {}).get("require-checksums") is not True
+    ]
+    assert unchecked == []
+
+
 # --- the local actions' shellcheck in Workflow Hardening ----------------------
 
 
@@ -767,38 +802,6 @@ def test_the_shell_scripts_step_fails_when_no_script_is_tracked(
 
     assert completed.returncode == 1
     assert completed.stdout.startswith("::error title=Shellcheck::git ls-files lists no *.sh")
-
-
-# --- the pydantic 1 type check in the pre-commit job --------------------------
-
-PRE_COMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
-PYDANTIC_1_STEP = ("pre-commit", "Type-check against pydantic 1")
-LOCKED_RUN = "uv run --locked "
-
-
-def hook_entry(hook_id: str) -> str:
-    hooks = [
-        hook
-        for repo in read_workflow(PRE_COMMIT_CONFIG)["repos"]
-        for hook in repo["hooks"]
-        if hook["id"] == hook_id
-    ]
-    assert len(hooks) == 1, f"expected one {hook_id!r} hook, found {len(hooks)}"
-    entry: str = hooks[0]["entry"]
-    return entry
-
-
-@pytest.mark.parametrize("hook_id", ["mypy", "ty"])
-def test_ci_runs_each_type_check_hook_under_pydantic_1_too(
-    workflow: dict[str, Any], hook_id: str
-) -> None:
-    # The prek hooks run against pydantic 2, and the SDK imports pydantic differently per
-    # major, so a diagnostic that only pydantic 1 causes is caught by this step alone.
-    entry = hook_entry(hook_id)
-    assert entry.startswith(LOCKED_RUN), entry
-    under_pydantic_1 = entry.replace(LOCKED_RUN, f"{LOCKED_RUN}--group pydantic-v1 ", 1)
-    commands = find_step(workflow, PYDANTIC_1_STEP)["run"].splitlines()
-    assert under_pydantic_1 in commands
 
 
 # --- cancelled runs stop, in every workflow and local action ------------------
@@ -945,6 +948,35 @@ def test_each_pytest_step_that_needs_a_key_or_the_pdp_runs_only_with_the_e2e_tes
     assert len(gated) == 9, gated
 
 
+def sdk_suite_jobs(workflow: dict[str, Any]) -> dict[str, int]:
+    """Each job with a step that runs pytest with pyproject.toml's config, and its timeout.
+
+    The skills' and the CI scripts' tests name their own pytest.ini.
+    """
+    timeouts: dict[str, int] = {}
+    for name, job in workflow["jobs"].items():
+        runs = [str(step.get("run", "")) for step in job.get("steps", [])]
+        if any("pytest" in run and "pytest.ini" not in run for run in runs):
+            timeouts[name] = job["timeout-minutes"]
+    return timeouts
+
+
+def test_a_test_that_hangs_is_named_before_its_job_times_out(workflow: dict[str, Any]) -> None:
+    """Once a test has run for faulthandler_timeout, pytest prints every thread's stack.
+
+    That has to come before the job's timeout cancels the run, which names no test.
+    """
+    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
+        settings: dict[str, Any] = tomllib.load(file)["tool"]["pytest"]
+    timeout = settings.get("faulthandler_timeout")
+    jobs = sdk_suite_jobs(workflow)
+
+    assert set(jobs) == {"pytest", UNPINNED_PDP_JOB, "api-coverage", "compatibility"}
+    assert isinstance(timeout, int | float), "set faulthandler_timeout in [tool.pytest]"
+    for job, minutes in jobs.items():
+        assert 0 < timeout < minutes * 60, job
+
+
 def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
     workflow: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -993,10 +1025,9 @@ def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
     ]
 
 
-# --- the release runs the tests on a commit on main ------------------------------
+# --- the release runs the tests on a commit on its release branch ----------------
 
 PUBLISH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "python-sdk-publish.yml"
-MAIN_CHECK_STEP = ("main-check", "Check that the tagged commit is on main")
 NOT_IN_A_RELEASE = "github.event_name != 'release'"
 LEVELS = {"none": 0, "read": 1, "write": 2}
 
@@ -1006,14 +1037,14 @@ def publish() -> dict[str, Any]:
     return read_workflow(PUBLISH_WORKFLOW)
 
 
-def test_the_release_builds_only_after_the_main_check_and_the_tests(
+def test_the_release_builds_only_after_the_branch_check_and_the_tests(
     publish: dict[str, Any], workflow: dict[str, Any]
 ) -> None:
     jobs = publish["jobs"]
-    assert jobs["build"]["needs"] == ["main-check", "test"]
+    assert jobs["build"]["needs"] == ["branch-check", "test"]
     assert jobs["scan"]["needs"] == ["build"]
     assert jobs["publish"]["needs"] == ["scan"]
-    assert not {"if", "continue-on-error"} & (jobs["main-check"].keys() | jobs["test"].keys())
+    assert not {"if", "continue-on-error"} & (jobs["branch-check"].keys() | jobs["test"].keys())
     assert jobs["test"]["uses"] == "./.github/workflows/test.yml"
     # By name: `secrets: inherit` would hand test.yml every secret the release can read.
     assert jobs["test"]["secrets"] == {"PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}"}
@@ -1075,119 +1106,6 @@ def test_in_a_release_only_the_pull_request_jobs_the_audit_and_the_advisory_jobs
     assert workflow["jobs"]["dependency-review"]["if"] == "github.event_name == 'pull_request'"
     # CI must run in a release whatever happened, as on any other event.
     assert workflow["jobs"]["ci"]["if"] == "always()"
-
-
-class Origin:
-    """A bare repository standing in for GitHub, and a clone of it as the checkout."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        self.env = {
-            "PATH": os.environ["PATH"],
-            "HOME": str(tmp_path),
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_AUTHOR_NAME": "t",
-            "GIT_AUTHOR_EMAIL": "t@example.com",
-            "GIT_COMMITTER_NAME": "t",
-            "GIT_COMMITTER_EMAIL": "t@example.com",
-        }
-        self.bare = tmp_path / "origin.git"
-        self.work = tmp_path / "work"
-        self.checkout = tmp_path / "checkout"
-        self.git(tmp_path, "init", "-q", "--bare", "-b", "main", str(self.bare))
-        self.git(tmp_path, "clone", "-q", str(self.bare), str(self.work))
-
-    def git(self, cwd: Path, *args: str) -> str:
-        completed = subprocess.run(  # noqa: S603 - git builds the planted repositories
-            [tool("git"), *args], cwd=cwd, env=self.env, capture_output=True, text=True, check=True
-        )
-        return completed.stdout.strip()
-
-    def commit(self, message: str) -> str:
-        self.git(self.work, "commit", "-q", "--allow-empty", "-m", message)
-        return self.git(self.work, "rev-parse", "HEAD")
-
-    def publish(self, *refspecs: str) -> None:
-        self.git(self.work, "push", "-q", "origin", *refspecs)
-
-    def check(self, step: dict[str, Any], tagged: str) -> subprocess.CompletedProcess[str]:
-        """Clone as the release's checkout does, then run the step for the tagged commit."""
-        self.git(
-            self.work.parent, "clone", "-q", "--no-checkout", str(self.bare), str(self.checkout)
-        )
-        self.git(self.checkout, "checkout", "-q", "--detach", tagged)
-        # actions/checkout, with fetch-depth: 0, fetches every branch; the step must not
-        # rely on that, so the clone's own origin/main is removed first.
-        self.git(self.checkout, "update-ref", "-d", "refs/remotes/origin/main")
-        assert step["shell"] == "bash"
-        script = self.work.parent / "step.sh"
-        script.write_text(step["run"], encoding="utf-8")
-        return subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
-            [tool("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-            env={**self.env, "GITHUB_SHA": tagged},
-            cwd=self.checkout,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-
-def test_the_release_goes_on_when_the_tagged_commit_is_on_main(
-    publish: dict[str, Any], tmp_path: Path
-) -> None:
-    origin = Origin(tmp_path)
-    tagged = origin.commit("release 3.1.0")
-    origin.commit("a later commit on main")
-    origin.publish("HEAD:main")
-
-    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
-
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert completed.stdout.strip().endswith(f"{tagged} is on main.")
-
-
-def test_the_release_stops_when_the_tagged_commit_is_not_on_main(
-    publish: dict[str, Any], tmp_path: Path
-) -> None:
-    origin = Origin(tmp_path)
-    origin.commit("main")
-    origin.publish("HEAD:main")
-    tagged = origin.commit("only on a branch")
-    origin.publish("HEAD:refs/heads/feature", f"{tagged}:refs/tags/v9.9.9")
-
-    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
-
-    assert completed.returncode == 1
-    assert completed.stdout.startswith(
-        "::error title=Release not from main::"
-        f"The release tag names {tagged}, which is not on main."
-    )
-
-
-def test_a_tag_named_origin_main_does_not_stand_in_for_main(
-    publish: dict[str, Any], tmp_path: Path
-) -> None:
-    # git resolves the short name origin/main to refs/tags/origin/main before
-    # refs/remotes/origin/main, and the checkout fetches every tag.
-    origin = Origin(tmp_path)
-    origin.commit("main")
-    origin.publish("HEAD:main")
-    tagged = origin.commit("only on a branch")
-    origin.publish("HEAD:refs/heads/feature", f"{tagged}:refs/tags/origin/main")
-
-    completed = origin.check(find_step(publish, MAIN_CHECK_STEP), tagged)
-
-    assert completed.returncode == 1, completed.stdout + completed.stderr
-    assert completed.stdout.startswith("::error title=Release not from main::")
-
-
-def test_the_main_check_reads_the_whole_history(publish: dict[str, Any]) -> None:
-    (checkout,) = [
-        s
-        for s in publish["jobs"]["main-check"]["steps"]
-        if "actions/checkout@" in s.get("uses", "")
-    ]
-    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
 
 
 # --- every pull-requests: write grant says why ------------------------------------

@@ -1,9 +1,9 @@
 from typing import TYPE_CHECKING
 
 from permit.api.access_requests import AccessRequestsApi
+from permit.api.base import BasePermitApi
 from permit.api.condition_set_rules import ConditionSetRulesApi
 from permit.api.condition_sets import ConditionSetsApi
-from permit.api.deprecated import DeprecatedApi
 from permit.api.environments import EnvironmentsApi
 from permit.api.groups import GroupsApi
 from permit.api.pdps import PdpsApi
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from permit._sync_types import SyncAccessRequestsApi as SyncAccessRequestsApi
     from permit._sync_types import SyncConditionSetRulesApi as SyncConditionSetRulesApi
     from permit._sync_types import SyncConditionSetsApi as SyncConditionSetsApi
-    from permit._sync_types import SyncDeprecatedApi as SyncDeprecatedApi
     from permit._sync_types import SyncEnvironmentsApi as SyncEnvironmentsApi
     from permit._sync_types import SyncGroupsApi as SyncGroupsApi
     from permit._sync_types import SyncPdpsApi as SyncPdpsApi
@@ -60,9 +59,6 @@ else:
 
     class SyncConditionSetsApi(ConditionSetsApi, metaclass=SyncClass):
         """Blocking variant of `ConditionSetsApi`."""
-
-    class SyncDeprecatedApi(DeprecatedApi, metaclass=SyncClass):
-        """Blocking variant of `DeprecatedApi`."""
 
     class SyncEnvironmentsApi(EnvironmentsApi, metaclass=SyncClass):
         """Blocking variant of `EnvironmentsApi`."""
@@ -119,7 +115,7 @@ else:
         """Blocking variant of `UsersApi`."""
 
 
-class SyncPermitApiClient(SyncDeprecatedApi):
+class SyncPermitApiClient(BasePermitApi):
     """Blocking variant of `PermitApiClient`."""
 
     def __init__(self, config: PermitConfig) -> None:

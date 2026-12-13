@@ -24,26 +24,22 @@ Each call goes through the async and the blocking client, and every request is s
 local ``pytest_httpserver``, so no API key or PDP is needed.
 """
 
-import asyncio
-import inspect
+import gc
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
-from operator import attrgetter
+from contextlib import contextmanager
 from typing import NamedTuple
 
 import pytest
-from loguru import logger
 from pytest_httpserver import HTTPServer
 
-from permit import Permit
 from permit.config import PermitConfig
 from permit.exceptions import PermitApiDetailedError, PermitApiError, PermitConnectionError
-from permit.sync import Permit as SyncPermit
-from permit.utils.sdk_logger import REDACTED, sdk_logger
+from permit.utils.sdk_logger import REDACTED
 from tests.facts_methods import USER
-from tests.utils import FACTS, Call, call, offline_config
+from tests.utils import FACTS, Call, SdkRecord, call, invoke_permit, offline_config
 
 FLAVOURS = ["async", "sync"]
 # Long enough for the SDK to redact it.
@@ -142,25 +138,30 @@ def secret_config(httpserver: HTTPServer) -> PermitConfig:
     return config
 
 
-def invoke(config: PermitConfig, flavour: str, target: Call) -> object:
-    """Call ``permit.<target.path>`` on a new async or blocking client, then close it."""
-    if flavour == "async":
-
-        async def run() -> object:
-            async with Permit(config) as permit:
-                return await attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-
-        return asyncio.run(run())
-    with SyncPermit(config) as permit:
-        result = attrgetter(target.path)(permit)(*target.args, **target.kwargs)
-    assert not inspect.isawaitable(result)
-    return result
-
-
 def serve(httpserver: HTTPServer, route: Route, answer: Answer, status: int) -> None:
     httpserver.expect_request(route.path, method=route.method).respond_with_data(
         answer.body, status=status, content_type=answer.content_type
     )
+
+
+@contextmanager
+def no_garbage_collection() -> Generator[None]:
+    """Pause the cyclic garbage collector, so that it never runs inside the JSON parser.
+
+    On Python 3.11 a collection runs at the allocation that triggers it, which can be inside
+    the parser of the nested-too-deep body, a few levels short of the recursion limit. There
+    calls from C and from Python count against the same limit, so each finalizer the
+    collection runs, such as the one every ``LoopSessions`` registers, fails with a
+    RecursionError, and so does pytest's report of it, which fails the test. From Python 3.12
+    a collection waits for the interpreter's next periodic check, outside the parser.
+    """
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def raise_from(
@@ -170,11 +171,14 @@ def raise_from(
     route: Route,
     raises: type[Exception],
 ) -> Exception:
-    """Call ``route``, which must raise ``raises`` after exactly one request."""
+    """Call ``route``, which must raise ``raises`` after exactly one request.
+
+    The call runs without garbage collection: see ``no_garbage_collection()``.
+    """
     if route.path.startswith("/facts/"):
         config.proxy_facts_via_pdp = True
-    with pytest.raises(raises) as raised:
-        invoke(config, flavour, route.call)
+    with no_garbage_collection(), pytest.raises(raises) as raised:
+        invoke_permit(config, flavour, route.call)
     assert len(httpserver.log) == 1
     return raised.value
 
@@ -229,7 +233,7 @@ def test_a_2xx_json_answer_is_returned_as_the_api_sent_it(
     user = {**USER, "attributes": {"note": SECRET}}
     serve(httpserver, route, Answer(json.dumps(user).encode(), content_type), 200)
 
-    result = invoke(secret_config, flavour, route.call)
+    result = invoke_permit(secret_config, flavour, route.call)
 
     assert getattr(result, "key", None) == "alice"
     assert getattr(result, "attributes", None) == {"note": SECRET}
@@ -306,29 +310,9 @@ def test_a_pdp_answer_that_is_not_json_raises_a_connection_error_with_its_text(
 # --- the log record, the redaction and the cut -------------------------------------------
 
 
-@pytest.fixture
-def error_records() -> Iterator[list[str]]:
-    """The messages of the ERROR records the SDK logs during the test.
-
-    The client the test creates logs at ERROR and up; the SDK logger's settings and
-    loguru's switch for the package are put back afterwards.
-    """
-    saved = vars(sdk_logger).copy()
-    logger.enable("permit")
-    messages: list[str] = []
-    sink_id = logger.add(
-        lambda message: messages.append(message.record["message"]), level="ERROR", filter="permit"
-    )
-    yield messages
-    logger.remove(sink_id)
-    vars(sdk_logger).update(saved)
-    if saved["_disabled_package"]:
-        logger.disable("permit")
-
-
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_the_2xx_answer_is_logged_at_error_and_raised_redacted_and_cut(
-    httpserver: HTTPServer, error_records: list[str], flavour: str
+    httpserver: HTTPServer, sdk_records: list[SdkRecord], flavour: str
 ) -> None:
     """The key is replaced before the body is cut, so no part of it shows."""
     url = httpserver.url_for("").rstrip("/")
@@ -345,7 +329,8 @@ def test_the_2xx_answer_is_logged_at_error_and_raised_redacted_and_cut(
     error = raise_from(httpserver, config, flavour, route, PermitApiError)
 
     message = str(error)
-    assert error_records == [f"[Permit] {message}"]
+    errors = [record.message for record in sdk_records if record.level == "ERROR"]
+    assert errors == [f"[Permit] {message}"]
     shown = f"<{'x' * 984}{REDACTED}{'y' * 5}... ({50_000 - 5} more characters)"
     assert isinstance(error, PermitApiError)
     assert error.details == {"details": shown}
@@ -361,11 +346,11 @@ def test_the_nested_body_is_too_deep_for_the_json_parser_in_any_thread() -> None
     whose stack is larger on macOS. From Python 3.14 the stack bounds how deep the parser goes.
     """
     body = UNDECODABLE["nested-too-deep"].body
-    with ThreadPoolExecutor(max_workers=1) as thread:
+    with no_garbage_collection(), ThreadPoolExecutor(max_workers=1) as thread:
         parsed = thread.submit(json.loads, body)
         with pytest.raises(RecursionError):
             parsed.result()
-    with pytest.raises(RecursionError):
+    with no_garbage_collection(), pytest.raises(RecursionError):
         json.loads(body)
 
 

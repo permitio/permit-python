@@ -4,7 +4,9 @@ These tests live apart from the SDK's own tests and run in their own CI job; see
 in this directory. The scanner is loaded from the skill folder, the way a customer runs it, and
 pointed at the sample apps in fixtures/: v2_app is written against permit 2.x, v3_app is the
 same app migrated to 3.0.0. The docs are checked against each other, against the scanner and
-against permit/api/deprecated.py, so a change to one that the others miss fails here.
+against the SDK, so a change to one that the others miss fails here. MIGRATION.md holds two
+guides; this skill follows the second, from 2.x to 3.0.0, and the tests read only that one.
+test_migration_skill_4.py covers the first and the permit-python-4-migration skill.
 
 The sample apps' dependency files are stored as *.fixture, and sample_app() restores their real
 names in a temporary copy. Under their real names, GitHub's dependency graph would read v2_app's
@@ -20,7 +22,6 @@ import functools
 import hashlib
 import importlib
 import importlib.util
-import inspect
 import json
 import os
 import re
@@ -55,13 +56,13 @@ from permit.api.models import (
     UserUpdate,
 )
 from permit.sync import Permit as SyncPermit
-from permit.utils.pydantic_version import PYDANTIC_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / "skills" / "permit-python-3-migration"
 SCANNER = SKILL_DIR / "scripts" / "scan.py"
 CHANGES = SKILL_DIR / "references" / "changes.md"
 MIGRATION = REPO_ROOT / "MIGRATION.md"
+GUIDE_HEADING = "# Upgrading from permit 2.x to 3.0.0"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SAFE = "SAFE"
 REVIEW = "NEEDS-REVIEW"
@@ -122,15 +123,20 @@ def findings(root: Path) -> list[Row]:
     return [(item.path, item.line, item.change, item.safety) for item in scan.Project(root).scan()]
 
 
-@functools.cache
-def sample_app(name: str) -> Path:
+def copy_sample_app(name: str, target: Path) -> Path:
     """Copy a sample app out of the repo and give its *.fixture files their real names."""
-    target = Path(tempfile.mkdtemp(prefix="permit-migration-")) / name
-    atexit.register(shutil.rmtree, target.parent, ignore_errors=True)
     shutil.copytree(FIXTURES / name, target, ignore=shutil.ignore_patterns("__pycache__"))
     for path in target.rglob("*.fixture"):
         path.rename(path.with_suffix(""))
     return target
+
+
+@functools.cache
+def sample_app(name: str) -> Path:
+    """A copy of a sample app in a temporary directory, made once per run and shared."""
+    target = Path(tempfile.mkdtemp(prefix="permit-migration-")) / name
+    atexit.register(shutil.rmtree, target.parent, ignore_errors=True)
+    return copy_sample_app(name, target)
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -217,6 +223,7 @@ def test_git_tracks_every_fixture_file() -> None:
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
     )
 
     assert result.returncode == 1, (
@@ -274,6 +281,7 @@ def test_json_report_matches_the_findings_and_names_the_changes() -> None:
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
     )
 
     assert result.returncode == 0, result.stderr
@@ -859,9 +867,9 @@ def test_audit_log_objects_need_an_isinstance_check_not_a_none_check(tmp_path: P
 
 def test_audit_log_objects_default_to_an_empty_dict() -> None:
     """What A4 in the docs and the scanner's message say: `is not None` does not guard `objects`."""
-    field = DetailedAuditLogModel.__fields__["objects"]
+    field = DetailedAuditLogModel.model_fields["objects"]
 
-    assert field.required is False
+    assert field.is_required() is False
     assert field.default == {}
     assert not isinstance(field.default, AuditLogObjectsModel)
 
@@ -989,6 +997,26 @@ def test_audit_log_objects_default_to_an_empty_dict() -> None:
                 (13, "D1", REVIEW),
             ],
             id="pep621",
+        ),
+        pytest.param(
+            "pyproject.toml",
+            """
+            [project]
+            dependencies = [
+                "permit>=2.8,<3",  # pinned below "pydantic==2.3.0" by a comment
+            ]
+            """,
+            [(3, "P1", SAFE)],
+            id="quoted-text-in-a-comment",
+        ),
+        pytest.param(
+            "pyproject.toml",
+            """
+            [project.optional-dependencies]
+            git = ["permit @ git+https://example.com/permit.git#egg=permit"]  # "pydantic==2.3.0"
+            """,
+            [(2, "P1", REVIEW)],
+            id="hash-in-a-string",
         ),
         pytest.param(
             "pyproject.toml",
@@ -1309,6 +1337,26 @@ def test_a_compiled_requirements_file_is_a_lock_not_a_declaration(tmp_path: Path
     assert project.summary()["permit_locked"] == ["requirements.txt:5: 2.8.3"]
 
 
+def test_requirements_files_included_with_r_or_c_are_scanned_whatever_their_names(
+    tmp_path: Path,
+) -> None:
+    write(tmp_path, {"outside.txt": "pydantic==2.3.0\n"})
+    project = write(
+        tmp_path / "project",
+        {
+            "requirements.txt": "-r reqs/base.txt\n-c ../outside.txt\n--constraint=reqs/pins.txt\n",
+            "reqs/base.txt": "permit>=2.8,<3\n-r base.txt\n-r missing.txt\n",
+            "reqs/pins.txt": "pydantic==2.3.0\n",
+            "reqs/unused.txt": "aiohttp==3.12.14\n",
+        },
+    )
+
+    assert findings(project) == [
+        ("reqs/base.txt", 1, "P1", SAFE),
+        ("reqs/pins.txt", 1, "C3", SAFE),
+    ]
+
+
 # ---------------------------------------------------------------------------
 # What the scanner walks, and how it behaves as a command
 # ---------------------------------------------------------------------------
@@ -1341,18 +1389,27 @@ def test_a_file_that_does_not_parse_is_skipped_and_reported(tmp_path: Path) -> N
     assert [item["path"] for item in project.skipped] == ["broken.py"]
 
 
-def test_scanner_does_not_modify_the_project() -> None:
-    root = sample_app("v2_app")
+def test_scanner_does_not_modify_the_project(tmp_path: Path) -> None:
+    # A copy of its own: a file a scan wrote into the shared copy would already be there.
+    root = copy_sample_app("v2_app", tmp_path / "v2_app")
 
-    def digest() -> dict[str, str]:
+    def digest() -> dict[str, str | None]:
         return {
-            str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+            path.relative_to(root).as_posix(): (
+                hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+            )
             for path in root.rglob("*")
-            if path.is_file()
         }
 
     before = digest()
-    subprocess.run([sys.executable, str(SCANNER), str(root)], capture_output=True, check=True)
+    for arguments in ([], ["--json"]):
+        subprocess.run(
+            [sys.executable, str(SCANNER), str(root), *arguments],
+            capture_output=True,
+            check=True,
+            timeout=120,
+        )
+
     assert digest() == before
 
 
@@ -1371,7 +1428,7 @@ def test_exit_status_is_non_zero_only_for_usage_errors(
     values = {"fixture": str(sample_app("v2_app")), "missing": str(tmp_path / "missing")}
     command = [sys.executable, str(SCANNER), *(argument.format(**values) for argument in arguments)]
 
-    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
 
     assert result.returncode == status, result.stderr
 
@@ -1441,16 +1498,6 @@ def test_skill_frontmatter_has_only_a_valid_name_and_description() -> None:
         assert trigger in description
 
 
-def test_skill_passes_the_skill_creator_validator() -> None:
-    quick_validate = pytest.importorskip(
-        "quick_validate", reason="skill-creator's quick_validate is not on the path"
-    )
-
-    valid, message = quick_validate.validate_skill(SKILL_DIR)
-
-    assert valid, message
-
-
 def flat(text: str) -> str:
     """Text with its line wrapping undone, so a phrase can be found wherever the lines break."""
     return " ".join(text.split())
@@ -1512,17 +1559,26 @@ def test_skill_is_self_contained_and_small() -> None:
 # ---------------------------------------------------------------------------
 
 
+def read(path: Path) -> str:
+    """A doc's text; for MIGRATION.md, its 2.x to 3.0.0 guide, the one this skill follows."""
+    text = path.read_text()
+    if path != MIGRATION:
+        return text
+    assert text.count(f"\n{GUIDE_HEADING}\n") == 1, f"MIGRATION.md has no {GUIDE_HEADING!r}"
+    return text[text.index(f"\n{GUIDE_HEADING}\n") + 1 :]
+
+
 def doc_section(path: Path, change: str) -> str:
     """The text under a change's `### ID. Title` heading, up to the next heading."""
     match = re.search(
-        rf"^### {change}\. .*?(?=^##)", path.read_text() + "\n## end", re.MULTILINE | re.DOTALL
+        rf"^### {change}\. .*?(?=^##)", read(path) + "\n## end", re.MULTILINE | re.DOTALL
     )
     assert match, f"{path.name} has no section for {change}"
     return match.group(0)
 
 
 def change_headings(path: Path) -> dict[str, str]:
-    headings = re.findall(r"^#{2,4} ([A-Z]\d+)\. (.+)$", path.read_text(), re.MULTILINE)
+    headings = re.findall(r"^#{2,4} ([A-Z]\d+)\. (.+)$", read(path), re.MULTILINE)
     ids = [change for change, _ in headings]
     assert len(ids) == len(set(ids)), f"{path.name} has a change ID twice"
     return dict(headings)
@@ -1544,17 +1600,8 @@ def test_the_catalogue_contents_list_every_change() -> None:
         assert f"[{change}" in contents, change
 
 
-def deprecated_mapping() -> dict[str, str]:
-    source = (REPO_ROOT / "permit" / "api" / "deprecated.py").read_text()
-    mapping = {}
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_removal_notice":
-            old, new = (ast.literal_eval(arg) for arg in node.args)
-            mapping[old] = new
-    return mapping
-
-
 def doc_mapping(path: Path) -> dict[str, tuple[str, dict[str, str] | None]]:
+    """The flat methods' table. MIGRATION.md has one, in the 4.0 guide's R1, which D2 points to."""
     rows = re.findall(
         r"^\| `permit\.api\.(\w+)\(\)` \| `(permit\.[\w.]+)\(\)` \|(.*)\|$",
         path.read_text(),
@@ -1568,41 +1615,26 @@ def doc_mapping(path: Path) -> dict[str, tuple[str, dict[str, str] | None]]:
     return mapping
 
 
-def test_the_21_method_mapping_matches_the_sdk_in_both_docs_and_the_scanner() -> None:
-    sdk = deprecated_mapping()
+def test_the_21_method_mapping_matches_both_docs_and_the_scanner() -> None:
+    """The SDK's side, on both clients, is test_migration_skill_4.py's mapping test."""
     scanner = {
         old: (f"permit.{new}", renames) for old, (new, renames) in scan.DEPRECATED_METHODS.items()
     }
 
-    assert len(sdk) == 21
-    assert {old: new for old, (new, _) in scanner.items()} == sdk
+    assert len(scanner) == 21
     assert doc_mapping(CHANGES) == scanner
     assert doc_mapping(MIGRATION) == scanner
 
 
-def test_the_keyword_renames_match_the_sdk_signatures() -> None:
-    """A rename: the deprecated method and its replacement name one position differently."""
-    client = Permit(PermitConfig(token="permit_key_test"))
-    for old, (new, renames) in scan.DEPRECATED_METHODS.items():
-        replacement: Any = client
-        for part in new.split("."):
-            replacement = getattr(replacement, part)
-        old_parameters = list(inspect.signature(getattr(client.api, old)).parameters)
-        new_parameters = list(inspect.signature(replacement).parameters)
-        if renames is None:
-            assert old_parameters == ["user_key", "role_key", "tenant_key"], old
-            continue
-        expected = {
-            name: new_parameters[index]
-            for index, name in enumerate(old_parameters)
-            if index < len(new_parameters) and name != new_parameters[index]
-        }
-        assert renames == expected, old
-        assert len(old_parameters) == len(new_parameters), old
+# Modules permit 4.0 removed, and with them every name they held.
+REMOVED_MODULES = {"permit.api.deprecated"}
 
 
 def test_the_removed_names_really_are_gone() -> None:
     for module_name, name in scan.REMOVED:
+        if module_name in REMOVED_MODULES:
+            assert importlib.util.find_spec(module_name) is None, f"{module_name} still exists"
+            continue
         module = importlib.import_module(module_name)
         assert not hasattr(module, name), f"{module_name}.{name} still exists"
 
@@ -1654,13 +1686,26 @@ def test_the_removed_name_tables_match_the_scanner() -> None:
 # describe the upgrade to 3.0.0 and stay at it. A later 3.x release may raise one of these
 # floors (3.1.0 raises aiohttp's to 3.14.5 for advisories fixed in 3.14.4, and loguru's to
 # 0.8.0 and typing-extensions' to 4.16.0, the releases uv.lock pins), but never lowers one or
-# moves a ceiling. The current floors are checked against the scanner and section C3 by
+# moves a ceiling. permit 3.2.0's floors are checked against the scanner and section C3 by
 # test_every_runtime_floor_is_in_the_scanner_and_both_c3_sections.
 PERMIT_3_0_0_REQUIREMENTS = {
     "aiohttp": ">=3.14.3,<4",
     "loguru": ">=0.7.3,<1",
     "typing-extensions": ">=4.14.0,<5",
 }
+# What permit 3.x declared for pydantic, which the pydantic rows of those tables and the
+# scanner's pydantic floors describe. permit 4.0 supports pydantic 2 only (PER-16236).
+PERMIT_3_X_PYDANTIC_REQUIREMENTS = [
+    'pydantic>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.0,!=2.4.1; python_version < "3.13"',
+    (
+        "pydantic>=1.10.18,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*;"
+        ' python_version == "3.13"'
+    ),
+    (
+        "pydantic>=1.10.25,!=2.0.*,!=2.1.*,!=2.2.*,!=2.3.*,!=2.4.*,!=2.5.*,!=2.6.*,!=2.7.*,"
+        '!=2.8.*,!=2.9.*,!=2.10.*,!=2.11.*,!=2.12.*; python_version >= "3.14"'
+    ),
+]
 
 
 def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floors() -> None:
@@ -1670,6 +1715,7 @@ def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floo
     for dependency in dependencies:
         requirement = Requirement(dependency)
         requirements.setdefault(requirement.name.lower().replace("_", "-"), []).append(requirement)
+    requirements["pydantic"] = [Requirement(line) for line in PERMIT_3_X_PYDANTIC_REQUIREMENTS]
 
     def allowed(name: str, version: str, python: str) -> bool:
         for requirement in requirements[name]:
@@ -1688,7 +1734,7 @@ def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floo
 
     for path in (MIGRATION, CHANGES):
         cells = dict(
-            re.findall(r"^\s*\| `([\w-]+)` \| `[^|]*` \| (`.+) \|$", path.read_text(), re.MULTILINE)
+            re.findall(r"^\s*\| `([\w-]+)` \| `[^|]*` \| (`.+) \|$", read(path), re.MULTILINE)
         )
         assert set(cells) == {"aiohttp", "loguru", "typing-extensions", "pydantic"}, path.name
         for name in ("aiohttp", "loguru", "typing-extensions"):
@@ -1724,19 +1770,30 @@ def test_the_floor_tables_stay_at_3_0_0_and_the_scanner_follows_the_current_floo
         ]
 
 
+# What permit 3.2.0, the last 3.x minor, declares besides pydantic. A project upgrading from 2.x
+# gets 3.2.x, so the scanner and section C3 hold these floors. The 4.0 guide's V3 and the
+# permit-python-4-migration skill hold permit 4's, which test_migration_skill_4.py checks
+# against pyproject.toml.
+PERMIT_3_2_0_REQUIREMENTS = [
+    "aiohttp>=3.14.5,<4",
+    "multidict>=7.2.1,<8",
+    "loguru>=0.8.0,<1",
+    "dnspython>=2.9.2,<3",
+    "idna>=3.19,<4",
+    "typing-extensions>=4.16.0,<5",
+    "yarl>=1.25.1,<2",
+]
+
+
 def test_every_runtime_floor_is_in_the_scanner_and_both_c3_sections() -> None:
-    """A floor raised or added in pyproject.toml fails here until scan.py and both C3s name it.
+    """The floors permit 3.2.0 declares, in scan.py and both C3s.
 
     pydantic is left out: its floors differ per Python range, and the test above checks them.
     """
-    with (REPO_ROOT / "pyproject.toml").open("rb") as file:
-        dependencies = tomllib.load(file)["project"]["dependencies"]
     floors: dict[str, str] = {}
-    for dependency in dependencies:
+    for dependency in PERMIT_3_2_0_REQUIREMENTS:
         requirement = Requirement(dependency)
         name = requirement.name.lower().replace("_", "-")
-        if name == "pydantic":
-            continue
         bounds = {spec.operator: spec.version for spec in requirement.specifier}
         assert set(bounds) == {">=", "<"}, f"{dependency}: expected a >= floor and a < ceiling"
         assert name not in floors, f"{name} has more than one requirement line"
@@ -1759,7 +1816,7 @@ def test_the_staying_on_2x_advice_states_what_was_verified() -> None:
         (MIGRATION, "## Staying on 2.x for now"),
         (SKILL_DIR / "SKILL.md", "## Staying on 2.x"),
     ):
-        section = flat(path.read_text().split(heading, 1)[1].split("\n## ", 1)[0])
+        section = flat(read(path).split(heading, 1)[1].split("\n## ", 1)[0])
         for fact in (
             "aiohttp>=3.14.3",
             "anyio>=4.14.2",
@@ -1770,7 +1827,7 @@ def test_the_staying_on_2x_advice_states_what_was_verified() -> None:
             "aiohttp>=3.12.14,<4",
         ):
             assert fact in section, (path.name, fact)
-    assert "On Python 3.8 or 3.9 this is not possible." in flat(MIGRATION.read_text())
+    assert "On Python 3.8 or 3.9 this is not possible." in flat(read(MIGRATION))
     assert "the aiohttp and anyio fixes can't be installed" in flat(
         (SKILL_DIR / "SKILL.md").read_text()
     )
@@ -1790,12 +1847,36 @@ def test_flat_call():
 """
 
 
-def run_pytest_with(tmp_path: Path, options: list[str]) -> str:
-    """Run a test that makes one flat permit.api call under the given -W options."""
-    if PYDANTIC_VERSION < (2, 0):
-        # SKILL.md step 6 and D1: on pydantic 1, `import permit` warns once, so add this filter too.
-        options = [*options, "-W", "ignore:Support for pydantic 1:DeprecationWarning"]
-    (tmp_path / "test_flat.py").write_text(FLAT_CALL_TEST)
+# What the flat call raises on permit 4.0, which removed the flat methods.
+REMOVED_FLAT_METHOD = "AttributeError: 'SyncPermitApiClient' object has no attribute 'get_user'"
+
+# The warning permit 3.x issued for the flat call, which MIGRATION.md quotes.
+FLAT_METHOD_WARNING = (
+    "permit.api.get_user() is deprecated and will be removed in permit 4.0; "
+    "use permit.api.users.get() instead."
+)
+
+# permit 4.0 has no flat method left to warn, so these tests warn as permit 3.x's flat call did,
+# and as another library might.
+WARNINGS_TEST = f"""
+import warnings
+
+
+def test_flat_method_warning():
+    warnings.warn({FLAT_METHOD_WARNING!r}, DeprecationWarning, stacklevel=1)
+
+
+def test_another_library_warning():
+    warnings.warn("pkg_resources is deprecated as an API", DeprecationWarning, stacklevel=1)
+"""
+
+# The -W option the guide and SKILL.md give to fail on the flat methods only.
+NARROW_FILTER = "error:permit.api.:DeprecationWarning"
+
+
+def run_pytest_with(tmp_path: Path, options: list[str], tests: str = FLAT_CALL_TEST) -> str:
+    """Run ``tests``, by default one flat permit.api call, under the given -W options."""
+    (tmp_path / "test_flat.py").write_text(tests)
     # no:asyncio: pytest-asyncio, from the dev group, would load too, and from 1.5.0 it warns
     # that an option this test project has no config for is unset. Under -W error that warning,
     # not permit's, would fail the run.
@@ -1832,32 +1913,31 @@ def test_the_documented_warnings_as_errors_run_fails_on_a_flat_call(
 ) -> None:
     command = re.search(
         r"^\s*python -m pytest((?: -W (?:\"[^\"]+\"|[^\s\"]\S*))+)\s*$",
-        path.read_text(),
+        read(path),
         re.MULTILINE,
     )
     assert command, f"{path.name} has no `python -m pytest -W ...` command"
 
     output = run_pytest_with(tmp_path, shlex.split(command.group(1)))
 
-    # permit imports, and the flat call fails before it sends anything: the -W run finds it.
+    # permit imports under the options, and the flat call fails before it sends anything:
+    # permit 4.0 removed the method its 3.x warning was about.
     assert "1 failed" in output, output
-    assert "DeprecationWarning: permit.api.get_user() is deprecated" in output, output
+    assert REMOVED_FLAT_METHOD in output, output
 
 
 def test_the_documented_narrow_filter_fails_only_on_the_flat_methods(tmp_path: Path) -> None:
     for path in (SKILL_DIR / "SKILL.md", MIGRATION):
-        assert '-W "error:permit.api.:DeprecationWarning"' in path.read_text(), path.name
+        assert f'-W "{NARROW_FILTER}"' in read(path), path.name
 
-    output = run_pytest_with(tmp_path, ["-W", "error:permit.api.:DeprecationWarning"])
+    output = run_pytest_with(tmp_path, ["-W", NARROW_FILTER], WARNINGS_TEST)
 
-    assert "1 failed" in output, output
-    assert "DeprecationWarning: permit.api.get_user() is deprecated" in output, output
+    assert "1 failed, 1 passed" in output, output
+    assert "FAILED test_flat.py::test_flat_method_warning" in output, output
 
 
-def test_the_documented_filter_silences_the_flat_methods(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    text = MIGRATION.read_text()
+def test_the_documented_filter_silences_the_flat_methods() -> None:
+    text = read(MIGRATION)
     code = re.search(r"In code: `(warnings\.filterwarnings\(.+\))`\.", text)
     assert code, "MIGRATION.md has no in-code filter"
     ini_filter = re.search(r"^\s*ignore:(permit\\\.api.+):DeprecationWarning$", text, re.MULTILINE)
@@ -1865,17 +1945,48 @@ def test_the_documented_filter_silences_the_flat_methods(
     assert f'message=r"{ini_filter.group(1)}"' in code.group(1), (
         "the ini and in-code filters differ"
     )
-    httpserver.expect_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        user_json("user-1")
-    )
-    client = Permit(config)
+    assert FLAT_METHOD_WARNING in flat(text)
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         with pytest.raises(DeprecationWarning):
-            asyncio.run(client.api.get_user("user-1"))
+            warnings.warn(FLAT_METHOD_WARNING, DeprecationWarning, stacklevel=1)
         exec(code.group(1), {"warnings": warnings})  # noqa: S102 - the guide's snippet under test
-        assert asyncio.run(client.api.get_user("user-1")).key == "user-1"
+        warnings.warn(FLAT_METHOD_WARNING, DeprecationWarning, stacklevel=1)
+
+
+# The other warnings permit 3.2.0 issued, which the guide says fail a run with warnings as errors.
+PERMIT_3X_WARNINGS = [
+    FLAT_METHOD_WARNING,
+    (
+        "PermitException is deprecated and will be removed in permit 4.0; "
+        "catch PermitConnectionError instead (in 4.0 it becomes a PermitError)."
+    ),
+    (
+        "log.log_as_json (json) is deprecated and will be removed in permit 4.0. It has no "
+        "effect: remove it from the log settings. For JSON logs, replace loguru's default sink "
+        "with a serialized one: logger.remove(), then logger.add(sys.stderr, serialize=True)."
+    ),
+    (
+        "Support for pydantic 1 is deprecated and will be removed in permit 4.0. "
+        "Upgrade to pydantic 2."
+    ),
+]
+
+
+@pytest.mark.parametrize("message", PERMIT_3X_WARNINGS)
+def test_the_documented_ini_filters_silence_each_3x_warning(message: str) -> None:
+    block = re.search(r"^\s*filterwarnings =\n(.*?)```", read(MIGRATION), re.DOTALL | re.MULTILINE)
+    assert block, "MIGRATION.md has no pytest.ini filterwarnings list"
+    entries = [line.strip() for line in block.group(1).splitlines() if line.strip()]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        for entry in entries:
+            action, pattern, category = entry.split(":")
+            assert (action, category) == ("ignore", "DeprecationWarning"), entry
+            warnings.filterwarnings("ignore", message=pattern, category=DeprecationWarning)
+        warnings.warn(message, DeprecationWarning, stacklevel=1)
 
 
 def diff_sides(change: str) -> tuple[str, str]:
@@ -1970,7 +2081,9 @@ def test_the_guide_a2_diff_calls_the_blocking_method_directly(
         run_snippet(before, {"asyncio": asyncio})
 
 
-@pytest.mark.parametrize("change", ["A3", "A6"])
+# Not A6: its diff imports permit.utils.pydantic_version, which permit 4.0 removes with
+# pydantic 1 support (PER-16236).
+@pytest.mark.parametrize("change", ["A3"])
 def test_the_guide_import_diffs_import_what_3_0_has(change: str) -> None:
     before, after = diff_sides(change)
 
@@ -1982,7 +2095,7 @@ def test_the_guide_import_diffs_import_what_3_0_has(change: str) -> None:
 def test_the_guide_a4_and_a5_diffs_handle_missing_values() -> None:
     # construct() skips validation, so a model can hold only the fields a snippet reads; the
     # pydantic plugin types it as if every required field had to be passed.
-    log = DetailedAuditLogModel.construct(pdp_config_id=None, objects={})  # type: ignore[call-arg, arg-type]
+    log = DetailedAuditLogModel.model_construct(pdp_config_id=None, objects={})  # type: ignore[call-arg, arg-type]
     before, after = diff_sides("A4")
     found = run_snippet(after, {"log": log, "AuditLogObjectsModel": AuditLogObjectsModel})
     assert (found["config_id"], found["user"]) == (None, None)
@@ -1990,8 +2103,8 @@ def test_the_guide_a4_and_a5_diffs_handle_missing_values() -> None:
         run_snippet(before, {"log": log})
 
     tuples = [
-        RelationshipTupleRead.construct(object_id=None),  # type: ignore[call-arg]
-        RelationshipTupleRead.construct(object_id=UUID(int=1)),  # type: ignore[call-arg]
+        RelationshipTupleRead.model_construct(object_id=None),  # type: ignore[call-arg]
+        RelationshipTupleRead.model_construct(object_id=UUID(int=1)),  # type: ignore[call-arg]
     ]
     before, after = diff_sides("A5")
     assert run_snippet(after, {"tuples": tuples})["ids"] == [UUID(int=1).hex]
@@ -2046,20 +2159,7 @@ def test_the_guide_w5_diff_matches_the_header_permit_sends(
         run_snippet(before, {"request": request, "token": config.token})
 
 
-def test_the_guide_t2_diff_uses_the_pydantic_v1_method(
-    httpserver: HTTPServer, config: PermitConfig
-) -> None:
-    httpserver.expect_request(f"{FACTS}/users/user-1", method="GET").respond_with_json(
-        user_json("user-1")
-    )
-    before, after = diff_sides("T2")
-
-    assert run_snippet(after, {"permit": Permit(config)})["data"]["key"] == "user-1"
-    with pytest.raises(AttributeError):
-        run_snippet(before, {"permit": Permit(config)})
-
-
-def test_the_guide_d2_diff_sends_the_same_requests(
+def test_the_guide_d2_diff_sends_the_requests_and_its_removed_calls_fail(
     httpserver: HTTPServer, config: PermitConfig
 ) -> None:
     assignment = {
@@ -2081,16 +2181,14 @@ def test_the_guide_d2_diff_sends_the_same_requests(
     before, after = diff_sides("D2")
 
     run_snippet(after, {"permit": Permit(config)})
-    replacement = [sent(request) for request, _ in httpserver.log]
-    httpserver.clear_log()
-    with pytest.warns(DeprecationWarning, match="is deprecated and will be removed in permit 4.0"):
-        run_snippet(before, {"permit": Permit(config)})
 
-    assert [sent(request) for request, _ in httpserver.log] == replacement
-    assert [request["path"] for request in replacement] == [
+    assert [sent(request)["path"] for request, _ in httpserver.log] == [
         f"{FACTS}/users/user-1",
         f"{FACTS}/users/user-1/roles",
     ]
+    # permit 4.0 removed the flat methods the old side calls.
+    with pytest.raises(AttributeError, match="has no attribute 'get_user'"):
+        run_snippet(before, {"permit": Permit(config)})
 
 
 def safety_markers(section: str) -> set[str]:

@@ -4,9 +4,6 @@
 ones type checkers treat as re-exported.
 """
 
-import typing as _typing
-import warnings as _warnings
-
 from permit.api.models import *  # noqa: F403 - every API model is part of the public surface
 from permit.config import PermitConfig
 from permit.enforcement.enforcer import Action, Resource, User
@@ -18,7 +15,6 @@ from permit.enforcement.interfaces import (
     UserInput,
 )
 from permit.exceptions import (
-    _PERMIT_EXCEPTION_DEPRECATION,
     PermitAlreadyExistsError,
     PermitApiDetailedError,
     PermitApiError,
@@ -28,19 +24,25 @@ from permit.exceptions import (
     PermitError,
     PermitNotFoundError,
     PermitValidationError,
-    _PermitException,  # ty: ignore[deprecated] - the SDK's own reference
 )
 from permit.permit import Permit
 from permit.utils.context import Context
-from permit.utils.deprecation import _warn_deprecated_name
-from permit.utils.pydantic_version import PYDANTIC_VERSION as _PYDANTIC_VERSION
 
-if _typing.TYPE_CHECKING:
-    # Deprecated, but still exported for existing callers: __getattr__ below serves it.
-    from permit.exceptions import PermitException  # type: ignore[deprecated]  # ty: ignore[deprecated]
 
-# PermitException is served by __getattr__ below, so a star import binds it with its warning.
-# tests/test_fix_permit_exception_deprecation.py fails when a public name is missing.
+def _drop_unnamable_names(namespace: dict[str, object]) -> None:
+    """Drop the names no import statement can name, such as ``RootModel[Union[...]]``.
+
+    pydantic 2.14 and later bind each parametrized model that permit.api.models builds in
+    that module, under such a name, and the star import above copies it here.
+    """
+    for name in [name for name in namespace if not name.isidentifier()]:
+        del namespace[name]
+
+
+_drop_unnamable_names(globals())
+del _drop_unnamable_names
+
+# tests/test_public_names.py fails when a public name is missing.
 __all__ = [
     "APIHistoryEventFullRead",
     "APIHistoryEventRead",
@@ -94,16 +96,11 @@ __all__ = [
     "ConditionSetType",
     "ConditionSetUpdate",
     "Context",
-    "DataGeneratorLibSchemasSchemaOpalDataConditionSetData",
     "DataGeneratorLibSchemasSchemaOpalDataDerivationSettings",
     "DataGeneratorLibSchemasSchemaOpalDataDerivedRole",
     "DataGeneratorLibSchemasSchemaOpalDataDerivedRoleRule",
     "DataGeneratorLibSchemasSchemaOpalDataFullData",
-    "DataGeneratorLibSchemasSchemaOpalDataResourceInstanceAttributeData",
     "DataGeneratorLibSchemasSchemaOpalDataResourceTypeData",
-    "DataGeneratorLibSchemasSchemaOpalDataRoleData",
-    "DataGeneratorLibSchemasSchemaOpalDataTenantData",
-    "DataGeneratorLibSchemasSchemaOpalDataUserData",
     "DataSourceConfig",
     "DataSourceEntryWithPollingInterval",
     "DerivedRoleBlockEdit",
@@ -223,7 +220,6 @@ __all__ = [
     "PaginatedResultAPIHistoryEventRead",
     "PaginatedResultAPIKeyRead",
     "PaginatedResultAccessRequestList",
-    "PaginatedResultAccessRequestRead",
     "PaginatedResultActivityLogEventRead",
     "PaginatedResultConditionSetRead",
     "PaginatedResultElementsConfigRead",
@@ -254,22 +250,16 @@ __all__ = [
     "PermitApiDetailedError",
     "PermitApiError",
     "PermitBackendSchemasSchemaDerivedRoleRuleDerivationSettings",
-    "PermitBackendSchemasSchemaOpalDataConditionSetData",
     "PermitBackendSchemasSchemaOpalDataDerivationSettings",
     "PermitBackendSchemasSchemaOpalDataDerivedRole",
     "PermitBackendSchemasSchemaOpalDataDerivedRoleRule",
     "PermitBackendSchemasSchemaOpalDataFullData",
-    "PermitBackendSchemasSchemaOpalDataResourceInstanceAttributeData",
     "PermitBackendSchemasSchemaOpalDataResourceTypeData",
-    "PermitBackendSchemasSchemaOpalDataRoleData",
-    "PermitBackendSchemasSchemaOpalDataTenantData",
-    "PermitBackendSchemasSchemaOpalDataUserData",
     "PermitConfig",
     "PermitConnectionError",
     "PermitContextChangeError",
     "PermitContextError",
     "PermitError",
-    "PermitException",
     "PermitNotFoundError",
     "PermitValidationError",
     "PolicyGuardRuleCreate",
@@ -405,29 +395,3 @@ __all__ = [
     "WebhookType",
     "WebhookUpdate",
 ]
-
-if _PYDANTIC_VERSION < (2, 0):
-    # Importing any permit module runs this file first, and only once per process, so this
-    # warns once. stacklevel=2 attributes the warning to the code that imported permit (the
-    # import machinery's frames are skipped), which Python shows by default when that is
-    # __main__.
-    _warnings.warn(
-        "Support for pydantic 1 is deprecated and will be removed in permit 4.0. "
-        "Upgrade to pydantic 2.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-
-
-def _getattr(name: str) -> object:
-    """Serve the deprecated `PermitException`, with its warning, to code that reads it."""
-    if name == "PermitException":
-        _warn_deprecated_name(_PERMIT_EXCEPTION_DEPRECATION)
-        return _PermitException  # ty: ignore[deprecated] - serves it with the warning
-    msg = f"module {__name__!r} has no attribute {name!r}"
-    raise AttributeError(msg)
-
-
-if not _typing.TYPE_CHECKING:
-    # The module __getattr__ (PEP 562), out of type checkers' sight like permit.exceptions' one.
-    __getattr__ = _getattr

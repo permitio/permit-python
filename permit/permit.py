@@ -52,15 +52,11 @@ class Permit:
             time such a client is created, at the line that creates it, so Python's default
             warning filter shows it once for each such line. A client that
             ``wait_for_sync()`` yields does not issue it again.
-        DeprecationWarning: When the ``log`` settings set ``json`` (``log_as_json``), to True
-            or False. The setting is not applied, and permit 4.0 removes it. It is issued at
-            the line that creates the client, each time, as the UserWarning is; a client that
-            ``wait_for_sync()`` yields does not issue it again.
     """
 
     def __init__(self, config: PermitConfig | None = None, **options: Any) -> None:
         self._config: PermitConfig = config if config is not None else PermitConfig(**options)
-        # The warnings below are issued at the line that created the client, past the blocking
+        # The warning below is issued at the line that created the client, past the blocking
         # client's __init__, which calls this one: no warnings.warn() stacklevel fits both.
         created_at = creation_site(self)
         # wait_for_sync() creates its client while keep_log_settings is set, from a client
@@ -72,7 +68,7 @@ class Permit:
         ):
             created_at.warn(facts_proxied_to_the_cloud_pdp(self._config.pdp), UserWarning)
 
-        configure_logger(self._config, created_at=created_at)
+        configure_logger(self._config)
         self._api_sessions = LoopSessions(ssl_context=self._config.ssl_context)
         self._pdp_sessions = LoopSessions(ssl_context=self._config.ssl_context)
         # A client made by wait_for_sync() uses the sessions of the client it was made from,
@@ -154,7 +150,7 @@ class Permit:
             pdp_url = permit.config.pdp
             ```
         """
-        return self._config.copy()
+        return self._config.model_copy()
 
     @contextmanager
     def wait_for_sync(

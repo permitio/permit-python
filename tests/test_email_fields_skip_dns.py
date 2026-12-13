@@ -3,8 +3,8 @@
 pydantic validates an EmailStr with email-validator, which installs dnspython. pydantic checks
 the address with check_deliverability=False, so building a model makes no DNS query: it neither
 waits on the network nor depends on it, and an advisory in dnspython's resolver or DNS message
-parsers does not reach permit. These tests keep that true on both pydantic majors, for a model
-built directly and for one the SDK builds from a request.
+parsers does not reach permit. These tests keep that true for a model built directly and for
+one the SDK builds from a request.
 """
 
 from datetime import UTC, datetime
@@ -75,7 +75,7 @@ def user_read(key: str, email: str) -> dict[str, Any]:
 @pytest.mark.usefixtures("no_dns")
 def test_building_a_model_with_an_email_field_makes_no_dns_lookup() -> None:
     user = UserCreate(key="user-1", email=EMAIL)
-    parsed = UserCreate.parse_obj({"key": "user-2", "email": EMAIL})
+    parsed = UserCreate.model_validate({"key": "user-2", "email": EMAIL})
 
     assert user.email == EMAIL
     assert parsed.email == EMAIL

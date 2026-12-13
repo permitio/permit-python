@@ -43,19 +43,14 @@ def _recorder(bodies: list[Any], payload: object) -> Callable[[Request], Respons
     return handler
 
 
-# --- bug 1: unguarded `from pydantic import parse_obj_as` --------------------
+# --- authorized_users() -------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_authorized_users_parses_pdp_response(
+async def test_authorized_users_sends_the_context_and_parses_pdp_response(
     httpserver: HTTPServer, enforcer: Enforcer
 ) -> None:
-    """Before the fix this raised TypeError under pydantic v2.
-
-    ``AuthorizedUsersResult`` is a pydantic v1 model, so the v2 ``parse_obj_as``
-    shim called ``BaseModel.validate(cls, obj)`` on it:
-    "BaseModel.validate() takes 2 positional arguments but 3 were given".
-    """
+    """The resource string is split into its parts, and the method's context is sent with it."""
     bodies: list[Any] = []
     pdp_response = {
         "resource": "document:readme",
@@ -226,48 +221,11 @@ async def test_filter_objects_keeps_per_resource_context_on_the_resource(
     assert entry["resource"]["context"] == {"branch": "main", "tenant": "t1"}
 
 
-USER_PERMISSIONS = {
-    "document:doc-1": {
-        "tenant": {"key": "t1", "attributes": {}},
-        "resource": {"key": "doc-1", "type": "document", "attributes": {"owner": "user_a"}},
-        "permissions": ["document:read", "document:update"],
-    }
-}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "pdp_response",
-    [USER_PERMISSIONS, {"result": {"permissions": USER_PERMISSIONS}}],
-    ids=["bare", "result.permissions"],
-)
-async def test_get_user_permissions_unwraps_both_pdp_response_shapes(
-    httpserver: HTTPServer, enforcer: Enforcer, pdp_response: dict[str, Any]
-) -> None:
-    """The PDP answers with the permissions map itself or with it under ``result.permissions``."""
-    bodies: list[Any] = []
-    httpserver.expect_request("/user-permissions", method="POST").respond_with_handler(
-        _recorder(bodies, pdp_response)
-    )
-
-    result = await enforcer.get_user_permissions("user_a", ["t1"], ["document:doc-1"], ["document"])
-
-    assert result == USER_PERMISSIONS
-    assert bodies == [
-        {
-            "user": {"key": "user_a"},
-            "tenants": ["t1"],
-            "resources": ["document:doc-1"],
-            "resource_types": ["document"],
-        }
-    ]
-
-
 # --- bug 3: snake_case user fields silently dropped --------------------------
 
 
 def test_user_input_accepts_snake_case_and_alias() -> None:
-    assert UserInput(key="u1", first_name="John", last_name="Doe", email="a@b.c").dict(
+    assert UserInput(key="u1", first_name="John", last_name="Doe", email="a@b.c").model_dump(
         exclude_unset=True
     ) == {
         "key": "u1",
@@ -275,7 +233,7 @@ def test_user_input_accepts_snake_case_and_alias() -> None:
         "last_name": "Doe",
         "email": "a@b.c",
     }
-    assert UserInput(key="u1", firstName="John", lastName="Doe").dict(exclude_unset=True) == {
+    assert UserInput(key="u1", firstName="John", lastName="Doe").model_dump(exclude_unset=True) == {
         "key": "u1",
         "first_name": "John",
         "last_name": "Doe",
@@ -339,7 +297,7 @@ async def test_check_does_not_modify_the_callers_resource_context(
 ) -> None:
     """The tenant is written into the context the SDK sends, not into the caller's dict.
 
-    ``ResourceInput.context`` is annotated ``dict[Any, Any]``, which pydantic v1
+    ``ResourceInput.context`` is annotated ``dict[Any, Any]``, which pydantic
     validates into a copy. A bare ``dict`` keeps the caller's object instead, and the
     tenant that ``_normalize_resource`` adds would then leak into it.
     """

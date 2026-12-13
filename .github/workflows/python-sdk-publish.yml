@@ -19,13 +19,16 @@ env:
   PYTHON_VERSION: "3.14"
 
 jobs:
-  # A release tag can name any commit, and a release from a branch would ship
-  # code main never reviewed. This fails unless the tagged commit is on main. A
-  # release runs this file as it is at the tagged commit, so the job stops only
-  # releases from commits whose copy has it; the pypi environment's rules and the
-  # release-tag ruleset stop the others (CONTRIBUTING.md, "Releasing").
-  main-check:
-    name: Tagged commit is on main
+  # A release tag can name any commit, and a release from a commit its branch
+  # never merged would ship code no pull request reviewed. This fails unless the
+  # tagged commit is on the branch the tag's major version is released from:
+  # main, or release/3.x for a 3.x security release. A release from release/3.x
+  # also fails while it is marked Latest. A release runs this file as it is at the
+  # tagged commit, so the job stops only releases from commits whose copy has it;
+  # the pypi environment's rules and the release-tag ruleset stop the others
+  # (CONTRIBUTING.md, "Releasing").
+  branch-check:
+    name: Tagged commit is on its release branch
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -35,19 +38,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # .github/scripts/test_ci_checks.py runs this step against a planted origin.
-      # The full ref name: git reads origin/main as a tag of that name first, and
-      # the checkout fetches every tag.
-      - name: Check that the tagged commit is on main
+      - name: Python setup
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # The tag goes through the environment, as in the build job.
+      # GH_TOKEN is the workflow's read-only token, with which the script asks
+      # whether a release from release/3.x is Latest.
+      # .github/scripts/test_check_release_branch.py runs this step against a
+      # planted origin.
+      - name: Check that the tagged commit is on its release branch
         shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          if ! git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main; then
-            echo "::error title=Release not from main::The release tag names ${GITHUB_SHA}, which is not on main. Tag a commit on main."
-            exit 1
-          fi
-          echo "${GITHUB_SHA} is on main."
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/scripts/check_release_branch.py
+          "${RELEASE_TAG}" "${GITHUB_SHA}" "${GITHUB_REPOSITORY}"
 
   # Every job of test.yml on the tagged commit, e2e tests included, as CI runs
   # them on a pull request (test.yml lists the ones a release skips). The
@@ -69,12 +77,12 @@ jobs:
   # bolting a scanner step onto the front of the publish job. A step that fails
   # inside the publish job can be skipped or reordered; a job that never runs
   # because its dependency failed cannot. The publish job is simply unreachable
-  # unless the scan succeeded, and the build waits for the main check and the
+  # unless the scan succeeded, and the build waits for the branch check and the
   # tests.
   build:
     name: Build distribution
     runs-on: ubuntu-24.04
-    needs: [main-check, test]
+    needs: [branch-check, test]
     # Each job here usually takes under a minute. The timeouts end a hung
     # step long before GitHub's default of six hours.
     timeout-minutes: 10
@@ -96,6 +104,7 @@ jobs:
           # by hand; the uv_build bound in [build-system] must allow the version.
           version: "0.13.12"
           checksum: "0bc2e0afabc7791518b20545e54bc5dec8c401b4063ce4b5060133a73210f8ee"
+          require-checksums: true
           # No cache on a job whose output is published: a poisoned cache
           # entry would flow straight into the release artifacts.
           enable-cache: false
@@ -116,6 +125,28 @@ jobs:
           uv run --no-project python .github/scripts/check_release_version.py
           "${RELEASE_TAG}" pyproject.toml
 
+      # SECURITY.md gives the date 3.x security fixes end. The 4.0.0 release
+      # pull request puts it in for the YYYY-MM-DD placeholder (CONTRIBUTING.md,
+      # Releasing), so a release whose SECURITY.md still has the placeholder
+      # fails here, before anything is built. .github/scripts/
+      # test_check_release_version.py runs this step.
+      - name: Check SECURITY.md has no date placeholder
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          grep -n 'YYYY-MM-DD' SECURITY.md || status=$?
+          if [[ "${status}" -eq 0 ]]; then
+            message="Replace YYYY-MM-DD in SECURITY.md with the date 3.x security fixes"
+            message+=" end, 12 months after this release, and release that commit."
+            echo "::error title=Date placeholder in SECURITY.md::${message}"
+            exit 1
+          fi
+          if [[ "${status}" -ne 1 ]]; then
+            echo "::error title=Unreadable SECURITY.md::grep could not read SECURITY.md."
+            exit 1
+          fi
+
       # The release tag is attacker-influenceable text, so it is passed through
       # the environment rather than interpolated into the shell body. zizmor
       # flags the `${{ }}`-in-run pattern as template-injection; env-passing is
@@ -132,7 +163,12 @@ jobs:
           # A whole-string bash match, NOT grep: grep is line-oriented, so a
           # multi-line tag would pass on the strength of its first line and
           # the remainder would still reach pyproject.toml.
-          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([a-z0-9.]*)$ ]]; then
+          # The form .github/scripts/check_release_version.py reads: X.Y.Z, then
+          # optionally aN, bN or rcN, .postN and .devN, in that order, with no
+          # leading zero in any number.
+          number='(0|[1-9][0-9]*)'
+          form="^${number}\.${number}\.${number}((a|b|rc)${number})?(\.post${number})?(\.dev${number})?\$"
+          if [[ ! "${version}" =~ ${form} ]]; then
             echo "::error title=Invalid release tag::'${RELEASE_TAG}' is not a valid PEP 440 version."
             exit 1
           fi
@@ -180,6 +216,7 @@ jobs:
           # The uv pinned in uv.lock, so a new uv release cannot change which
           # trees get scanned.
           version-file: "uv.lock"
+          require-checksums: true
           # This job resolves dependency trees for scanning and installs
           # nothing, so the cache buys nothing and only adds a poisoning
           # vector on a workflow that publishes artifacts.
@@ -205,7 +242,7 @@ jobs:
           # release downloads the binary and checks it against the checksums
           # of its Trivy release.
           cache: false
-          # The migration skill's sample apps pin vulnerable versions on
+          # The migration skills' sample apps pin vulnerable versions on
           # purpose and are never installed (skills/tests/README.md).
           skip-dirs: skills/tests/fixtures
           # uv.lock pins this repository's own CI environment, not what a
@@ -224,23 +261,17 @@ jobs:
           python .github/scripts/format_audit.py \
             "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
             "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
-            "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
             "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
-            "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
             "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
             "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
             "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
-            "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
             "docs-locked=/tmp/audit/trivy-docs-locked.json" \
             --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
             --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
-            --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
             --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
-            --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
             --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
             --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
             --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
-            --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
             --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
             --context "release ${RELEASE_TAG}" \
             --blocking >> "$GITHUB_STEP_SUMMARY"
@@ -277,20 +308,14 @@ jobs:
           python .github/scripts/format_audit.py \
             "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
             "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
-            "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
             "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
-            "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
             "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
             "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
-            "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
             --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
             --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
-            --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
             --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
-            --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
             --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
             --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
-            --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
             --gate
 
       - name: Upload audit artifacts

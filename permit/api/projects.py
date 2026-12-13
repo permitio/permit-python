@@ -1,17 +1,6 @@
-from typing import TYPE_CHECKING
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 from permit.api.base import BasePermitApi, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import ProjectCreate, ProjectRead, ProjectUpdate
 from permit.config import PermitConfig
 from permit.utils.model_input import ModelInput
@@ -25,7 +14,7 @@ class ProjectsApi(BasePermitApi):
         super().__init__(config)
         self.__projects = self._build_http_client("/v2/projects")
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> list[ProjectRead]:
         """Retrieves a list of projects.
 
@@ -50,7 +39,7 @@ class ProjectsApi(BasePermitApi):
     async def _get(self, project: str) -> ProjectRead:
         return await self.__projects.get(f"/{project}", model=ProjectRead)
 
-    @validate_arguments
+    @validated_call
     async def get(self, project_key: str) -> ProjectRead:
         """Retrieves a project by its key.
 
@@ -72,7 +61,7 @@ class ProjectsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self._get(project)
 
-    @validate_arguments
+    @validated_call
     async def get_by_key(self, project_key: str) -> ProjectRead:
         """Retrieves a project by its key.
 
@@ -96,7 +85,7 @@ class ProjectsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self._get(project)
 
-    @validate_arguments
+    @validated_call
     async def get_by_id(self, project_id: str) -> ProjectRead:
         """Retrieves a project by its ID.
 
@@ -120,7 +109,7 @@ class ProjectsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self._get(project)
 
-    @validate_arguments
+    @validated_call
     async def create(self, project_data: ModelInput[ProjectCreate]) -> ProjectRead:
         """Creates a new project.
 
@@ -139,7 +128,7 @@ class ProjectsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__projects.post("", model=ProjectRead, json=project_data)
 
-    @validate_arguments
+    @validated_call
     async def update(
         self, project_key: str, project_data: ModelInput[ProjectUpdate]
     ) -> ProjectRead:
@@ -164,7 +153,7 @@ class ProjectsApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ORGANIZATION)
         return await self.__projects.patch(f"/{project}", model=ProjectRead, json=project_data)
 
-    @validate_arguments
+    @validated_call
     async def delete(self, project_key: str) -> None:
         """Deletes a project.
 

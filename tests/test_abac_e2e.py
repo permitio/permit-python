@@ -3,7 +3,7 @@ import functools
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from typing import Any, Final, Protocol, TypeVar
+from typing import Any, Final
 
 import pytest
 from loguru import logger
@@ -21,16 +21,19 @@ from permit.api.models import (
     UserCreate,
 )
 from permit.exceptions import PermitApiError, PermitConnectionError
-from tests.utils import delete_and_check_gone, delete_quietly, handle_api_error, unique_key
+from tests.utils import (
+    PER_PAGE,
+    delete_and_check_gone,
+    delete_quietly,
+    find_by_key,
+    handle_api_error,
+    print_break,
+    unique_key,
+)
 
 pytestmark = pytest.mark.e2e
 
 
-def print_break() -> None:
-    print("\n\n ----------- \n\n")
-
-
-PER_PAGE: Final[int] = 100
 # RBAC grants usually reach the PDP within seconds. This is the suite's first
 # decision test, though: in CI it runs right after the endpoint tests' burst of
 # writes, against a PDP that started moments before, and there a new role's
@@ -77,33 +80,6 @@ async def wait_until(
         if time.monotonic() >= deadline:
             pytest.fail(f"timed out after {timeout}s waiting for {description}")
         await asyncio.sleep(interval)
-
-
-class _Keyed(Protocol):
-    @property
-    def key(self) -> str: ...
-
-
-KeyedT = TypeVar("KeyedT", bound=_Keyed)
-
-
-async def find_by_key(
-    list_page: Callable[[int], Awaitable[list[KeyedT]]], key: str
-) -> KeyedT | None:
-    """Find an object by key across all pages of a paginated list endpoint.
-
-    The environment is shared, so the object under test is not necessarily on
-    the first page and the total count is not something a test may assert on.
-    """
-    page = 1
-    while True:
-        items = await list_page(page)
-        for item in items:
-            if item.key == key:
-                return item
-        if len(items) < PER_PAGE:
-            return None
-        page += 1
 
 
 # The cloud PDP does not evaluate ABAC policies: it denies what a condition set

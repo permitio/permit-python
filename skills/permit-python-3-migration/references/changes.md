@@ -22,7 +22,7 @@ the site to the user with the recommendation, and apply what they choose).
 - Wire behaviour: [W1](#w1-an-explicit-none-is-sent-as-null) · [W2](#w2-usersassign_role-and-unassign_role-omit-unset-fields) ·
   [W3](#w3-elementslogin_as-sends-hyphenated-uuids) · [W4](#w4-a-3xx-response-raises) ·
   [W5](#w5-authorization-bearer) · [W6](#w6-the-deprecated-assign_role-and-unassign_role-use-the-users-route)
-- Deprecations, to be removed in 4.0: [D1. pydantic 1 support](#d1-pydantic-1-support-is-deprecated) ·
+- Deprecations, removed in 4.0: [D1. pydantic 1 support](#d1-pydantic-1-support-is-deprecated) ·
   [D2. The flat permit.api methods](#d2-the-flat-permitapi-methods-are-deprecated) ·
   [D3. pydantic 2 models in 4.0](#d3-in-40-the-sdks-models-become-pydantic-2-models)
 - [Bug fixes that change results](#bug-fixes-that-change-results) (usually no edit)
@@ -192,13 +192,16 @@ way. pydantic 2 methods on them fail type checking. They also always failed at r
   (`include`, `exclude`, `by_alias`, `exclude_unset`, `exclude_defaults`, `exclude_none`;
   `update`, `deep` for copy). **NEEDS-REVIEW** otherwise: `mode="json"` becomes
   `json.loads(model.json())`, and `model_fields` / `model_config` hold different objects.
+- In permit 4.0 the models are pydantic 2 models, and the pydantic 2 names are the ones to use
+  (permit-python-4-migration).
 
 ### T3. The mypy plugin
 
 No plugin is needed to type-check calls into permit. mypy users on pydantic 2 who want plugin
 checking of the SDK's models add `pydantic.v1.mypy`; `pydantic.mypy` does not recognise v1 models.
 Both can be listed: `plugins = pydantic.mypy, pydantic.v1.mypy`. No edit is required, and the
-scan does not report T3.
+scan does not report T3. In permit 4.0, `pydantic.mypy` checks the SDK's models too, and they
+don't need `pydantic.v1.mypy`.
 
 ## API
 
@@ -300,7 +303,7 @@ These names are gone in 3.0.0 but are not in the release notes' list of removed 
 
 | Name | Use instead | Safety |
 | --- | --- | --- |
-| `permit.PYDANTIC_VERSION`, `permit.api.models.PYDANTIC_VERSION`, `permit.pdp_api.base.PYDANTIC_VERSION` | `from permit.utils.pydantic_version import PYDANTIC_VERSION` | SAFE |
+| `permit.PYDANTIC_VERSION`, `permit.api.models.PYDANTIC_VERSION`, `permit.pdp_api.base.PYDANTIC_VERSION` | `from permit.utils.pydantic_version import PYDANTIC_VERSION`, which permit 4.0 removes in turn | SAFE |
 | `permit.enforcement.enforcer.set_if_not_none` | copy the helper: `if v is not None: d[k] = v` | SAFE |
 | `T`, `TModel`, `TData` from `permit.pdp_api.base` | define your own `TypeVar` | SAFE |
 | `BaseModel`, `Extra`, `Field` from `permit.pdp_api.base` | `pydantic.v1` | SAFE |
@@ -375,9 +378,11 @@ Every `Authorization` header uses `Bearer`, not `bearer`. The scheme is case-ins
 `/role_assignments`. Same effect. Replacing them (D2) makes the same request. Update HTTP mocks
 that expect `/role_assignments`. Not reported separately.
 
-## Deprecations, to be removed in 4.0
+## Deprecations, removed in 4.0
 
-permit 4.0 is a future major release. It removes D1 and D2, which still work in 3.x and warn with a `DeprecationWarning` that says what to use instead. D3 is a change 4.0 makes that 3.x cannot warn about.
+permit 4.0.0 removes D1 and D2, which still work in 3.x and warn with a `DeprecationWarning`
+that says what to use instead. D3 is a change 4.0 makes that 3.x cannot warn about. The
+permit-python-4-migration skill covers the upgrade to 4.0.
 
 ### D1. pydantic 1 support is deprecated
 
@@ -444,14 +449,15 @@ returned.
 No warning in 3.x: the models stay pydantic v1 models until 4.0, which makes them pydantic 2
 models. Then invalid input raises `pydantic.ValidationError`, which
 `except pydantic.v1.ValidationError` does not catch, and the v1 method names (`.dict()`,
-`.json()`, `.parse_obj()`, `.copy()`) warn.
+`.json()`, `.parse_obj()`, `.copy()`) warn. `==` between an SDK model and a dict, or a model of
+another class, is `False`, and a subclass's validator imported from `pydantic.v1` is refused.
 
 - Detect: `except pydantic.v1.ValidationError`, or `ValidationError` imported from `pydantic.v1`,
   around SDK calls; `isinstance(..., pydantic.v1.BaseModel)` on SDK objects; subclasses of SDK
   models.
 - Edit: with pydantic 2 installed, catch `(pydantic.ValidationError, pydantic.v1.ValidationError)`,
   which works in 3.x and in 4.0. Keep `.dict()` and `.json()` in 3.x, and leave the rest for the
-  4.0 upgrade. The scan does not report D3: check these by hand.
+  4.0 upgrade (permit-python-4-migration). The scan does not report D3: check these by hand.
 
 ## Bug fixes that change results
 
@@ -473,7 +479,8 @@ may change:
   matched the old message text needs updating.
 - With `proxy_facts_via_pdp`, `tenants.bulk_create()` / `bulk_delete()` go to the PDP's
   `/facts/bulk/tenants` instead of its users endpoint.
-- `resource_instances.list(detailed_key=...)` no longer raises `TypeError`.
+- `resource_instances.list(detailed_key=...)` no longer raises `TypeError`. permit 3.x
+  deprecates the argument and 4.0.0 removes it: use `list_detailed()`.
 - From 3.2.0, a 404 or 409 whose body is a plain `{"detail": "<text>"}` raises
   `PermitNotFoundError` or `PermitAlreadyExistsError`, not the base `PermitApiError`. Examples:
   `environments.get_copy_result()` for a task this environment did not start,

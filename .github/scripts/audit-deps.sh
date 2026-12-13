@@ -7,30 +7,25 @@
 # Needs uv, trivy and jq on PATH. .github/scripts/test_audit_deps.py runs it
 # against a real Trivy.
 #
-# Writes ten dependency trees to <output-dir>, each as a directory holding a
+# Writes seven dependency trees to <output-dir>, each as a directory holding a
 # file literally named requirements.txt, plus one Trivy report per tree:
 #
 #   runtime-ceiling/  + trivy-runtime-ceiling.json
 #       pyproject.toml [project].dependencies alone, current resolution. What
 #       a fresh `pip install permit` gets today.
 #   runtime-floor/    + trivy-runtime-floor.json
-#   runtime-floor-pydantic-v2/  + trivy-runtime-floor-pydantic-v2.json
 #       pyproject.toml [project].dependencies alone, lowest-direct: each direct
 #       dependency at the floor the PUBLISHED specs permit, the rest resolved as
-#       usual. The dependencies accept either pydantic major, and lowest-direct
-#       picks the lowest release they allow, which is a pydantic 1 release, so
-#       runtime-floor alone never scans a pydantic 2 floor.
-#       runtime-floor-pydantic-v2 holds pydantic to 2 and scans the lowest
-#       pydantic 2 (and the pydantic-core it pins) the specs permit.
+#       usual. That includes the lowest pydantic the specs permit, and the
+#       pydantic-core it pins.
 #   runtime-lowest/   + trivy-runtime-lowest.json
-#   runtime-lowest-pydantic-v2/  + trivy-runtime-lowest-pydantic-v2.json
 #       The same, resolved with lowest: every package, transitive ones
 #       included, at the lowest release the specs permit. A transitive
 #       dependency's minimum is set by whatever requires it, not by permit, so
 #       a consumer who already has an old release keeps it on `pip install
 #       permit`, as with the dnspython releases before 2.9.2 that
 #       email-validator allows (PER-20598).
-#   The four trees above are the lowest versions the published specs permit --
+#   The two trees above are the lowest versions the published specs permit --
 #   real consumer exposure. They matter most for a library with open `>=`
 #   ranges, and Dependabot never fixes them: its uv updates move uv.lock but
 #   never raise a floor. format_audit.py's FLOOR_TREES names them, with the two
@@ -44,11 +39,9 @@
 #       dependency resolves to another release on a newer Python when its newer
 #       releases need that Python or its requirement has a version marker.
 #   runtime-lowest-newest-python/  + trivy-runtime-lowest-newest-python.json
-#   runtime-lowest-pydantic-v2-newest-python/
-#                     + trivy-runtime-lowest-pydantic-v2-newest-python.json
-#       runtime-lowest and runtime-lowest-pydantic-v2 on the newest supported
-#       Python, where pydantic's floors are higher (1.10.25, and 2.13 with a
-#       newer pydantic-core and typing-inspection), so no 3.11 tree holds them.
+#       runtime-lowest on the newest supported Python, where pydantic's floor is
+#       higher (2.12.0, pyproject.toml's `python_version >= "3.14"` pydantic
+#       line, with a newer pydantic-core), so no 3.11 tree holds it.
 #   docs-locked/      + trivy-docs-locked.json
 #       [project].dependencies + the `docs` dependency group at the versions
 #       uv.lock pins, on the Python the API reference site is built on: what
@@ -64,7 +57,7 @@
 # it: a fresh resolution of it is nobody's install, and would hide an advisory
 # in a version the lock still holds.
 #
-# Plus pip-audit-<tree>.json (advisory only) for each of the ten trees.
+# Plus pip-audit-<tree>.json (advisory only) for each of the seven trees.
 #
 # format_audit.py knows which Python each tree is resolved on (TREE_PYTHONS), since an
 # entry in audit_exceptions.json applies to one Python only. Keep the two in step;
@@ -92,12 +85,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # worst case a consumer can legitimately be in.
 #
 # The lowest trees resolve on the oldest and the newest supported Python, the
-# lowest-direct ones on the oldest only. On 3.13 the pydantic 2 floor is 2.8.0,
-# between the 3.11 and 3.14 floors, so it is never resolved here. An advisory that
-# affects everything below its fixed version, which is almost every advisory,
-# affects the lower 3.11 floor whenever it affects a higher one, so it still fails
-# this gate. What is missed is an advisory confined to a range in the middle, as
-# CONTRIBUTING.md ("Dependencies") says.
+# lowest-direct ones on the oldest only. Python 3.12 and 3.13 have the 3.11
+# pydantic floor, so these trees hold every floor pyproject.toml sets. What is
+# missed is an advisory confined to a range in the middle, as CONTRIBUTING.md
+# ("Dependencies") says.
 OLDEST_PYTHON="3.11"
 # The newest Python in pyproject.toml's classifiers.
 NEWEST_PYTHON="3.14"
@@ -106,13 +97,10 @@ DOCS_PYTHON="3.14"
 TREES=(
   runtime-ceiling
   runtime-floor
-  runtime-floor-pydantic-v2
   runtime-lowest
-  runtime-lowest-pydantic-v2
   dev-ceiling
   runtime-ceiling-newest-python
   runtime-lowest-newest-python
-  runtime-lowest-pydantic-v2-newest-python
   docs-locked
 )
 
@@ -163,23 +151,15 @@ echo "::group::Resolving dependency trees"
 # ranges allow too, which is what a consumer can already have installed.
 # Passing pyproject.toml compiles [project].dependencies only; dependency
 # groups are added solely by an explicit --group.
-PYDANTIC_V2="${OUT}/pydantic-v2-constraint.txt"
 mkdir -p "${OUT}"
-echo "pydantic>=2" >"${PYDANTIC_V2}"
 compile_tree runtime-ceiling "${OLDEST_PYTHON}" "" "${REPO_ROOT}/pyproject.toml"
 compile_tree runtime-floor "${OLDEST_PYTHON}" "lowest-direct" "${REPO_ROOT}/pyproject.toml"
-compile_tree runtime-floor-pydantic-v2 "${OLDEST_PYTHON}" "lowest-direct" \
-  "${REPO_ROOT}/pyproject.toml" --constraints "${PYDANTIC_V2}"
 compile_tree runtime-lowest "${OLDEST_PYTHON}" "lowest" "${REPO_ROOT}/pyproject.toml"
-compile_tree runtime-lowest-pydantic-v2 "${OLDEST_PYTHON}" "lowest" \
-  "${REPO_ROOT}/pyproject.toml" --constraints "${PYDANTIC_V2}"
 compile_tree dev-ceiling "${OLDEST_PYTHON}" "" "${REPO_ROOT}/pyproject.toml" \
   --group "${REPO_ROOT}/pyproject.toml:dev"
 compile_tree runtime-ceiling-newest-python "${NEWEST_PYTHON}" "" "${REPO_ROOT}/pyproject.toml"
 compile_tree runtime-lowest-newest-python "${NEWEST_PYTHON}" "lowest" \
   "${REPO_ROOT}/pyproject.toml"
-compile_tree runtime-lowest-pydantic-v2-newest-python "${NEWEST_PYTHON}" "lowest" \
-  "${REPO_ROOT}/pyproject.toml" --constraints "${PYDANTIC_V2}"
 # uv export writes the docs group's tree from uv.lock for every Python and
 # platform, with markers; compiling that list of pins with --no-deps keeps the
 # pins whose markers match DOCS_PYTHON, at the versions the lock holds.

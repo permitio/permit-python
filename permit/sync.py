@@ -44,8 +44,6 @@ class Permit(AsyncPermit):
     Warns:
         UserWarning: When ``proxy_facts_via_pdp`` is on and ``pdp`` is the cloud PDP's
             address, as for the async client, ``permit.Permit``.
-        DeprecationWarning: When the ``log`` settings set ``json`` (``log_as_json``), which
-            permit 4.0 removes, as for the async client.
 
     Examples:
         ```python
@@ -94,7 +92,10 @@ class Permit(AsyncPermit):
 
         Raises:
             RuntimeError: If called on the client's own background thread, which it has to
-                stop and join.
+                stop and join. Also if the thread's event loop fails while this waits for the
+                calls in flight.
+            Exception: Whatever closing the HTTP connections raised, once the background
+                thread has stopped.
 
         Examples:
             ```python

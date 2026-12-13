@@ -48,7 +48,7 @@ from urllib.parse import urlsplit
 import aiohttp
 import pytest
 import trustme
-from pydantic.v1 import ValidationError
+from pydantic import ValidationError
 
 import permit
 from permit import Permit, PermitConfig
@@ -713,11 +713,11 @@ def _assigned(spoil: Spoil) -> PermitConfig:
 
 
 def _copied(spoil: Spoil) -> PermitConfig:
-    return PermitConfig(token="test-token").copy(update={"ssl_context": spoiled(spoil)})
+    return PermitConfig(token="test-token").model_copy(update={"ssl_context": spoiled(spoil)})
 
 
 def _constructed(spoil: Spoil) -> PermitConfig:
-    return PermitConfig.construct(token="test-token", ssl_context=spoiled(spoil))
+    return PermitConfig.model_construct(token="test-token", ssl_context=spoiled(spoil))
 
 
 def _changed_after_the_config_was_created(spoil: Spoil) -> PermitConfig:
@@ -728,8 +728,8 @@ def _changed_after_the_config_was_created(spoil: Spoil) -> PermitConfig:
 
 
 # Ways a config comes to hold a context its validator did not check: PermitConfig does not
-# validate on assignment, copy(update=...) and construct() skip the validators, and the
-# context is kept by reference.
+# validate on assignment, model_copy(update=...) and model_construct() skip the validators,
+# and the context is kept by reference.
 UNCHECKED_CONFIGS: dict[str, Callable[[Spoil], PermitConfig]] = {
     "assigned": _assigned,
     "copied with update": _copied,

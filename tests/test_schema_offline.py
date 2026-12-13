@@ -17,7 +17,7 @@ no API key and no ``/v2/api-key/scope`` lookup are needed.
 from typing import Any, NamedTuple
 
 import pytest
-from pydantic.v1 import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError
 from pytest_httpserver import HTTPServer
 
 from permit.api.condition_set_rules import ConditionSetRulesApi
@@ -80,7 +80,6 @@ from tests.utils import (
     call,
     error_details,
     invoke,
-    offline_config,
     sent,
     sent_headers,
 )
@@ -1233,10 +1232,10 @@ def test_request_and_response(
     elif isinstance(case.response, list):
         assert type(result) is list
         assert [type(item) for item in result] == [case.model] * len(case.response)
-        assert result == [case.model.parse_obj(item) for item in case.response]
+        assert result == [case.model.model_validate(item) for item in case.response]
     else:
         assert type(result) is case.model
-        assert result == case.model.parse_obj(case.response)
+        assert result == case.model.model_validate(case.response)
 
 
 # --- API errors ------------------------------------------------------------------------
@@ -1394,27 +1393,6 @@ def test_an_invalid_argument_is_rejected_before_sending(
 
 
 # --- proxy_facts_via_pdp ---------------------------------------------------------------
-
-
-@pytest.fixture
-def pdp_server(httpserver_ipv4: HTTPServer) -> HTTPServer:
-    """A server of its own for the PDP, so a request reaching it is told from one to the API."""
-    return httpserver_ipv4
-
-
-@pytest.fixture
-def proxy_config(httpserver: HTTPServer, pdp_server: HTTPServer) -> PermitConfig:
-    """The offline config with ``proxy_facts_via_pdp`` on and the PDP on ``pdp_server``."""
-    offline = offline_config(httpserver.url_for("").rstrip("/"))
-    return PermitConfig(
-        token=offline.token,
-        api_url=offline.api_url,
-        pdp=pdp_server.url_for("").rstrip("/"),
-        api_context=offline.api_context,
-        proxy_facts_via_pdp=True,
-        facts_sync_timeout=2.5,
-        facts_sync_timeout_policy="fail",
-    )
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)

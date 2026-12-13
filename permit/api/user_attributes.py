@@ -1,17 +1,6 @@
-from typing import TYPE_CHECKING
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
-
 from permit.api.base import BasePermitApi, SimpleHttpClient, pagination_params
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     ResourceAttributeCreate,
     ResourceAttributeRead,
@@ -47,7 +36,7 @@ class UserAttributesApi(BasePermitApi):
             f"/v2/schema/{self.config.api_context.project}/{self.config.api_context.environment}/users/attributes"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(self, page: int = 1, per_page: int = 100) -> list[ResourceAttributeRead]:
         """Lists the attributes defined on users.
 
@@ -73,7 +62,7 @@ class UserAttributesApi(BasePermitApi):
             "", model=list[ResourceAttributeRead], params=pagination_params(page, per_page)
         )
 
-    @validate_arguments
+    @validated_call
     async def get(self, attribute_key: str) -> ResourceAttributeRead:
         """Retrieves an attribute defined on users.
 
@@ -99,7 +88,7 @@ class UserAttributesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__attributes.get(f"/{attribute}", model=ResourceAttributeRead)
 
-    @validate_arguments
+    @validated_call
     async def create(
         self, attribute_data: ModelInput[ResourceAttributeCreate]
     ) -> ResourceAttributeRead:
@@ -125,7 +114,7 @@ class UserAttributesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__attributes.post("", model=ResourceAttributeRead, json=attribute_data)
 
-    @validate_arguments
+    @validated_call
     async def update(
         self, attribute_key: str, attribute_data: ModelInput[ResourceAttributeUpdate]
     ) -> ResourceAttributeRead:
@@ -159,7 +148,7 @@ class UserAttributesApi(BasePermitApi):
             f"/{attribute}", model=ResourceAttributeRead, json=attribute_data
         )
 
-    @validate_arguments
+    @validated_call
     async def delete(self, attribute_key: str) -> None:
         """Deletes an attribute defined on users, and the data related to it.
 

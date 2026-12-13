@@ -1,23 +1,17 @@
 from typing import TYPE_CHECKING, Any, Dict, List  # noqa: UP035 - public alias below
 
-from permit.utils.pydantic_version import PYDANTIC_VERSION
+from pydantic import ConfigDict, Field
 
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import BaseModel, Field
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import BaseModel, Field
-else:
-    from pydantic.v1 import BaseModel, Field
+from permit.api.model_base import PermitBaseModel
 
 
-class UserKey(BaseModel):
+class UserKey(PermitBaseModel):
     """A user identified by key only."""
 
     key: str
 
 
-class AssignedRole(BaseModel):
+class AssignedRole(PermitBaseModel):
     """A role a user holds in a tenant."""
 
     role: str  # role key
@@ -32,20 +26,18 @@ class UserInput(UserKey):
     spelling the PDP reads.
     """
 
-    class Config:
-        allow_population_by_field_name = True
+    model_config = ConfigDict(populate_by_name=True)
 
     first_name: str | None = Field(default=None, alias="firstName")
     last_name: str | None = Field(default=None, alias="lastName")
     email: str | None = None
     roles: list[AssignedRole] | None = None
-    # A parameterized dict, not a bare one: pydantic v1 validates it into a copy, and
-    # keeps the caller's object for a bare dict.
+    # Validated into a copy, so the query never holds the caller's object.
     attributes: dict[Any, Any] | None = None
 
     if TYPE_CHECKING:
         # Type checkers derive the constructor from the fields and know only the
-        # alias spelling; allow_population_by_field_name is invisible to them.
+        # alias spelling; populate_by_name is invisible to them.
         def __init__(
             self,
             *,
@@ -60,7 +52,7 @@ class UserInput(UserKey):
         ) -> None: ...
 
 
-class ResourceInput(BaseModel):
+class ResourceInput(PermitBaseModel):
     """A resource as sent to the PDP on an authorization query."""
 
     type: str  # namespace/type of resources/objects
@@ -72,7 +64,7 @@ class ResourceInput(BaseModel):
     context: dict[Any, Any] | None = None  # extra context
 
 
-class AuthorizedUserAssignment(BaseModel):
+class AuthorizedUserAssignment(PermitBaseModel):
     """A role assignment that grants a user the queried permission."""
 
     user: str = Field(..., description="The user that is authorized")
@@ -85,7 +77,7 @@ class AuthorizedUserAssignment(BaseModel):
 AuthorizedUsersDict = Dict[str, List[AuthorizedUserAssignment]]  # noqa: UP006
 
 
-class TenantDetails(BaseModel):
+class TenantDetails(PermitBaseModel):
     """A tenant as the PDP lists it in a `get_user_tenants()` or `check_all_tenants()` answer."""
 
     key: str = Field(..., description="The tenant key")
@@ -94,7 +86,7 @@ class TenantDetails(BaseModel):
     )
 
 
-class AuthorizedUsersResult(BaseModel):
+class AuthorizedUsersResult(PermitBaseModel):
     """The result of an `authorized_users()` query."""
 
     resource: str = Field(

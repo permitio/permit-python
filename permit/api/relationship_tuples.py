@@ -1,14 +1,4 @@
-from typing import TYPE_CHECKING, cast
-
-from permit.utils.pydantic_version import PYDANTIC_VERSION
-
-if TYPE_CHECKING:
-    # The v1 API is what runs under either pydantic major, so type-check against it.
-    from pydantic.v1 import validate_arguments
-elif PYDANTIC_VERSION < (2, 0):
-    from pydantic import validate_arguments
-else:
-    from pydantic.v1 import validate_arguments
+from typing import cast
 
 from permit.api.base import (
     BasePermitApi,
@@ -16,6 +6,7 @@ from permit.api.base import (
     pagination_params,
 )
 from permit.api.context import ApiContextLevel, ApiKeyAccessLevel
+from permit.api.model_base import validated_call
 from permit.api.models import (
     PaginatedResultRelationshipTupleDetailedRead,
     RelationshipTupleCreate,
@@ -63,7 +54,7 @@ class RelationshipTuplesApi(BasePermitApi):
             f"/v2/facts/{self.config.api_context.project}/{self.config.api_context.environment}/relationship_tuples"
         )
 
-    @validate_arguments
+    @validated_call
     async def list(  # noqa: PLR0917 - public signature; callers may pass these positionally
         self,
         page: int = 1,
@@ -112,7 +103,7 @@ class RelationshipTuplesApi(BasePermitApi):
             params=params,
         )
 
-    @validate_arguments
+    @validated_call
     async def list_detailed(
         self,
         *,
@@ -174,7 +165,7 @@ class RelationshipTuplesApi(BasePermitApi):
             params=params,
         )
 
-    @validate_arguments
+    @validated_call
     async def create(
         self, tuple_data: ModelInput[RelationshipTupleCreate]
     ) -> RelationshipTupleRead:
@@ -204,7 +195,7 @@ class RelationshipTuplesApi(BasePermitApi):
             "", model=RelationshipTupleRead, json=tuple_data
         )
 
-    @validate_arguments
+    @validated_call
     async def delete(self, tuple_data: ModelInput[RelationshipTupleDelete]) -> None:
         """Removes a relationship tuple.
 
@@ -224,7 +215,7 @@ class RelationshipTuplesApi(BasePermitApi):
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
         return await self.__relationship_tuples.delete("", json=tuple_data)
 
-    @validate_arguments
+    @validated_call
     async def bulk_create(
         self, tuples: ModelListInput[RelationshipTupleCreate]
     ) -> RelationshipTupleCreateBulkOperationResult:
@@ -257,7 +248,7 @@ class RelationshipTuplesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         tuples = cast("list[RelationshipTupleCreate]", tuples)
         return await self.__relationship_tuples.post(
             "/bulk",
@@ -265,7 +256,7 @@ class RelationshipTuplesApi(BasePermitApi):
             json=RelationshipTupleCreateBulkOperation(operations=tuples),
         )
 
-    @validate_arguments
+    @validated_call
     async def bulk_delete(
         self, tuples: ModelListInput[RelationshipTupleDelete]
     ) -> RelationshipTupleDeleteBulkOperationResult:
@@ -294,7 +285,7 @@ class RelationshipTuplesApi(BasePermitApi):
         """
         await self._ensure_access_level(ApiKeyAccessLevel.ENVIRONMENT_LEVEL_API_KEY)
         await self._ensure_context(ApiContextLevel.ENVIRONMENT)
-        # validate_arguments has already turned the argument into a list of models.
+        # validate_call has already turned the argument into a list of models.
         tuples = cast("list[RelationshipTupleDelete]", tuples)
         return await self.__relationship_tuples.delete(
             "/bulk",
