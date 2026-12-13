@@ -10,7 +10,7 @@ import ast
 import inspect
 import tomllib
 import warnings
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from operator import attrgetter
@@ -24,6 +24,8 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
+from pydantic.v1 import SecretBytes as V1SecretBytes
+from pydantic.v1 import SecretStr as V1SecretStr
 from pydantic.v1 import ValidationError
 from pytest_httpserver import HTTPServer
 from werkzeug import Request
@@ -62,7 +64,7 @@ from permit.pdp_api.pdp_api_client import SyncPDPApi
 from permit.utils import pydantic_version
 from permit.utils.context import ContextStore
 from permit.utils.deprecation import deprecated
-from tests.utils import FACTS, Call, call
+from tests.utils import FACTS, Call, call, invoke
 
 
 def role_assignment_read_payload() -> dict[str, Any]:
@@ -806,6 +808,75 @@ def test_jsonable_encoder_rejects_non_finite_decimals(value: str) -> None:
     # TypeError from comparing the Decimal's str exponent with 0.
     with pytest.raises(TypeError, match="JSON has no NaN or Infinity"):
         jsonable_encoder({"value": Decimal(value)})
+
+
+@pytest.mark.parametrize(
+    ("secret", "v1_secret", "sent"),
+    [
+        (pydantic.SecretStr("hunter2"), V1SecretStr("hunter2"), "**********"),
+        (pydantic.SecretStr(""), V1SecretStr(""), ""),
+        (pydantic.SecretBytes(b"hunter2"), V1SecretBytes(b"hunter2"), "**********"),
+        (pydantic.SecretBytes(b""), V1SecretBytes(b""), ""),
+    ],
+    ids=["SecretStr", "empty-SecretStr", "SecretBytes", "empty-SecretBytes"],
+)
+def test_jsonable_encoder_encodes_a_secret_as_pydantic_v1_does(
+    secret: object, v1_secret: object, sent: str
+) -> None:
+    encoded = jsonable_encoder({"secret": secret})
+
+    assert encoded == jsonable_encoder({"secret": v1_secret}) == {"secret": sent}
+
+
+class Credentials(pydantic.BaseModel):
+    """A caller's own model, from the pydantic that is installed, holding a secret."""
+
+    token: pydantic.SecretStr | pydantic.SecretBytes
+
+
+@pytest.mark.parametrize("flavour", ["async", "sync"])
+@pytest.mark.parametrize(
+    "secret",
+    [pydantic.SecretStr("hunter2"), pydantic.SecretBytes(b"hunter2")],
+    ids=["SecretStr", "SecretBytes"],
+)
+@pytest.mark.parametrize(
+    ("attributes", "sent_attributes"),
+    [
+        pytest.param(
+            lambda secret: {"token": secret}, {"token": "**********"}, id="in-a-dict-attribute"
+        ),
+        pytest.param(
+            lambda secret: {"credentials": Credentials(token=secret)},
+            {"credentials": {"token": "**********"}},
+            id="in-a-model-field",
+            # Older pydantic 2 releases (the floor lane's 2.4 and 2.8) warn from their own
+            # pydantic.v1 code: its isinstance check reads a pydantic 2 model's `__fields__`.
+            marks=pytest.mark.filterwarnings(
+                "ignore:The `__fields__` attribute is deprecated:DeprecationWarning"
+            ),
+        ),
+    ],
+)
+def test_a_pydantic_secret_in_a_request_body_is_sent_masked(
+    httpserver: HTTPServer,
+    config: PermitConfig,
+    *,
+    flavour: str,
+    secret: pydantic.SecretStr | pydantic.SecretBytes,
+    attributes: Callable[[Any], dict[str, Any]],
+    sent_attributes: dict[str, Any],
+) -> None:
+    """The secret classes of the pydantic that is installed, 1 or 2, go out as pydantic.v1's do."""
+    httpserver.expect_request(f"{FACTS}/users", method="POST").respond_with_json(
+        user_read_payload("user-1")
+    )
+
+    invoke(
+        config, flavour, call("users.create", {"key": "user-1", "attributes": attributes(secret)})
+    )
+
+    assert single_request(httpserver).get_json() == {"key": "user-1", "attributes": sent_attributes}
 
 
 @pytest.mark.parametrize(

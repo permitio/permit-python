@@ -3,6 +3,7 @@ name: Security
 # The weekly and manual dependency audit and secret scans of the whole history.
 # Pull requests and pushes to main run the same audit
 # (.github/actions/dependency-audit) and gitleaks on their new commits in test.yml.
+# A run on main starts this workflow on release/3.x too (main's release-3x job).
 on:
   # Weekly sweep. A dependency set that was clean when it merged does not stay
   # clean -- advisories are published against versions that already shipped, so
@@ -153,7 +154,8 @@ jobs:
         env:
           LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          REPO: ${{ github.repository }}
+          # The branch too: main runs this workflow as well, and posts to the same channel.
+          REPO: ${{ github.repository }} (${{ github.ref_name }})
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -236,7 +238,8 @@ jobs:
         if: steps.check.outputs.configured == 'true'
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REPO: ${{ github.repository }}
+          # The branch too: main runs this workflow as well, and posts to the same channel.
+          REPO: ${{ github.repository }} (${{ github.ref_name }})
           AUDIT_RESULT: ${{ needs.audit.result }}
           GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
           GITLEAKS_FINDINGS: ${{ needs.gitleaks.outputs.findings }}

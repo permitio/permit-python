@@ -1064,3 +1064,14 @@ def test_slack_raises_the_alarm_when_trufflehog_did_not_pass(
     assert "Where each working secret is was posted before this message." in text[-3]
     assert text[-2] == ">https://run"
     assert text[-1] == ":warning: *gitleaks: failure.* The history was not scanned. See https://run"
+
+
+def test_each_slack_message_names_the_branch_it_scanned(
+    security_workflow: dict[str, Any],
+) -> None:
+    # main runs this workflow too, and posts to the same channel.
+    branch_label = "${{ github.repository }} (${{ github.ref_name }})"
+    render = steps_named(security_workflow, "notify", "Render Slack message")
+    post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
+    assert render["env"]["REPO"] == branch_label
+    assert post["env"]["REPO"] == branch_label

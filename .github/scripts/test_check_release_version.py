@@ -84,7 +84,9 @@ def test_a_tag_without_the_v_fails_before_the_version_is_compared(tmp_path: Path
     )
 
 
-@pytest.mark.parametrize("tag", ["v3.1.0rc1", "v3.1.0.post1", "v3.1.0b2", "v3.1.0.dev0"])
+@pytest.mark.parametrize(
+    "tag", ["v3.1.0rc1", "v3.1.0.post1", "v3.1.0b2", "v3.1.0.dev0", "v3.1.0a1.post2.dev3"]
+)
 def test_the_suffix_of_a_tag_is_not_compared(tmp_path: Path, tag: str) -> None:
     result = check(tag, with_version(tmp_path, "3.1.0"))
 
@@ -102,7 +104,6 @@ def test_the_suffix_of_the_declared_version_is_not_compared(tmp_path: Path) -> N
     [
         ("v3.1.0", "3.0.0", "3.1.0"),
         ("v3.1.1rc1", "3.1.0", "3.1.1"),
-        ("v3.1.01", "3.1.0", "3.1.01"),
         ("v13.1.0", "3.1.0", "13.1.0"),
         ("v3.1.0", "3.1.01", "3.1.0"),
         ("v3.10.0", "3.1.0", "3.10.0"),
@@ -142,6 +143,23 @@ def test_a_tag_that_names_another_version_fails(
         " v3.1.0",
         "v3.1.0 ",
         "v٣.1.0",
+        # A leading zero names another version than the text says.
+        "v03.1.0",
+        "v3.01.0",
+        "v3.1.01",
+        "03.1.0",
+        # Not a version as PEP 440 normalizes it. A fourth number would publish a final
+        # release, 3.1.0.1, from a commit that declares 3.1.0.
+        "v3.1.0.1",
+        "v3.1.0.0",
+        "v3.1.0foo",
+        "v3.1.0.",
+        "v3.1.0rc",
+        "v3.1.0c1",
+        "v3.1.0rc01",
+        "v3.1.0post1",
+        "v3.1.0.post1rc1",
+        "3.1.0.1",
     ],
     ids=repr,
 )

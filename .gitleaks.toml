@@ -38,3 +38,11 @@ regexes = [
   # The API key of the scope-lookup test in tests/test_elements_offline.py.
   '''^test-api-key-0123456789$''',
 ]
+
+[[allowlists]]
+description = "Names in code"
+targetRules = ["generic-api-key"]
+regexes = [
+  # The type hint of _masked_secret's `secret` parameter in permit/api/encoders.py.
+  '''^Pydantic2SecretBytes$''',
+]
