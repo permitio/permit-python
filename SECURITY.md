@@ -21,14 +21,14 @@ with the release that has the fix. Please keep the issue private until then.
 ## Supported versions
 
 Bug fixes, security fixes and new features go to the latest minor version. The last 3.x minor
-version, 3.2.x, also gets security fixes, and only those, until YYYY-MM-DD, 12 months after
+version, 3.2.x, also gets security fixes, and only those, until 2027-12-13, 12 months after
 4.0.0's release date. They are released from the `release/3.x` branch. Security fixes include
 higher dependency minimums for advisories rated HIGH or above.
 
 | Version | Supported                       |
 | ------- | ------------------------------- |
 | 4.0.x   | Yes                             |
-| 3.2.x   | Security fixes until YYYY-MM-DD |
+| 3.2.x   | Security fixes until 2027-12-13 |
 | < 3.2   | No                              |
 
 permit 4.0 and 3.2 require Python 3.11 or later, and permit 4.0 requires pydantic 2. A release
