@@ -843,13 +843,20 @@ class Credentials(pydantic.BaseModel):
 @pytest.mark.parametrize(
     ("attributes", "sent_attributes"),
     [
-        (lambda secret: {"token": secret}, {"token": "**********"}),
-        (
+        pytest.param(
+            lambda secret: {"token": secret}, {"token": "**********"}, id="in-a-dict-attribute"
+        ),
+        pytest.param(
             lambda secret: {"credentials": Credentials(token=secret)},
             {"credentials": {"token": "**********"}},
+            id="in-a-model-field",
+            # Older pydantic 2 releases (the floor lane's 2.4 and 2.8) warn from their own
+            # pydantic.v1 code: its isinstance check reads a pydantic 2 model's `__fields__`.
+            marks=pytest.mark.filterwarnings(
+                "ignore:The `__fields__` attribute is deprecated:DeprecationWarning"
+            ),
         ),
     ],
-    ids=["in-a-dict-attribute", "in-a-model-field"],
 )
 def test_a_pydantic_secret_in_a_request_body_is_sent_masked(
     httpserver: HTTPServer,
