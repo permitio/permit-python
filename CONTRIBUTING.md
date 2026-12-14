@@ -381,15 +381,18 @@ Kit rules: the block types and keys, the number of blocks, fields and elements, 
 mrkdwn escapes `&`, `<` and `>`, links only to https and pings no one. A message that breaks
 a rule fails the step; a text over Slack's limit is cut, ending with `… (truncated)`.
 `node .github/scripts/slack-previews.ts` runs each Slack script over each of its cases (an
-alert, a notice, each scan that fails, nothing found, each kind of release, Slack refusing
-the post, and worst cases with long lists, long names and special characters). It writes
-what the script posts to `.github/scripts/testdata/slack-previews/<message>--<case>.json`,
-with the channel and a sentence saying when it is posted (`payload` is null when nothing is
-posted; a refused post adds Slack's answer and the step's log), and prints a
-Slack Block Kit Builder link for each message, to see it rendered. `slack-format.test.ts`
-checks that each message passes `validatePayload` with no text cut and matches its file, so
-after a deliberate change to a message, run the script and review the diff. A new Slack
-script needs one entry in the script's `MESSAGES` list.
+alert, a notice, each scan or job that fails or is cancelled, nothing found, each kind of
+release and each way a release fails, Slack refusing the post, and worst cases with long
+lists, long names and special characters). It writes what the script posts to
+`.github/scripts/testdata/slack-previews/<message>--<case>.json`, with the channel and a
+sentence saying when it is posted (`payload` is null when nothing is posted; a refused post
+adds Slack's answer and the step's log), and prints a Slack Block Kit Builder link for each
+message, to see it rendered. `slack-format.test.ts` checks that each message passes
+`validatePayload` with no text cut and matches its file, so after a deliberate change to a
+message, run the script and review the diff. A new Slack script needs one entry in the
+script's `MESSAGES` list. The cases of the schema drift and API coverage messages live in
+`check-slack-previews.ts`, which `MESSAGES` takes them from, and
+`check-slack-previews.test.ts` checks that each case posts what its sentence says.
 
 The `Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
