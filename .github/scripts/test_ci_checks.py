@@ -1187,6 +1187,7 @@ SLACK_RENDER_STEPS = [
     ("security.yml", "notify", "Render Slack message"),
     ("schema-drift.yml", "notify", "Render Slack message"),
     ("api-coverage.yml", "notify", "Render Slack message"),
+    ("scratch-env-sweep.yml", "notify", "Render Slack message"),
 ]
 
 

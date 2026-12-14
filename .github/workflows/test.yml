@@ -108,17 +108,28 @@ jobs:
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
           # curl reads the Authorization header from stdin (-H @-), and printf is a
-          # bash builtin, so the key is on no process's command line.
-          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-            curl -sS --max-time 30 --retry 2 -X POST \
+          # bash builtin, so the key is on no process's command line. The answer goes to
+          # a file: with --retry, curl starts a retried answer over in a regular file,
+          # but appends it to stdout.
+          body=$(mktemp)
+          curl_exit=0
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o "${body}" -w '%{http_code}' -X POST \
               "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
               -H @- \
               -H 'Content-Type: application/json' \
-              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
+              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}") || curl_exit=$?
 
-          ENV_ID=$(echo "$response" | jq -r '.id')
-          if [ -z "$ENV_ID" ] || [ "$ENV_ID" = "null" ]; then
-            echo "::error title=Env creation failed::Could not create the scratch environment."
+          # An error answer carries an id of its own, the error's, so the id counts only
+          # from a 2xx answer that names this key (PER-21179).
+          ENV_ID=""
+          if [[ "${status}" == 2?? ]]; then
+            ENV_ID=$(jq -r --arg key "${ENV_KEY}" 'select(.key == $key) | .id // empty' \
+              "${body}" 2>/dev/null) || ENV_ID=""
+          fi
+          rm -f "${body}"
+          if [ -z "${ENV_ID}" ]; then
+            echo "::error title=Env creation failed::Creating ${ENV_KEY} got HTTP ${status:-none} (curl_exit=${curl_exit})."
             exit 1
           fi
           echo "ENV_ID=$ENV_ID" >> "$GITHUB_ENV"
@@ -132,15 +143,24 @@ jobs:
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          # The header comes from stdin, as in the step that creates the environment.
-          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-            curl -sS --max-time 30 --retry 2 -X GET \
+          # The header comes from stdin, and the answer goes to a file (mktemp makes it
+          # 0600), as in the step that creates the environment. On stdout, a retried
+          # answer would follow the first one, and the second line of .secret it gives
+          # would print unmasked below.
+          body=$(mktemp)
+          curl_exit=0
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o "${body}" -w '%{http_code}' -X GET \
               "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
-              -H @-)
+              -H @-) || curl_exit=$?
 
-          ENV_API_KEY=$(echo "$response" | jq -r '.secret')
-          if [ -z "$ENV_API_KEY" ] || [ "$ENV_API_KEY" = "null" ]; then
-            echo "::error title=API key fetch failed::Could not read the scratch environment's key."
+          ENV_API_KEY=""
+          if [ "${status}" = 200 ]; then
+            ENV_API_KEY=$(jq -r '.secret // empty' "${body}" 2>/dev/null) || ENV_API_KEY=""
+          fi
+          rm -f "${body}"
+          if [ -z "$ENV_API_KEY" ]; then
+            echo "::error title=API key fetch failed::Reading the scratch environment's key got HTTP ${status:-none} (curl_exit=${curl_exit})."
             exit 1
           fi
           # Mask before export so the key can never surface in the job log.
@@ -384,52 +404,40 @@ jobs:
         if: always()
         run: docker rm -f permit-pdp || true
 
+      # .github/scripts/scratch_envs.py deletes the environment by the id the create step
+      # recorded, or by the key it records before its POST when the id finds none (the
+      # POST failed, or the job stopped before the id was recorded), then checks that a
+      # GET by each answers 404. It sends a request again on no answer, 408, 429 or 5xx:
+      # the API's rate limit answers 429 here, right after the e2e suite (PER-21179). A
+      # leak is a warning, an entry in the job summary and a failed step; the job goes
+      # on (continue-on-error), as the leak says nothing about the SDK, and the
+      # scheduled sweep (scratch-env-sweep.yml) lists or deletes what is left. The key
+      # reaches the script in its environment, not on its command line; -I keeps
+      # PYTHON* variables a test step may have written to $GITHUB_ENV out of it.
       - name: Delete env ${{ env.ENV_KEY }}
         if: always()
+        continue-on-error: true
+        # The script gives up after three minutes.
+        timeout-minutes: 5
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
-        run: |
-          set -uo pipefail
-          # Best effort: a failed cleanup must not fail the job, but a leak gets a
-          # warning. The create step records the key before its POST and the id
-          # after it; the API takes either. With no id (the POST failed, or the job
-          # stopped before the id was recorded), delete by key: a 404 then means the
-          # environment was never created.
-          by=id
-          env_ref="${ENV_ID:-}"
-          if [ -z "${env_ref}" ] || [ "${env_ref}" = "null" ]; then
-            by=key
-            env_ref="${ENV_KEY:-}"
-          fi
-          if [ -z "${env_ref}" ]; then
-            echo "No scratch environment key or id recorded; nothing to delete."
-            exit 0
-          fi
-          # The header comes from stdin, so the key is on no command line.
-          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-            curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
-              -H @-) || true
-          if [[ "${status}" == 2?? ]]; then
-            echo "Deleted scratch environment ${env_ref}."
-          elif [ "${status}" = 404 ] && [ "${by}" = key ]; then
-            echo "Scratch environment ${env_ref} was never created; nothing to delete."
-          else
-            leaked="Deleting environment ${env_ref} got HTTP ${status}. Delete it by hand."
-            echo "::warning title=Scratch env leaked::${leaked}"
-          fi
+        run: >-
+          python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}"
+          --id "${ENV_ID}" --key "${ENV_KEY}" --summary "${GITHUB_STEP_SUMMARY}"
 
       # The environment-copy test's two environments, which its teardown deletes unless
       # a cancel or the job's timeout killed it first (see the step that runs it). Runs
       # whatever happened before it; with no COPY_ENV_PREFIX that step never started, so
-      # there is nothing to delete. A 404 means the environment was
-      # never made or the test already deleted it. As in the step above, a failed delete
-      # warns and does not fail the job.
+      # there is nothing to delete. A 404 means the environment was never made or the
+      # test already deleted it. Deleted and checked as in the step above, by key, and a
+      # leak is reported the same way.
       - name: Delete the environment-copy test's environments
         if: always()
+        continue-on-error: true
+        timeout-minutes: 8
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           COPY_ENV_PREFIX: ${{ env.COPY_ENV_PREFIX }}
@@ -440,21 +448,12 @@ jobs:
             echo "The environment-copy test did not start; nothing to delete."
             exit 0
           fi
+          leaked=0
           for env_key in "${COPY_ENV_PREFIX}-source" "${COPY_ENV_PREFIX}-target"; do
-            # The header comes from stdin, so the key is on no command line.
-            status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-              curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-                "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_key}" \
-                -H @-) || true
-            if [[ "${status}" == 2?? ]]; then
-              echo "Deleted environment ${env_key}, which the test left behind."
-            elif [ "${status}" = 404 ]; then
-              echo "Environment ${env_key} does not exist; nothing to delete."
-            else
-              leaked="Deleting environment ${env_key} got HTTP ${status}. Delete it by hand."
-              echo "::warning title=Scratch env leaked::${leaked}"
-            fi
+            python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}" \
+              --key "${env_key}" --summary "${GITHUB_STEP_SUMMARY}" || leaked=1
           done
+          exit "${leaked}"
 
   # The e2e tests against PDPs this repository does not pin. CI does not need
   # this job (it is in ADVISORY_JOBS in the Workflow Hardening job), so a new PDP
@@ -534,17 +533,28 @@ jobs:
           echo "ENV_KEY=$ENV_KEY" >> "$GITHUB_ENV"
 
           # curl reads the Authorization header from stdin (-H @-), and printf is a
-          # bash builtin, so the key is on no process's command line.
-          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-            curl -sS --max-time 30 --retry 2 -X POST \
+          # bash builtin, so the key is on no process's command line. The answer goes to
+          # a file: with --retry, curl starts a retried answer over in a regular file,
+          # but appends it to stdout.
+          body=$(mktemp)
+          curl_exit=0
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o "${body}" -w '%{http_code}' -X POST \
               "https://api.permit.io/v2/projects/${PROJECT_ID}/envs" \
               -H @- \
               -H 'Content-Type: application/json' \
-              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}")
+              -d "{\"key\": \"${ENV_KEY}\", \"name\": \"${ENV_KEY}\"}") || curl_exit=$?
 
-          ENV_ID=$(echo "$response" | jq -r '.id')
-          if [ -z "$ENV_ID" ] || [ "$ENV_ID" = "null" ]; then
-            echo "::error title=Env creation failed::Could not create the scratch environment."
+          # An error answer carries an id of its own, the error's, so the id counts only
+          # from a 2xx answer that names this key (PER-21179).
+          ENV_ID=""
+          if [[ "${status}" == 2?? ]]; then
+            ENV_ID=$(jq -r --arg key "${ENV_KEY}" 'select(.key == $key) | .id // empty' \
+              "${body}" 2>/dev/null) || ENV_ID=""
+          fi
+          rm -f "${body}"
+          if [ -z "${ENV_ID}" ]; then
+            echo "::error title=Env creation failed::Creating ${ENV_KEY} got HTTP ${status:-none} (curl_exit=${curl_exit})."
             exit 1
           fi
           echo "ENV_ID=$ENV_ID" >> "$GITHUB_ENV"
@@ -557,15 +567,24 @@ jobs:
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
         run: |
           set -euo pipefail
-          # The header comes from stdin, as in the step that creates the environment.
-          response=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-            curl -sS --max-time 30 --retry 2 -X GET \
+          # The header comes from stdin, and the answer goes to a file (mktemp makes it
+          # 0600), as in the step that creates the environment. On stdout, a retried
+          # answer would follow the first one, and the second line of .secret it gives
+          # would print unmasked below.
+          body=$(mktemp)
+          curl_exit=0
+          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --max-time 30 --retry 2 -o "${body}" -w '%{http_code}' -X GET \
               "https://api.permit.io/v2/api-key/${PROJECT_ID}/${ENV_ID}" \
-              -H @-)
+              -H @-) || curl_exit=$?
 
-          ENV_API_KEY=$(echo "$response" | jq -r '.secret')
-          if [ -z "$ENV_API_KEY" ] || [ "$ENV_API_KEY" = "null" ]; then
-            echo "::error title=API key fetch failed::Could not read the scratch environment's key."
+          ENV_API_KEY=""
+          if [ "${status}" = 200 ]; then
+            ENV_API_KEY=$(jq -r '.secret // empty' "${body}" 2>/dev/null) || ENV_API_KEY=""
+          fi
+          rm -f "${body}"
+          if [ -z "$ENV_API_KEY" ]; then
+            echo "::error title=API key fetch failed::Reading the scratch environment's key got HTTP ${status:-none} (curl_exit=${curl_exit})."
             exit 1
           fi
           # Mask before export so the key can never surface in the job log.
@@ -730,41 +749,16 @@ jobs:
       # The same cleanup as in `pytest`.
       - name: Delete the scratch environment
         if: always()
+        continue-on-error: true
+        timeout-minutes: 5
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
           PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
-        run: |
-          set -uo pipefail
-          # Best effort: a failed cleanup must not fail the job, but a leak gets a
-          # warning. The create step records the key before its POST and the id
-          # after it; the API takes either. With no id (the POST failed, or the job
-          # stopped before the id was recorded), delete by key: a 404 then means the
-          # environment was never created.
-          by=id
-          env_ref="${ENV_ID:-}"
-          if [ -z "${env_ref}" ] || [ "${env_ref}" = "null" ]; then
-            by=key
-            env_ref="${ENV_KEY:-}"
-          fi
-          if [ -z "${env_ref}" ]; then
-            echo "No scratch environment key or id recorded; nothing to delete."
-            exit 0
-          fi
-          # The header comes from stdin, so the key is on no command line.
-          status=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
-            curl -sS --max-time 30 --retry 2 -o /dev/null -w '%{http_code}' -X DELETE \
-              "https://api.permit.io/v2/projects/${PROJECT_ID}/envs/${env_ref}" \
-              -H @-) || true
-          if [[ "${status}" == 2?? ]]; then
-            echo "Deleted scratch environment ${env_ref}."
-          elif [ "${status}" = 404 ] && [ "${by}" = key ]; then
-            echo "Scratch environment ${env_ref} was never created; nothing to delete."
-          else
-            leaked="Deleting environment ${env_ref} got HTTP ${status}. Delete it by hand."
-            echo "::warning title=Scratch env leaked::${leaked}"
-          fi
+        run: >-
+          python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}"
+          --id "${ENV_ID}" --key "${ENV_KEY}" --summary "${GITHUB_STEP_SUMMARY}"
 
   # The SDK's line coverage (PER-20793), unrelated to the API Coverage job below: combines
   # the coverage data the `pytest` job and the e2e-unpinned-pdp legs upload and writes the
@@ -1432,8 +1426,10 @@ jobs:
       # release branch check, which run git, gh's stand-in and bash, the tests of
       # the wheel and sdist check, which read both workflows that run it, and
       # the tests of the scratch environments' steps and of the PDP log steps,
-      # which run their bash, the tests of the skipped-test check, and the tests
-      # of the coverage summary script, which run the dev group's coverage.
+      # which run their bash, the tests of the script that deletes and sweeps
+      # scratch environments, which serve a stand-in API on localhost, the tests
+      # of the skipped-test check, and the tests of the coverage summary script,
+      # which run the dev group's coverage.
       - name: Run CI script tests
         run: >-
           uv run --locked --only-dev
@@ -1443,6 +1439,7 @@ jobs:
           .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py
           .github/scripts/test_check_release_version.py .github/scripts/test_check_release_branch.py
           .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py
+          .github/scripts/test_scratch_envs.py
           .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py
           .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
 

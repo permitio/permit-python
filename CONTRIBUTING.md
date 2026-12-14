@@ -324,6 +324,13 @@ repositories and release archives, with stand-ins for the scanners, so it needs 
 and curl.
 `test_coverage_summary.py` runs `coverage_summary.sh` on data the `dev` group's coverage
 records in a planted project, and reads `test.yml` with yq.
+`test_scratch_envs.py` runs `scratch_envs.py`, which deletes the scratch environments and
+sweeps the ones left behind (see
+[Leftover scratch environments](#leftover-scratch-environments)), against a stand-in for the
+Permit API that it serves on localhost. `test_scratch_env_steps.py` runs the steps of
+`test.yml` that create, read and delete a scratch environment, and the steps of
+`scratch-env-sweep.yml`, read with yq, with stand-ins for curl and python3, so it needs
+bash, jq, yq and openssl.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -339,6 +346,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_check_docs_build.py .github/scripts/test_audit_deps.py \
   .github/scripts/test_check_release_version.py .github/scripts/test_check_release_branch.py \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
+  .github/scripts/test_scratch_envs.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
   .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
 ```
@@ -350,7 +358,7 @@ pytest` with no arguments runs the whole suite (`testpaths` is `tests/`).
 
 `.github/workflows/test.yml` runs the e2e tests in three jobs. Each job creates its own
 scratch environment in the CI project and deletes it when the job ends, whether the tests
-passed or not:
+passed or not (see [Leftover scratch environments](#leftover-scratch-environments)):
 
 - `pytest`, which the `CI` job needs, runs the whole suite against a PDP container. Its image is `PINNED_PDP_IMAGE` at
   the top of the workflow: `permitio/pdp-v2` pinned by version and digest, so a new PDP
@@ -410,8 +418,8 @@ and deletes both when it ends, passed or failed. In CI their keys are
 `$GITHUB_ENV` before the test starts; without it, each key is unique. A cancelled run (a
 newer push to the pull request) or the job's timeout kills pytest before its teardown, so
 the last step of the job, `Delete the environment-copy test's environments`, deletes both by
-key whatever happened before it. A 404 there means the test already deleted the
-environment or never made it; any other failure is a `Scratch env leaked` warning. The
+key whatever happened before it, as the scratch environment is deleted. A 404 there means
+the test already deleted the environment or never made it. The
 test's teardown also waits for the copy to end before it deletes the target, so a copy
 still running when the test gave up cannot make the target after its delete. The test
 skips, with the reason, unless the key is project-level, and the step runs the skipped-test
@@ -443,6 +451,56 @@ PDP_URL=https://cloudpdp.api.permit.io uv run pytest tests/test_cloud_pdp_e2e.py
 ```
 
 The suite creates and deletes objects in that environment, so use a throwaway one.
+
+### Leftover scratch environments
+
+The create step of each e2e job records the environment's key in `$GITHUB_ENV` before its
+POST, and its id once the API answers 2xx with an environment of that key; an error answer
+carries an id of its own, which is not the environment's. The last step of the job deletes
+the environment with `.github/scripts/scratch_envs.py`: by its id, or by its key when there
+is no id or the id finds none. The script sends a request again when it gets no answer, or
+408, 429 or 5xx, waiting at least what `Retry-After` asks, for up to three minutes. It
+reports the environment deleted only once a GET by its id and one by its key both answer
+404, and deletes it again while either still finds it. When it cannot, the step logs a
+`Scratch env leaked` warning that says what the API answered, adds it to the job summary,
+and fails; the job goes on (`continue-on-error`), since a leak says nothing about the SDK.
+The script gets `PROJECT_API_KEY` in its environment, never on its command line, and runs
+as `python3 -I`, so no `PYTHON*` variable a test step wrote to `$GITHUB_ENV` reaches it.
+
+A run killed before its last step, a lost runner, or a delete that fails still leaves an
+environment behind, with its API keys. `.github/workflows/scratch-env-sweep.yml` runs every
+day at 05:17 UTC. It lists the CI project's environments whose key has the form `test.yml`
+gives its scratch environments, `python-sdk-ci-<run id>-` followed by lowercase letters,
+digits and dashes, and that are older than 6 hours. It never touches another environment:
+other repositories' CI shares the project. 6 hours is past the end of any run that could
+still use one: the jobs that create them stop after 30 minutes, and GitHub stops any job on
+its hosted runners after 6 hours. The script refuses an age under 1 hour.
+
+The sweep deletes nothing until asked. To delete:
+
+- **once**: Actions, `Scratch Environment Sweep`, Run workflow, with `delete` ticked, or
+  `gh workflow run scratch-env-sweep.yml -f delete=true`. Unticked, the run only lists.
+- **on every scheduled run**: set the repository variable `SCRATCH_ENV_SWEEP` to `delete`
+  (Settings, Secrets and variables, Actions, Variables), or
+  `gh variable set SCRATCH_ENV_SWEEP --body delete`. Delete the variable, or set it to
+  anything else, and the scheduled runs go back to listing only.
+
+Each run's job summary lists the leftovers it found, with their id, creation time and age,
+and what became of each, and counts the younger CI environments it kept. It exits 1 when a
+leftover it tried to delete still exists, and 2 when it did not run: the listing failed, or
+`PROJECT_API_KEY` is not set. Its `Notify Slack` job posts to the channel the
+`SLACK_WEBHOOK_URL` secret points to, on a scheduled run that found a leftover or did not
+pass, and on every manual run. The message says which of these happened:
+
+- **found, none deleted**: the run only listed them. The key of each names the run that left
+  it (`python-sdk-ci-<run id>-<attempt>-...`); its delete step's warning says why. Then
+  delete them with a manual run with `delete` ticked.
+- **deleted**: the run deleted them. Look at the runs that left them, as above.
+- **could not all be deleted**: the job summary says what the API answered for each one
+  still there. Run the workflow again, or delete them by hand in the CI project.
+- **did not complete**: there is no result, which is not a clean one. Read the log and run
+  the workflow again.
+- **no leftover**: only a manual run posts it.
 
 ### Moving the PDP pin
 
@@ -513,7 +571,8 @@ that branch's own copy does the same with its own scripts (see
 [Releasing a 3.x security fix](#releasing-a-3x-security-fix)); when it cannot start it,
 because `release/3.x` does not exist or GitHub refused, the job that starts it fails and the
 `main` message says so. It gates no pull request. Neither do the schema drift check
-(`schema-drift.yml`) and the weekly API coverage run (`api-coverage.yml`). The
+(`schema-drift.yml`), the weekly API coverage run (`api-coverage.yml`) and the daily sweep
+of leftover scratch environments (`scratch-env-sweep.yml`). The
 `RELEASE_SKIP_AUDIT_GATE` variable (see [Releasing](#releasing)) skips only the release
 workflow's Security Gate: nothing skips the `Dependency Audit` job or the weekly audit.
 
@@ -604,11 +663,14 @@ The workflows read two repository secrets and no other:
   `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
   key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
   get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
-  tests (see [End-to-end tests](#end-to-end-tests)).
+  tests (see [End-to-end tests](#end-to-end-tests)). `scratch-env-sweep.yml` lists the
+  scratch environments those jobs left behind with it, and deletes them once asked (see
+  [Leftover scratch environments](#leftover-scratch-environments)).
 
   The key is project-level (the environment-copy step fails unless it is). It can create,
   change and delete every environment of the CI project, read each one's API key, and
-  change their policies and data. Most steps that read it run only `curl`. The
+  change their policies and data. Most steps that read it run only `curl`, or
+  `scratch_envs.py`, which imports only the standard library, under `python3 -I`. The
   environment-copy step is the exception: `copy_async()` and `get_copy_result()` accept
   only a project-level or organization-level key, so the step runs a pytest process with
   the key in its environment, and every package installed from `uv.lock` can run code in
@@ -619,7 +681,8 @@ The workflows read two repository secrets and no other:
   leaked key reaches only that project. The repository keeps the one key for now
   (PER-20664). If it leaks, revoke it in the CI project and store a new one.
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
-  `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
+  `security.yml`, `schema-drift.yml`, `api-coverage.yml` and `scratch-env-sweep.yml`, and
+  the `TruffleHog (verified
   secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
