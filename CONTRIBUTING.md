@@ -356,10 +356,11 @@ Kit rules: the block types and keys, the number of blocks, fields and elements, 
 mrkdwn escapes `&`, `<` and `>`, links only to https and pings no one. A message that breaks
 a rule fails the step; a text over Slack's limit is cut, ending with `… (truncated)`.
 `node .github/scripts/slack-previews.ts` runs each Slack script over each of its cases (an
-alert, a notice, each scan that fails, nothing found, each kind of release, and worst cases
-with long lists, long names and special characters). It writes what the script posts to
-`.github/scripts/testdata/slack-previews/<message>--<case>.json`, with the channel and a
-sentence saying when it is posted (`payload` is null when nothing is posted), and prints a
+alert, a notice, each scan that fails, nothing found, each kind of release, Slack refusing
+the post, and worst cases with long lists, long names and special characters). It writes
+what the script posts to `.github/scripts/testdata/slack-previews/<message>--<case>.json`,
+with the channel and a sentence saying when it is posted (`payload` is null when nothing is
+posted; a refused post adds Slack's answer and the step's log), and prints a
 Slack Block Kit Builder link for each message, to see it rendered. `slack-format.test.ts`
 checks that each message passes `validatePayload` with no text cut and matches its file, so
 after a deliberate change to a message, run the script and review the diff. A new Slack

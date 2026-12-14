@@ -35,6 +35,13 @@ export interface PreviewCase {
   readonly env?: CaseEnv;
   /** Files the script reads: the variable that names each one, and what it holds. */
   readonly files?: Readonly<Record<string, string>>;
+  /** What Slack answers the post; it takes it when this is not set. */
+  readonly slackAnswer?: SlackAnswer;
+}
+
+export interface SlackAnswer {
+  readonly status: number;
+  readonly body: string;
 }
 
 export interface PreviewMessage {
@@ -53,7 +60,11 @@ export interface Preview {
   readonly case: string;
   readonly channel: Channel;
   readonly when: string;
+  /** What the script posts; null when it posts nothing. */
   readonly payload: SlackPayload | null;
+  /** For a case where Slack refuses the post: Slack's answer, and what the step logs. */
+  readonly slackAnswer?: SlackAnswer;
+  readonly log?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +195,14 @@ export const MESSAGES: readonly PreviewMessage[] = [
         },
       },
       {
+        case: "post-refused",
+        when:
+          "Slack refuses the weekly alert, here because the webhook was removed, so the step " +
+          "fails and the run shows red.",
+        env: { AUDIT_SUMMARY: ALERT_SUMMARY, AUDIT_RESULT: "failure" },
+        slackAnswer: { status: 404, body: "no_service" },
+      },
+      {
         case: "notice",
         when:
           "The weekly scan finds only advisories below HIGH, advisories the exception list " +
@@ -310,6 +329,14 @@ export const MESSAGES: readonly PreviewMessage[] = [
         },
       },
       {
+        case: "post-refused",
+        when:
+          "Slack refuses the post of where the secrets are, here because the webhook's token " +
+          "is not valid, so the step fails and the run shows red.",
+        files: { LOCATIONS_FILE: "• Github: tests/conftest_x.py, line 7, commit fedcba987654\n" },
+        slackAnswer: { status: 403, body: "invalid_token" },
+      },
+      {
         case: "none",
         when: "TruffleHog verified no secret, so nothing is posted.",
         env: { LOCATIONS_FILE: ABSENT },
@@ -349,6 +376,13 @@ export const MESSAGES: readonly PreviewMessage[] = [
       {
         case: "latest",
         when: "PyPI publishes a release from main that is the repository's Latest release.",
+      },
+      {
+        case: "post-refused",
+        when:
+          "Slack refuses the release announcement, so the notify job fails; the release is " +
+          "already on PyPI.",
+        slackAnswer: { status: 400, body: "invalid_payload" },
       },
       {
         case: "pre-release",
@@ -414,7 +448,10 @@ function defined(env: CaseEnv): Record<string, string> {
   return result;
 }
 
-/** What the message's script posts for the case: run as a step, with its webhook set. */
+/**
+ * What the message's script posts for the case: run as a step, with its webhook set. The
+ * step must pass, or fail when the case has Slack refuse the post.
+ */
 async function runCase(message: PreviewMessage, entry: PreviewCase): Promise<Preview> {
   const dir = await mkdtemp(join(tmpdir(), "slack-previews-"));
   try {
@@ -431,22 +468,29 @@ async function runCase(message: PreviewMessage, entry: PreviewCase): Promise<Pre
       ...entry.env,
       ...files,
     });
-    const { io, recorded } = recordingIo(env);
+    const answer = entry.slackAnswer;
+    const { io, recorded } = recordingIo(
+      env,
+      answer === undefined ? undefined : [new Response(answer.body, { status: answer.status })],
+    );
     const status = await message.main(io);
-    const payloads = posted(recorded);
-    if (status !== 0 || payloads.length > 1) {
+    const expected = answer === undefined || (answer.status >= 200 && answer.status < 300) ? 0 : 1;
+    // A post Slack answers with a 5xx is tried again, with the same payload.
+    const payloads = new Set(posted(recorded).map((payload) => JSON.stringify(payload)));
+    if (status !== expected || payloads.size > 1) {
       throw new Error(
-        `${message.message}--${entry.case}: exit ${status}, ${payloads.length} posts. ` +
-          recorded.lines.join(" | "),
+        `${message.message}--${entry.case}: exit ${status}, not ${expected}, and ` +
+          `${payloads.size} different posts. ${recorded.lines.join(" | ")}`,
       );
     }
-    const payload = payloads[0] ?? null;
+    const [payload] = posted(recorded);
     return {
       message: message.message,
       case: entry.case,
       channel: message.channel,
       when: entry.when,
-      payload: payload === null ? null : validatePayload(payload),
+      payload: payload === undefined ? null : validatePayload(payload),
+      ...(answer === undefined ? {} : { slackAnswer: answer, log: recorded.lines }),
     };
   } finally {
     await rm(dir, { recursive: true, force: true });
