@@ -2,7 +2,7 @@
   "message": "schema-drift",
   "case": "post-refused",
   "channel": "rnd",
-  "when": "Slack refuses the drift alert, so the step fails and the run shows red.",
+  "when": "Slack answers the drift alert with HTTP 500 three times, so the notify job fails and the run shows red.",
   "payload": {
     "text": ":rotating_light: API schema drift found in permitio/permit-python: 1 new failing difference, 1 stale allowlist entry, 1 new informational.",
     "blocks": [
@@ -42,10 +42,10 @@
     "unfurl_media": false
   },
   "slackAnswer": {
-    "status": 404,
-    "body": "channel_not_found"
+    "status": 500,
+    "body": "internal_error"
   },
   "log": [
-    "::error title=Slack post failed::Slack answered 404 (channel_not_found). Check the SLACK_WEBHOOK_URL secret."
+    "::error title=Slack post failed::Slack answered 500, after 3 attempts."
   ]
 }

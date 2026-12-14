@@ -2,7 +2,7 @@
   "message": "schema-drift",
   "case": "drift-found",
   "channel": "rnd",
-  "when": "The comparison found new failing drift or a stale allowlist entry.",
+  "when": "The comparison finds a difference between permit/api/models.py and the API schema that the allowlist does not cover, or a stale allowlist entry.",
   "payload": {
     "text": ":rotating_light: API schema drift found in permitio/permit-python: 1 new failing difference, 1 stale allowlist entry, 1 new informational.",
     "blocks": [

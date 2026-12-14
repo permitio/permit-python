@@ -1,8 +1,8 @@
 {
   "message": "schema-drift",
-  "case": "job-stopped-before-result",
+  "case": "schema-download-500",
   "channel": "rnd",
-  "when": "The drift job failed in a step before the comparison wrote a result.",
+  "when": "The comparison cannot run, here because the API schema download answered HTTP 500 three times.",
   "payload": {
     "text": ":rotating_light: API schema drift check did not complete in permitio/permit-python: the comparison did not run.",
     "blocks": [
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": ":x: *The comparison did not run* (job result: failure): the drift job stopped before the comparison wrote a result. There is no result, which is not a clean one. Read the log and run the workflow again."
+          "text": ":x: *The comparison did not run* (job result: failure): `could not fetch the API schema from https://api.permit.io/v2/openapi.json in 3 attempts: HTTP Error 500: Internal Server Error`. There is no result, which is not a clean one. Read the log and run the workflow again."
         }
       },
       {

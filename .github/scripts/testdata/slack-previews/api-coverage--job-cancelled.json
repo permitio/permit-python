@@ -2,7 +2,7 @@
   "message": "api-coverage",
   "case": "job-cancelled",
   "channel": "rnd",
-  "when": "The coverage job was cancelled during the offline tests.",
+  "when": "The coverage job is cancelled during the offline tests.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the offline tests did not run; the live spec was not fetched; the report did not run; the report was not uploaded.",
     "blocks": [

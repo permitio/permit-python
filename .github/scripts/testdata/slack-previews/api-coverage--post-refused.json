@@ -2,7 +2,7 @@
   "message": "api-coverage",
   "case": "post-refused",
   "channel": "rnd",
-  "when": "Slack refuses the coverage alert, so the step fails and the run shows red.",
+  "when": "Slack refuses the coverage alert, here because the channel was archived, so the notify job fails and the run shows red.",
   "payload": {
     "text": ":rotating_light: API coverage needs triage in permitio/permit-python: 1 GA operation neither covered nor allowlisted, 1 allowlisted operation whose stage changed, 1 stale allowlist entry, 1 unexplained SDK-only request.",
     "blocks": [
@@ -56,10 +56,10 @@
     "unfurl_media": false
   },
   "slackAnswer": {
-    "status": 403,
-    "body": "invalid_token"
+    "status": 410,
+    "body": "channel_is_archived"
   },
   "log": [
-    "::error title=Slack post failed::Slack answered 403 (invalid_token). Check the SLACK_WEBHOOK_URL secret."
+    "::error title=Slack post failed::Slack answered 410 (channel_is_archived). Check the SLACK_WEBHOOK_URL secret."
   ]
 }

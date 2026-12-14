@@ -2,7 +2,7 @@
   "message": "api-coverage",
   "case": "spec-no-answer",
   "channel": "rnd",
-  "when": "The live spec download got no answer, so the report did not run.",
+  "when": "The live spec download gets no answer, for example a timeout, so the report does not run.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the live spec was not fetched; the report did not run.",
     "blocks": [

@@ -2,7 +2,7 @@
   "message": "schema-drift",
   "case": "failed-after-pass",
   "channel": "rnd",
-  "when": "The comparison passed, but the drift job failed after it.",
+  "when": "The comparison passes, but the drift job fails after it.",
   "payload": {
     "text": ":rotating_light: API schema drift check did not complete in permitio/permit-python: the drift job ended failure after the comparison passed.",
     "blocks": [

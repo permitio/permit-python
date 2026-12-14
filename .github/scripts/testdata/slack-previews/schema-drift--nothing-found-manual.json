@@ -1,16 +1,16 @@
 {
-  "message": "api-coverage",
-  "case": "manual-pass",
+  "message": "schema-drift",
+  "case": "nothing-found-manual",
   "channel": "rnd",
-  "when": "Every part of a manual run worked and the report passed.",
+  "when": "A run started by hand finds no new failing difference.",
   "payload": {
-    "text": ":white_check_mark: API coverage against the live spec passed in permitio/permit-python.",
+    "text": ":white_check_mark: API schema drift check passed in permitio/permit-python.",
     "blocks": [
       {
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": ":white_check_mark: *API coverage against the live spec passed: permitio/permit-python*. Every GA operation in the live control-plane spec is covered or allowlisted."
+          "text": ":white_check_mark: *API schema drift check passed: permitio/permit-python*. permit/api/models.py matches the API schema apart from allowlisted differences; 1 new informational."
         }
       },
       {

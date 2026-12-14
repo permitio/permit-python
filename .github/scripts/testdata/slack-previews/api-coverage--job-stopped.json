@@ -1,8 +1,8 @@
 {
   "message": "api-coverage",
-  "case": "job-stopped-before-anything",
+  "case": "job-stopped",
   "channel": "rnd",
-  "when": "The coverage job failed in its setup, before any part ran.",
+  "when": "The coverage job fails in its setup, before any part runs.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the offline tests did not run; the live spec was not fetched; the report did not run; the report was not uploaded.",
     "blocks": [

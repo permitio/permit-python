@@ -10,13 +10,11 @@
 // in MESSAGES: its main(), the channel it posts to, and its cases.
 
 import { mkdtemp, readdir, rm, unlink, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { main as coverageMain } from "./api-coverage-slack.ts";
+import { API_COVERAGE_PREVIEW, SCHEMA_DRIFT_PREVIEW } from "./check-slack-previews.ts";
 import { main as releaseMain } from "./release-slack.ts";
-import { main as driftMain } from "./schema-drift-slack.ts";
 import { type AuditSummary, main as securityMain, type Severity } from "./security-slack.ts";
 import { type Io, type SlackPayload, validatePayload } from "./slack.ts";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
@@ -82,14 +80,6 @@ const LONG_BRANCH = `feature/${"a-very-long-branch-name-".repeat(9)}${SPECIAL}`;
 const ALERT_SUMMARY = join(TESTDATA, "security-slack", "alert", "audit-summary.json");
 const NOTICE_SUMMARY = join(TESTDATA, "security-slack", "notice", "audit-summary.json");
 const ABSENT = join(TESTDATA, "slack-previews-absent.json");
-
-/**
- * A check's `report=` job output as check_schema_drift.py or api_coverage.py writes it:
- * one line of JSON, from the example in testdata/<dir>/<name>.json.
- */
-function checkReport(dir: string, name: "pass" | "fail" | "did-not-run"): string {
-  return JSON.stringify(JSON.parse(readFileSync(join(TESTDATA, dir, `${name}.json`), "utf8")));
-}
 
 /** An audit summary as `format_audit.py --json` writes it. */
 function summaryJson(summary: AuditSummary): string {
@@ -596,234 +586,8 @@ export const MESSAGES: readonly PreviewMessage[] = [
       },
     ],
   },
-  {
-    message: "schema-drift",
-    channel: "rnd",
-    secretName: "SLACK_WEBHOOK_URL",
-    main: driftMain,
-    env: {
-      GITHUB_EVENT_NAME: "schedule",
-      DRIFT_RESULT: "success",
-      DRIFT_REPORT: checkReport("schema-drift-slack", "pass"),
-    },
-    cases: [
-      {
-        case: "nothing-found",
-        when: "A scheduled run's comparison ran and passed, so nothing is posted.",
-      },
-      {
-        case: "manual-pass",
-        when: "A manual run's comparison ran and passed.",
-        env: { GITHUB_EVENT_NAME: "workflow_dispatch" },
-      },
-      {
-        case: "drift-found",
-        when: "The comparison found new failing drift or a stale allowlist entry.",
-        env: {
-          DRIFT_RESULT: "failure",
-          DRIFT_REPORT: checkReport("schema-drift-slack", "fail"),
-        },
-      },
-      {
-        case: "schema-download-failed",
-        when: "The comparison did not run because the schema download answered HTTP 500.",
-        env: {
-          DRIFT_RESULT: "failure",
-          DRIFT_REPORT: checkReport("schema-drift-slack", "did-not-run"),
-        },
-      },
-      {
-        case: "job-stopped-before-result",
-        when: "The drift job failed in a step before the comparison wrote a result.",
-        env: { DRIFT_RESULT: "failure", DRIFT_REPORT: "" },
-      },
-      {
-        case: "job-cancelled",
-        when: "The drift job was cancelled before the comparison wrote a result.",
-        env: { DRIFT_RESULT: "cancelled", DRIFT_REPORT: "" },
-      },
-      {
-        case: "failed-after-pass",
-        when: "The comparison passed, but the drift job failed after it.",
-        env: { DRIFT_RESULT: "failure" },
-      },
-      {
-        case: "result-unreadable",
-        when: "The comparison's result in the job output is not the JSON the check writes.",
-        env: { DRIFT_RESULT: "failure", DRIFT_REPORT: "{not json" },
-      },
-      {
-        case: "post-refused",
-        when: "Slack refuses the drift alert, so the step fails and the run shows red.",
-        env: {
-          DRIFT_RESULT: "failure",
-          DRIFT_REPORT: checkReport("schema-drift-slack", "fail"),
-        },
-        slackAnswer: { status: 404, body: "channel_not_found" },
-      },
-      {
-        case: "worst-case",
-        when:
-          "A test of the limits, not a real run: a long reason over many lines with special " +
-          "characters, and a long branch name.",
-        env: {
-          GITHUB_REF_NAME: LONG_BRANCH,
-          DRIFT_RESULT: "failure",
-          DRIFT_REPORT: JSON.stringify({
-            result: "did-not-run",
-            exit_code: 2,
-            reason: `${SPECIAL} ${"x".repeat(500)}\n${"second line ".repeat(50)}`,
-          }),
-        },
-      },
-    ],
-  },
-  {
-    message: "api-coverage",
-    channel: "rnd",
-    secretName: "SLACK_WEBHOOK_URL",
-    main: coverageMain,
-    env: {
-      GITHUB_EVENT_NAME: "schedule",
-      COVERAGE_RESULT: "success",
-      COVERAGE_REPORT: checkReport("api-coverage-slack", "pass"),
-      TESTS_OUTCOME: "success",
-      FETCH_OUTCOME: "success",
-      FETCH_STATUS: "200",
-      UPLOAD_OUTCOME: "success",
-    },
-    cases: [
-      {
-        case: "nothing-found",
-        when: "Every part of a scheduled run worked and the report passed, so nothing is posted.",
-      },
-      {
-        case: "manual-pass",
-        when: "Every part of a manual run worked and the report passed.",
-        env: { GITHUB_EVENT_NAME: "workflow_dispatch" },
-      },
-      {
-        case: "needs-triage",
-        when:
-          "The report found an uncovered GA operation, a stale or changed allowlist entry, or " +
-          "an unexplained SDK-only request.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          COVERAGE_REPORT: checkReport("api-coverage-slack", "fail"),
-        },
-      },
-      {
-        case: "spec-download-failed",
-        when: "The live spec download answered HTTP 500, so the report did not run.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          FETCH_OUTCOME: "failure",
-          FETCH_STATUS: "500",
-          COVERAGE_REPORT: checkReport("api-coverage-slack", "did-not-run"),
-        },
-      },
-      {
-        case: "spec-no-answer",
-        when: "The live spec download got no answer, so the report did not run.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          FETCH_OUTCOME: "failure",
-          FETCH_STATUS: "000",
-          COVERAGE_REPORT: checkReport("api-coverage-slack", "did-not-run"),
-        },
-      },
-      {
-        case: "spec-unreadable",
-        when: "The live spec was downloaded, but its operations could not be read.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          FETCH_OUTCOME: "failure",
-          FETCH_STATUS: "200",
-          COVERAGE_REPORT: checkReport("api-coverage-slack", "did-not-run"),
-        },
-      },
-      {
-        case: "offline-tests-failed",
-        when: "The offline tests failed, so the report did not run on their incomplete record.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          TESTS_OUTCOME: "failure",
-          COVERAGE_REPORT: JSON.stringify({
-            result: "did-not-run",
-            exit_code: 2,
-            reason: "the request record comes from a pytest session that exited 1",
-          }),
-        },
-      },
-      {
-        case: "job-stopped-before-anything",
-        when: "The coverage job failed in its setup, before any part ran.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          COVERAGE_REPORT: "",
-          TESTS_OUTCOME: "",
-          FETCH_OUTCOME: "",
-          FETCH_STATUS: "",
-          UPLOAD_OUTCOME: "",
-        },
-      },
-      {
-        case: "job-cancelled",
-        when: "The coverage job was cancelled during the offline tests.",
-        env: {
-          COVERAGE_RESULT: "cancelled",
-          COVERAGE_REPORT: "",
-          TESTS_OUTCOME: "cancelled",
-          FETCH_OUTCOME: "",
-          FETCH_STATUS: "",
-          UPLOAD_OUTCOME: "",
-        },
-      },
-      {
-        case: "upload-failed",
-        when: "The report passed, but its upload as an artifact failed.",
-        env: { COVERAGE_RESULT: "failure", UPLOAD_OUTCOME: "failure" },
-      },
-      {
-        case: "job-failed-outside-parts",
-        when: "Every part worked, but the coverage job still failed.",
-        env: { COVERAGE_RESULT: "failure" },
-      },
-      {
-        case: "result-unreadable",
-        when: "The report's result in the job output is not the JSON the report writes.",
-        env: { COVERAGE_RESULT: "failure", COVERAGE_REPORT: '{"result": "pass"}' },
-      },
-      {
-        case: "post-refused",
-        when: "Slack refuses the coverage alert, so the step fails and the run shows red.",
-        env: {
-          COVERAGE_RESULT: "failure",
-          COVERAGE_REPORT: checkReport("api-coverage-slack", "fail"),
-        },
-        slackAnswer: { status: 403, body: "invalid_token" },
-      },
-      {
-        case: "worst-case",
-        when:
-          "A test of the limits, not a real run: every part failed, with a long reason with " +
-          "special characters and a long branch name.",
-        env: {
-          GITHUB_REF_NAME: LONG_BRANCH,
-          COVERAGE_RESULT: "failure",
-          TESTS_OUTCOME: "failure",
-          FETCH_OUTCOME: "failure",
-          FETCH_STATUS: "503",
-          UPLOAD_OUTCOME: "failure",
-          COVERAGE_REPORT: JSON.stringify({
-            result: "did-not-run",
-            exit_code: 2,
-            reason: `${SPECIAL} ${"x".repeat(500)}`,
-          }),
-        },
-      },
-    ],
-  },
+  SCHEMA_DRIFT_PREVIEW,
+  API_COVERAGE_PREVIEW,
 ];
 
 // ---------------------------------------------------------------------------

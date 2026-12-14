@@ -101,6 +101,21 @@ export const SCHEMA_DRIFT_PREVIEW: CheckPreviewMessage = {
       env: { DRIFT_RESULT: "failure", DRIFT_REPORT: "" },
     },
     {
+      case: "job-cancelled",
+      when: "The drift job is cancelled before the comparison writes a result.",
+      env: { DRIFT_RESULT: "cancelled", DRIFT_REPORT: "" },
+    },
+    {
+      case: "failed-after-pass",
+      when: "The comparison passes, but the drift job fails after it.",
+      env: { DRIFT_RESULT: "failure" },
+    },
+    {
+      case: "result-unreadable",
+      when: "The comparison's result in the job output is not the JSON the check writes.",
+      env: { DRIFT_RESULT: "failure", DRIFT_REPORT: "{not json" },
+    },
+    {
       case: "post-refused",
       when:
         "Slack answers the drift alert with HTTP 500 three times, so the notify job fails and " +
@@ -180,11 +195,64 @@ export const API_COVERAGE_PREVIEW: CheckPreviewMessage = {
       env: { ...SPEC_NOT_FETCHED, FETCH_STATUS: "000" },
     },
     {
+      case: "spec-unreadable",
+      when:
+        "The live spec downloads, but its operations cannot be read, so the report does not " +
+        "run.",
+      env: { ...SPEC_NOT_FETCHED, FETCH_STATUS: "200" },
+    },
+    {
       case: "tests-failed",
       when:
-        "The offline tests fail, and the report still finds no gap in the requests they " +
-        "recorded.",
-      env: { COVERAGE_RESULT: "failure", TESTS_OUTCOME: "failure" },
+        "The offline tests fail, so the report refuses their incomplete request record and " +
+        "does not run.",
+      env: {
+        COVERAGE_RESULT: "failure",
+        TESTS_OUTCOME: "failure",
+        COVERAGE_REPORT: didNotRun(
+          "the offline test session that wrote /tmp/api-coverage/offline.jsonl exited 1, so " +
+            "its record is not a complete account of what the tests send",
+        ),
+      },
+    },
+    {
+      case: "job-stopped",
+      when: "The coverage job fails in its setup, before any part runs.",
+      env: {
+        COVERAGE_RESULT: "failure",
+        COVERAGE_REPORT: "",
+        TESTS_OUTCOME: "",
+        FETCH_OUTCOME: "",
+        FETCH_STATUS: "",
+        UPLOAD_OUTCOME: "",
+      },
+    },
+    {
+      case: "job-cancelled",
+      when: "The coverage job is cancelled during the offline tests.",
+      env: {
+        COVERAGE_RESULT: "cancelled",
+        COVERAGE_REPORT: "",
+        TESTS_OUTCOME: "cancelled",
+        FETCH_OUTCOME: "",
+        FETCH_STATUS: "",
+        UPLOAD_OUTCOME: "",
+      },
+    },
+    {
+      case: "upload-failed",
+      when: "The report passes, but its upload as an artifact fails.",
+      env: { COVERAGE_RESULT: "failure", UPLOAD_OUTCOME: "failure" },
+    },
+    {
+      case: "job-failed-outside-parts",
+      when: "Every part works, but the coverage job still fails.",
+      env: { COVERAGE_RESULT: "failure" },
+    },
+    {
+      case: "result-unreadable",
+      when: "The report's result in the job output is not the JSON the report writes.",
+      env: { COVERAGE_RESULT: "failure", COVERAGE_REPORT: '{"result": "pass"}' },
     },
     {
       case: "post-refused",

@@ -2,7 +2,7 @@
   "message": "api-coverage",
   "case": "upload-failed",
   "channel": "rnd",
-  "when": "The report passed, but its upload as an artifact failed.",
+  "when": "The report passes, but its upload as an artifact fails.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the report was not uploaded.",
     "blocks": [

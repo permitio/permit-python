@@ -1,8 +1,8 @@
 {
   "message": "api-coverage",
-  "case": "spec-download-failed",
+  "case": "spec-download-500",
   "channel": "rnd",
-  "when": "The live spec download answered HTTP 500, so the report did not run.",
+  "when": "The live spec download answers HTTP 500 after its retries, so the report has no spec to read and does not run.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the live spec was not fetched (HTTP 500); the report did not run.",
     "blocks": [

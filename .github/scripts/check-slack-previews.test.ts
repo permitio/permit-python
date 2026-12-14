@@ -43,6 +43,20 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     text: DRIFT_ALERT,
     holds: "stopped before the comparison wrote a result",
   },
+  "schema-drift--job-cancelled": {
+    exit: 0,
+    text: DRIFT_ALERT,
+    holds: "(job result: cancelled): the drift job stopped before the comparison wrote a result",
+  },
+  "schema-drift--failed-after-pass": {
+    exit: 0,
+    text: `${DRIFT_ALERT}permitio/permit-python: the drift job ended failure after the comparison`,
+  },
+  "schema-drift--result-unreadable": {
+    exit: 0,
+    text: `${DRIFT_ALERT}permitio/permit-python: the comparison's result could not be read.`,
+    holds: "it is not JSON",
+  },
   "schema-drift--post-refused": { exit: 1, text: ":rotating_light: API schema drift found in " },
   "schema-drift--worst-case": { exit: 0, text: DRIFT_ALERT },
   "api-coverage--gaps-found": {
@@ -65,9 +79,40 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     text: COVERAGE_ALERT,
     holds: "Not fetched: no answer from the server.",
   },
+  "api-coverage--spec-unreadable": {
+    exit: 0,
+    text: `${COVERAGE_ALERT}permitio/permit-python: the live spec could not be read;`,
+    holds: "Fetched (HTTP 200), but its operations could not be read.",
+  },
   "api-coverage--tests-failed": {
     exit: 0,
-    text: `${COVERAGE_ALERT}permitio/permit-python: the offline tests failed.`,
+    text:
+      `${COVERAGE_ALERT}permitio/permit-python: the offline tests failed; the report did ` +
+      "not run.",
+    holds: "exited 1, so its record is not a complete account",
+  },
+  "api-coverage--job-stopped": {
+    exit: 0,
+    text:
+      `${COVERAGE_ALERT}permitio/permit-python: the offline tests did not run; the live ` +
+      "spec was not fetched; the report did not run; the report was not uploaded.",
+  },
+  "api-coverage--job-cancelled": {
+    exit: 0,
+    text: COVERAGE_ALERT,
+    holds: "No result: the job ended cancelled before the report wrote one.",
+  },
+  "api-coverage--upload-failed": {
+    exit: 0,
+    text: `${COVERAGE_ALERT}permitio/permit-python: the report was not uploaded.`,
+  },
+  "api-coverage--job-failed-outside-parts": {
+    exit: 0,
+    text: `${COVERAGE_ALERT}permitio/permit-python: the coverage job ended failure.`,
+  },
+  "api-coverage--result-unreadable": {
+    exit: 0,
+    text: `${COVERAGE_ALERT}permitio/permit-python: the report's result could not be read.`,
   },
   "api-coverage--post-refused": { exit: 1, text: ":rotating_light: API coverage needs triage in " },
   "api-coverage--worst-case": { exit: 0, text: COVERAGE_ALERT },

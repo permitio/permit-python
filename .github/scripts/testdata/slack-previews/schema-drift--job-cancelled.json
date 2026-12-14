@@ -2,7 +2,7 @@
   "message": "schema-drift",
   "case": "job-cancelled",
   "channel": "rnd",
-  "when": "The drift job was cancelled before the comparison wrote a result.",
+  "when": "The drift job is cancelled before the comparison writes a result.",
   "payload": {
     "text": ":rotating_light: API schema drift check did not complete in permitio/permit-python: the comparison did not run.",
     "blocks": [

@@ -2,7 +2,7 @@
   "message": "api-coverage",
   "case": "job-failed-outside-parts",
   "channel": "rnd",
-  "when": "Every part worked, but the coverage job still failed.",
+  "when": "Every part works, but the coverage job still fails.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the coverage job ended failure.",
     "blocks": [

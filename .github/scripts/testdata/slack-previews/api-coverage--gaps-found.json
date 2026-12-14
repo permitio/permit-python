@@ -1,8 +1,8 @@
 {
   "message": "api-coverage",
-  "case": "needs-triage",
+  "case": "gaps-found",
   "channel": "rnd",
-  "when": "The report found an uncovered GA operation, a stale or changed allowlist entry, or an unexplained SDK-only request.",
+  "when": "The live control-plane spec has a GA operation that no offline test covers and the allowlist does not list, or the allowlist is out of date.",
   "payload": {
     "text": ":rotating_light: API coverage needs triage in permitio/permit-python: 1 GA operation neither covered nor allowlisted, 1 allowlisted operation whose stage changed, 1 stale allowlist entry, 1 unexplained SDK-only request.",
     "blocks": [

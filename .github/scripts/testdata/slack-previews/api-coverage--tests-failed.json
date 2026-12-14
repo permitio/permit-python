@@ -1,8 +1,8 @@
 {
   "message": "api-coverage",
-  "case": "offline-tests-failed",
+  "case": "tests-failed",
   "channel": "rnd",
-  "when": "The offline tests failed, so the report did not run on their incomplete record.",
+  "when": "The offline tests fail, so the report refuses their incomplete request record and does not run.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the offline tests failed; the report did not run.",
     "blocks": [
@@ -34,7 +34,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*Coverage report*\n:x: Did not run: `the request record comes from a pytest session that exited 1`. There is no result, which is not a clean one."
+            "text": "*Coverage report*\n:x: Did not run: `the offline test session that wrote /tmp/api-coverage/offline.jsonl exited 1, so its record is not a complete account of what the tests send`. There is no result, which is not a clean one."
           },
           {
             "type": "mrkdwn",

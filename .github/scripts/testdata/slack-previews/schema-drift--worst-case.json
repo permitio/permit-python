@@ -2,7 +2,7 @@
   "message": "schema-drift",
   "case": "worst-case",
   "channel": "rnd",
-  "when": "A test of the limits, not a real run: a long reason over many lines with special characters, and a long branch name.",
+  "when": "A test of the limits, not a real run: a long reason with special characters, and a long branch name.",
   "payload": {
     "text": ":rotating_light: API schema drift check did not complete in permitio/permit-python: the comparison did not run.",
     "blocks": [
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": ":x: *The comparison did not run* (job result: failure): `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl`. There is no result, which is not a clean one. Read the log and run the workflow again."
+          "text": ":x: *The comparison did not run* (job result: failure): `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl 🚀 could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec …`. There is no result, which is not a clean one. Read the log and run the workflow again."
         }
       },
       {

@@ -2,7 +2,7 @@
   "message": "api-coverage",
   "case": "worst-case",
   "channel": "rnd",
-  "when": "A test of the limits, not a real run: every part failed, with a long reason with special characters and a long branch name.",
+  "when": "A test of the limits, not a real run: every part fails, with a long reason with special characters and a long branch name.",
   "payload": {
     "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the offline tests failed; the live spec was not fetched (HTTP 503); the report did not run; the report was not uploaded.",
     "blocks": [
@@ -34,7 +34,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*Coverage report*\n:x: Did not run: `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl`. There is no result, which is not a clean one."
+            "text": "*Coverage report*\n:x: Did not run: `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl 🚀 could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec …`. There is no result, which is not a clean one."
           },
           {
             "type": "mrkdwn",
