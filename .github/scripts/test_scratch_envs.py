@@ -4,9 +4,9 @@ The stand-in holds one project's environments and answers as the API does: a lis
 page, and a GET or DELETE of one environment by id or by key, which answers 404 when it
 finds none. A test can queue answers for one environment ahead of that (a status with
 headers and a body, or no answer at all: the connection closes), make an answer stick, or
-make an environment that a DELETE answers 204 for but does not remove. Each request is
-recorded with its Authorization header. Time is a fake clock: the tests never sleep, and
-see each wait the script asks for.
+make an environment that a DELETE answers 204 for but does not remove, or set the answer
+to every list request. Each request is recorded with its Authorization header. Time is a
+fake clock: the tests never sleep, and see each wait the script asks for.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_scratch_envs.py
@@ -75,6 +75,7 @@ class FakeApi:
         self.stuck: dict[tuple[str, str], Canned] = {}
         self.undeletable: set[str] = set()
         self.ignores_pages = False
+        self.listing: Canned | None = None
         self.requests: list[str] = []
         self.authorizations: list[str | None] = []
         self.lock = threading.Lock()
@@ -124,6 +125,8 @@ class FakeApi:
         return Canned(204)
 
     def page(self, query: dict[str, list[str]]) -> Canned:
+        if self.listing is not None:
+            return self.listing
         page, per_page = int(query["page"][0]), int(query["per_page"][0])
         if self.ignores_pages:
             return json_answer(200, self.envs[:per_page])
@@ -559,6 +562,24 @@ def test_a_redirect_is_not_followed(script: Script, fake: FakeApi) -> None:
     assert "HTTP 307" in run.out
 
 
+def test_without_summary_or_output_files_it_reports_on_stdout_only(
+    script: Script, fake: FakeApi, tmp_path: Path
+) -> None:
+    # Run by hand, with no --summary or --github-output, it writes no file.
+    fake.add(ENV_KEY, env_id=ENV_ID)
+    fake.undeletable.add(ENV_ID)
+    plant(fake)
+
+    leak = script.run("delete", "--project", PROJECT, "--id", ENV_ID, "--key", ENV_KEY)
+    sweep = script.run("sweep", "--project", PROJECT, "--older-than-hours", "6")
+
+    assert leak.code == 1
+    assert f"{LEAKED}{ENV_KEY} still exists after its delete" in leak.out
+    assert sweep.code == 0, sweep.out + sweep.err
+    assert "Leftovers: 3 found, 0 deleted, 0 failed." in sweep.out
+    assert sorted(path.name for path in tmp_path.iterdir()) == []
+
+
 def test_the_script_runs_isolated_as_the_workflows_run_it(api_url: str, fake: FakeApi) -> None:
     # python3 -I: no PYTHON* variable and no directory of the script's on sys.path.
     fake.add(ENV_KEY, env_id=ENV_ID)
@@ -790,10 +811,10 @@ def test_the_sweep_stops_on_an_api_that_ignores_the_page(script: Script, fake: F
     ],
 )
 def test_a_listing_that_cannot_be_read_stops_the_sweep(
-    script: Script, fake: FakeApi, answer: Canned, monkeypatch: pytest.MonkeyPatch
+    script: Script, fake: FakeApi, answer: Canned
 ) -> None:
     plant(fake)
-    monkeypatch.setattr(fake, "page", lambda _query: answer)
+    fake.listing = answer
 
     run = script.sweep("--delete")
 
