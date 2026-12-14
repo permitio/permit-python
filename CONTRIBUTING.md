@@ -370,7 +370,11 @@ them. `security-slack.test.ts` builds its alert and notice from the audit summar
 and `api-coverage-slack.test.ts` read the results in
 `.github/scripts/testdata/schema-drift-slack` and `.github/scripts/testdata/api-coverage-slack`,
 and `test_check_schema_drift.py` and `test_api_coverage.py` check that the Python scripts
-still write them. The `Slack Script Tests` job type-checks the
+still write them. `check-slack-previews.ts` lists the cases of those two messages for the
+Slack previews (problems found, nothing found, the Python step failing, Slack refusing the
+post, and a worst case), each with a sentence saying when it is posted, and
+`check-slack-previews.test.ts` checks that each case posts what its sentence says. The
+`Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
 with no install scripts and no release younger than 7 days
 (`.github/scripts/pnpm-workspace.yaml`), and runs the tests:
