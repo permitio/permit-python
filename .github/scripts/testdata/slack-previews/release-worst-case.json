@@ -1,0 +1,36 @@
+{
+  "text": ":rocket: permit 40.100.2000rc12.post3.dev45 is on PyPI: a 40.x security release, from `release/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…`.",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": ":rocket: *permit 40.100.2000rc12.post3.dev45 is on PyPI*: a 40.x security release, from `release/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…`."
+      }
+    },
+    {
+      "type": "section",
+      "fields": [
+        {
+          "type": "mrkdwn",
+          "text": "*Release*\n<https://github.com/permitio/permit-python/releases/tag/v40.100.2000rc12.post3.dev45|&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀 a long release name a long release name a long release n…>"
+        },
+        {
+          "type": "mrkdwn",
+          "text": "*PyPI*\n<https://pypi.org/project/permit/40.100.2000rc12.post3.dev45/|permit 40.100.2000rc12.post3.dev45>"
+        }
+      ]
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "Branch `release/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+        }
+      ]
+    }
+  ],
+  "unfurl_links": false,
+  "unfurl_media": false
+}

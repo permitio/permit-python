@@ -13,21 +13,26 @@ import {
   postToSlack,
   runContext,
   runStep,
+  section,
   SLACK_MAX_RETRY_AFTER_MS,
+  SlackFormatError,
   type SlackPayload,
   SlackPostError,
+  TRUNCATED,
+  truncate,
+  validatePayload,
 } from "./slack.ts";
 
 const PAYLOAD: SlackPayload = {
   text: "hello",
-  blocks: [],
+  blocks: [section("hello")],
   unfurl_links: false,
   unfurl_media: false,
 };
 
-function post(answers: readonly (Response | Error)[]) {
+function post(answers: readonly (Response | Error)[], payload: SlackPayload = PAYLOAD) {
   const { io, recorded } = recordingIo({}, answers);
-  const posting = postToSlack(new URL(WEBHOOK), PAYLOAD, {
+  const posting = postToSlack(new URL(WEBHOOK), payload, {
     fetch: io.fetch,
     sleep: io.sleep,
     secretName: "THE_SECRET",
@@ -83,6 +88,273 @@ describe("fitLines", () => {
     );
     assert.ok(text.length < 3000);
     assert.ok(text.endsWith("…and 8 more."));
+  });
+});
+
+describe("truncate", () => {
+  it("leaves text within the limit as it is", () => {
+    assert.equal(truncate("x".repeat(20), 20), "x".repeat(20));
+  });
+
+  it("cuts at a line break when that keeps at least half the text", () => {
+    const text = ["a".repeat(30), "b".repeat(30), "c".repeat(30)].join("\n");
+    assert.equal(truncate(text, 80), `${"a".repeat(30)}\n${"b".repeat(30)}\n${TRUNCATED}`);
+  });
+
+  // Each `max` puts the plain cut inside what the case names.
+  for (const [what, text, max, kept] of [
+    ["a link", "see <https://example.com/a/long/path|the page> now", 22, "see"],
+    ["an entity", "a &amp; b &amp; c &amp; d &amp; e and more", 36, "a &amp; b &amp; c"],
+    ["a code span", "run `pip install a-long-name` now", 22, "run"],
+    ["bold text", "plain *bold words here* end", 24, "plain"],
+    [
+      "a surrogate pair",
+      `${"x".repeat(13)}${"\u{1F680}".repeat(10)}`,
+      32,
+      `${"x".repeat(13)}\u{1F680}\u{1F680}`,
+    ],
+  ] as const) {
+    it(`does not cut inside ${what}`, () => {
+      assert.equal(truncate(text, max), `${kept}${TRUNCATED}`);
+    });
+  }
+
+  it("keeps a closed code span with * and a link with ` in its label", () => {
+    const text = "`a*b` <https://x.example|`c`> *bold* tail of the line goes on";
+    assert.equal(truncate(text, 55), `\`a*b\` <https://x.example|\`c\`> *bold* tail${TRUNCATED}`);
+  });
+
+  // Text built the way the scripts build it stays valid mrkdwn however it is cut.
+  it("keeps escaped text valid wherever it cuts", () => {
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % below;
+    };
+    const pieces = ["a", " ", "\n", "&", "<", ">", "*", "_", "`", "~", "@here", "\u{1F680}", "|"];
+    const untrusted = () =>
+      Array.from({ length: 1 + random(30) }, () => pieces[random(pieces.length)]).join("");
+    for (let round = 0; round < 500; round += 1) {
+      const lines = Array.from({ length: 1 + random(6) }, () => {
+        const parts = [
+          `*${escapeMrkdwn(untrusted())}*`,
+          codeSpan(untrusted()),
+          `<https://example.com/${round}|${escapeMrkdwn(untrusted()) || "x"}>`,
+          escapeMrkdwn(untrusted()),
+        ];
+        return parts.filter(() => random(2) === 0).join(" ") || "x";
+      });
+      const text = lines.join("\n");
+      validatePayload({ ...PAYLOAD, blocks: [section(text)] });
+      const max = TRUNCATED.length + 2 + random(text.length);
+      const cut = truncate(text, max);
+      assert.ok(cut.length <= max, `${cut.length} > ${max}`);
+      assert.ok(cut === text || cut.endsWith(TRUNCATED));
+      if (cut !== TRUNCATED) {
+        validatePayload({ ...PAYLOAD, blocks: [section(cut)] });
+      }
+    }
+  });
+});
+
+describe("validatePayload", () => {
+  const fields = (count: number, text = "x") =>
+    ({ type: "section", fields: Array.from({ length: count }, () => ({ type: "mrkdwn", text })) });
+  const withBlock = (block: unknown) => ({ ...PAYLOAD, blocks: [block] });
+
+  it("takes every kind of block the scripts send, as it is", () => {
+    const payload = {
+      text: "a &amp; b",
+      blocks: [
+        header(":rotating_light: Security alert"),
+        section("*Title*\n• `pkg` 1.0 — <https://example.com/x|the advisory>"),
+        fields(10),
+        { type: "context", elements: [{ type: "mrkdwn", text: "Branch `main`" }] },
+      ],
+      unfurl_links: false,
+      unfurl_media: false,
+    };
+    assert.deepEqual(validatePayload(payload), payload);
+  });
+
+  it("takes 50 blocks", () => {
+    const blocks = Array.from({ length: 50 }, () => section("x"));
+    assert.equal(validatePayload({ ...PAYLOAD, blocks }).blocks.length, 50);
+  });
+
+  /** Every text in a payload, top-level text first. */
+  function texts(payload: SlackPayload): string[] {
+    return [
+      payload.text,
+      ...payload.blocks.flatMap((block) => {
+        switch (block.type) {
+          case "header":
+            return [block.text.text];
+          case "context":
+            return block.elements.map((element) => element.text);
+          case "section":
+            return "fields" in block ? block.fields.map((item) => item.text) : [block.text.text];
+        }
+      }),
+    ];
+  }
+
+  const longHeader = {
+    type: "header",
+    text: { type: "plain_text", text: "h".repeat(400), emoji: true },
+  };
+  const longContext = { type: "context", elements: [{ type: "mrkdwn", text: "y".repeat(3500) }] };
+  for (const [what, payload, max] of [
+    ["the top-level text", { ...PAYLOAD, text: "x".repeat(5000) }, 4000],
+    ["a header", withBlock(longHeader), 150],
+    ["a section's text", withBlock(section("line\n".repeat(1000))), 3000],
+    ["a field", withBlock(fields(2, "x".repeat(2500))), 2000],
+    ["a context element", withBlock(longContext), 3000],
+  ] as const) {
+    it(`cuts ${what} to Slack's ${max} characters, with a marker`, () => {
+      const cut = texts(validatePayload(payload)).filter((text) => text.endsWith(TRUNCATED));
+      assert.equal(cut.length, what === "a field" ? 2 : 1);
+      for (const text of cut) {
+        assert.ok(text.length <= max, `${text.length} characters`);
+      }
+    });
+  }
+
+  const refused: [string, unknown, string][] = [
+    ["a payload that is not an object", [], "the payload is not an object"],
+    [
+      "a key a webhook ignores",
+      { ...PAYLOAD, channel: "#general" },
+      "the payload has channel, which this poster does not send",
+    ],
+    ["no top-level text", { ...PAYLOAD, text: undefined }, "text is not text, or is empty"],
+    ["a blank top-level text", { ...PAYLOAD, text: " \n" }, "text is not text, or is empty"],
+    ["unfurled links", { ...PAYLOAD, unfurl_links: true }, "unfurl_links is not false"],
+    ["no blocks", { ...PAYLOAD, blocks: [] }, "blocks is not a list with at least one item"],
+    [
+      "51 blocks",
+      { ...PAYLOAD, blocks: Array.from({ length: 51 }, () => section("x")) },
+      "blocks has 51 items, and Slack takes at most 50",
+    ],
+    [
+      "a block type it does not send",
+      withBlock({ type: "divider" }),
+      "blocks[0].type is not header, section or context",
+    ],
+    [
+      "a block_id",
+      withBlock({ ...section("x"), block_id: "a" }),
+      "blocks[0] has block_id, which this poster does not send",
+    ],
+    [
+      "a section with an accessory",
+      withBlock({ ...section("x"), accessory: {} }),
+      "blocks[0] has accessory, which this poster does not send",
+    ],
+    [
+      "a mrkdwn header",
+      withBlock({ type: "header", text: { type: "mrkdwn", text: "x", emoji: true } }),
+      'blocks[0].text.type is not "plain_text"',
+    ],
+    [
+      "a header without emoji",
+      withBlock({ type: "header", text: { type: "plain_text", text: "x" } }),
+      "blocks[0].text.emoji is not true",
+    ],
+    [
+      "a header on two lines",
+      withBlock({ type: "header", text: { type: "plain_text", text: "a\nb", emoji: true } }),
+      "blocks[0].text.text has a line break; a header is one line",
+    ],
+    ["an empty section", withBlock({ type: "section" }), "blocks[0] has neither text nor fields"],
+    [
+      "a section with text and fields",
+      withBlock({ ...fields(1), text: { type: "mrkdwn", text: "x" } }),
+      "blocks[0] has both text and fields",
+    ],
+    [
+      "11 fields",
+      withBlock(fields(11)),
+      "blocks[0].fields has 11 items, and Slack takes at most 10",
+    ],
+    [
+      "an empty field",
+      withBlock(fields(1, "")),
+      "blocks[0].fields[0].text is not text, or is empty",
+    ],
+    [
+      "a plain_text field",
+      withBlock({ type: "section", fields: [{ type: "plain_text", text: "x" }] }),
+      'blocks[0].fields[0].type is not "mrkdwn"',
+    ],
+    [
+      "11 context elements",
+      withBlock({
+        type: "context",
+        elements: Array.from({ length: 11 }, () => ({ type: "mrkdwn", text: "x" })),
+      }),
+      "blocks[0].elements has 11 items, and Slack takes at most 10",
+    ],
+    [
+      "an image in a context",
+      withBlock({ type: "context", elements: [{ type: "image", image_url: "https://x" }] }),
+      "blocks[0].elements[0] has image_url, which this poster does not send",
+    ],
+    ["a raw <", withBlock(section("a < b")), "blocks[0].text.text has a < or > outside a link"],
+    ["a raw >", withBlock(section("> quoted")), "blocks[0].text.text has a < or > outside a link"],
+    [
+      "a raw &",
+      withBlock(section("a & b")),
+      "blocks[0].text.text has an & that is not &amp;, &lt; or &gt;",
+    ],
+    [
+      "a link that is not https",
+      withBlock(section("<http://example.com|x>")),
+      "blocks[0].text.text has a <…> that is not an https link",
+    ],
+    [
+      "a channel ping",
+      withBlock(section("<!channel> look")),
+      "blocks[0].text.text has a <…> that is not an https link",
+    ],
+    [
+      "a user mention",
+      withBlock(section("<@U0123> look")),
+      "blocks[0].text.text has a <…> that is not an https link",
+    ],
+    [
+      "an @here",
+      withBlock(section("look @here")),
+      "blocks[0].text.text has @channel, @here or @everyone",
+    ],
+    [
+      "a ping in the top-level text",
+      { ...PAYLOAD, text: "<!here> look" },
+      "text has a <…> that is not an https link",
+    ],
+  ];
+  for (const [what, payload, problem] of refused) {
+    it(`refuses ${what}`, () => {
+      assert.throws(
+        () => validatePayload(payload),
+        (error: unknown) => {
+          assert.ok(error instanceof SlackFormatError);
+          assert.ok(
+            error.message.startsWith(`The Slack message is not valid Block Kit: ${problem}`),
+            error.message,
+          );
+          return true;
+        },
+      );
+    });
+  }
+
+  it("never repeats the text in its error", () => {
+    const secret = "private-location & line";
+    assert.throws(
+      () => validatePayload(withBlock(section(secret))),
+      (error: unknown) => error instanceof Error && !error.message.includes("private-location"),
+    );
   });
 });
 
@@ -162,6 +434,27 @@ describe("postToSlack", () => {
       message: "the request to Slack failed: TypeError (ECONNRESET), after 3 attempts.",
     });
     assert.equal(recorded.calls.length, 3);
+  });
+
+  it("posts a text over Slack's limit cut, with the marker", async () => {
+    const { posting, recorded } = post([new Response("ok")], {
+      ...PAYLOAD,
+      blocks: [section("line\n".repeat(1000))],
+    });
+    await posting;
+    const sent = posted(recorded)[0]?.blocks[0];
+    assert.ok(sent?.type === "section" && "text" in sent);
+    assert.ok(sent.text.text.length <= 3000);
+    assert.ok(sent.text.text.endsWith(`line\n${TRUNCATED}`));
+  });
+
+  it("refuses a payload that is not valid Block Kit, posting nothing", async () => {
+    const { posting, recorded } = post([new Response("ok")], {
+      ...PAYLOAD,
+      blocks: [section("<!here> a & b")],
+    });
+    await assert.rejects(posting, SlackFormatError);
+    assert.equal(recorded.calls.length, 0);
   });
 
   it("says when Slack did not answer in time", async () => {
@@ -250,6 +543,17 @@ describe("runStep", () => {
     assert.equal(status, 2);
     assert.deepEqual(recorded.lines, [
       "::error title=Slack message not built::X is not set.%0Asecond line",
+    ]);
+    assert.equal(recorded.calls.length, 0);
+  });
+
+  it("exits 2 on a message that is not valid Block Kit, posting nothing", async () => {
+    const { io, recorded } = recordingIo({ THE_SECRET: WEBHOOK });
+    const invalid = { ...message, payload: { ...PAYLOAD, blocks: [section("a < b")] } };
+    assert.equal(await runStep(io, async () => invalid), 2);
+    assert.deepEqual(recorded.lines, [
+      "::error title=Slack message not built::The Slack message is not valid Block Kit: " +
+        "blocks[0].text.text has a < or > outside a link; escape it as &lt; or &gt;.",
     ]);
     assert.equal(recorded.calls.length, 0);
   });
