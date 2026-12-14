@@ -1,0 +1,8 @@
+{
+  "changed": 1,
+  "exit_code": 1,
+  "missing": 1,
+  "result": "fail",
+  "sdk_only": 1,
+  "stale": 1
+}
