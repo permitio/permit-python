@@ -307,6 +307,10 @@ pytest. Such a script computes its result and hands it to the Slack script as JS
 `check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
 messages. Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
 scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
+The one post that is not TypeScript is the last step of each `Notify Slack` job: when the
+script's post does not run or fails, that step posts that the run failed with bash, `jq` and
+`curl`, so it needs nothing from the checkout. `test_ci_checks.py` checks that every such job
+ends with it, the same bash in each.
 
 ### The CI scripts' tests
 
@@ -814,10 +818,11 @@ workflow itself.
 The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
 the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
 the `SLACK_WEBHOOK_URL` secret points to, with `.github/scripts/schema-drift-slack.ts`. It
-runs after the drift job whatever its result, posts an alert for every scheduled run that
-did not pass, and posts the result of every manual run, so Run workflow tries the Slack
-path on demand. A post that Slack rejects fails `Notify Slack`, instead of passing with a
-warning.
+runs after the drift job whatever its result, a cancelled run included, posts an alert for
+every scheduled run that did not pass, and posts the result of every manual run, so Run
+workflow tries the Slack path on demand. A post that Slack rejects, or a missing secret on
+`permitio/permit-python`, fails `Notify Slack`; when its post does not run or fails, its
+last step posts that the run failed, with the run's link.
 
 The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
 days later. The Slack alert says which of two things happened:
@@ -908,11 +913,12 @@ CI runs the report in two places:
   or "not run" when there is no record.
 - `.github/workflows/api-coverage.yml`, weekly and on manual dispatch, against the live
   control-plane spec. It lists how the live spec differs from the committed snapshot,
-  and fails on an untriaged GA operation. When a scheduled run fails or cannot run, its
-  `Notify Slack` job posts an alert (`.github/scripts/api-coverage-slack.ts`) that marks
-  each part: the offline tests, the spec download with the HTTP status it got, the report
-  with its counts or why it did not run, and the upload of `api-coverage-live`. A manual
-  run posts its result whatever it is.
+  and fails on an untriaged GA operation. When a scheduled run fails, cannot run or is
+  cancelled, its `Notify Slack` job posts an alert (`.github/scripts/api-coverage-slack.ts`)
+  that marks each part: the offline tests, the spec download with the HTTP status it got,
+  the report with its counts or why it did not run, and the upload of `api-coverage-live`.
+  A manual run posts its result whatever it is. When the post does not run or fails, the
+  job's last step posts that the run failed, with the run's link.
 
 When the live spec changes, refresh the control-plane snapshot. The weekly run's
 `api-coverage-live` artifact holds a ready one under `live/`; or take it yourself:

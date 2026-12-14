@@ -794,14 +794,14 @@ def test_the_drift_job_hands_the_report_line_to_its_output(
 def test_notify_runs_after_any_drift_job_of_a_scheduled_or_manual_run(
     drift_workflow: dict[str, Any],
 ) -> None:
-    # Without !cancelled(), a failed `needs` job skips notify, and a red run posts nothing.
-    # always() would also post from a run that was cancelled. Whether a run that passed
-    # posts is schema-drift-slack.ts's to decide.
+    # !cancelled() would skip it when the run is cancelled, and the default success()
+    # whenever the drift job failed: both are weeks with no result, which must not be
+    # silent. Whether a run that passed posts is schema-drift-slack.ts's to decide.
     notify = drift_workflow["jobs"]["notify"]
     assert notify["needs"] == ["drift"]
     condition = " ".join(notify["if"].split())
     assert condition == (
-        "${{ !cancelled() && (github.event_name == 'schedule' || "
+        "${{ always() && (github.event_name == 'schedule' || "
         "github.event_name == 'workflow_dispatch') }}"
     )
 

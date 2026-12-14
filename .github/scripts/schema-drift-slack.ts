@@ -19,16 +19,19 @@
 //
 // Input, through the environment:
 // - SLACK_WEBHOOK_URL: the R&D channel's incoming webhook,
-//   https://hooks.slack.com/services/...
+//   https://hooks.slack.com/services/... When it is not set, slack.ts's runStep fails the
+//   step on the upstream repository, and skips the post with a notice on a fork.
 // - DRIFT_RESULT: the drift job's result.
 // - DRIFT_REPORT: the drift job's `report` output, which check_schema_drift.py writes;
 //   empty when the job stopped before the comparison wrote it.
 // - GITHUB_EVENT_NAME, GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA
 //   and GITHUB_REF_NAME come from the runner.
 //
-// Exit codes are runStep's (slack.ts): 0 posted, nothing to post, or no webhook (a
-// warning); 1 Slack did not take the message, or SLACK_WEBHOOK_URL is not a Slack
-// webhook; 2 an input the runner sets is missing or invalid.
+// Exit codes are runStep's (slack.ts): 0 posted, nothing to post, or no webhook on a
+// fork (a notice); 1 Slack did not take the message, SLACK_WEBHOOK_URL is not a Slack
+// webhook, or it is not set on the upstream repository; 2 an input the runner sets is
+// missing or invalid, or the message is not valid Block Kit. On 1 or 2 the notify job's
+// last step posts that the run failed, without this script.
 
 import { type CheckReport, firstLine, parseCheckReport } from "./check-report.ts";
 import {

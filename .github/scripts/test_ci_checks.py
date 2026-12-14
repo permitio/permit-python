@@ -14,10 +14,11 @@ against planted job results, workflows, actions and gate exit codes. They need b
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
 On a Dependabot pull request the `pytest` job runs the offline tests only, and a test that
 hangs gets its stack printed before any job that runs the SDK's tests times out. A push to a PR
-cancels its older runs, and only the CI job and the cleanup steps call always(). The last
-tests read every workflow: each Slack post must be a Slack script that fails its job when
-Slack rejects it, and the workflows, the local actions and dependabot.yml must read no
-secret but those CONTRIBUTING.md lists under "Repository secrets".
+cancels its older runs, and only the CI job, the cleanup steps and the Slack notify jobs call
+always(). The last tests read every workflow: each Slack post must be a Slack script that fails
+its job when Slack rejects it, each Slack notify job must end with the step that posts that the
+run failed (which they run with a stand-in for curl), and the workflows, the local actions and
+dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Repository secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -819,9 +820,11 @@ ALWAYS = re.compile(r"(?<![\w.])always\s*\(\s*\)")
 # On a cancel GitHub evaluates `if:` again and always() is true, so these keep running.
 # CI must, so that a cancelled run fails it rather than skipping it, and so must the
 # steps that release a scratch environment or a container. So must the jobs that post a
-# run's outcome to Slack, so that a cancelled weekly scan or release is not silent.
+# run's outcome to Slack, so that a cancelled scheduled check or release is not silent.
 RUN_AFTER_A_CANCEL = {
+    "api-coverage.yml: jobs.notify",
     "python-sdk-publish.yml: jobs.notify",
+    "schema-drift.yml: jobs.notify",
     "security.yml: jobs.notify",
     "test.yml: jobs.ci",
     "test.yml: jobs.pytest: Stop the PDP",
@@ -1248,7 +1251,12 @@ def test_every_slack_post_is_a_script_that_fails_its_job_when_slack_rejects_it()
 
 # Every `notify` job whose post is a Slack script must have this step last; these
 # workflows' copies of it are run below.
-RUN_FAILED_WORKFLOWS = ["security.yml", "python-sdk-publish.yml"]
+RUN_FAILED_WORKFLOWS = [
+    "security.yml",
+    "python-sdk-publish.yml",
+    "schema-drift.yml",
+    "api-coverage.yml",
+]
 RUN_FAILED = "Post that the run failed"
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/planted"
 UPSTREAM = "permitio/permit-python"

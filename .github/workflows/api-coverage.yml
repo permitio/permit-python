@@ -132,21 +132,22 @@ jobs:
           if-no-files-found: warn
 
   # A scheduled run has no PR to report on, so Slack is the only channel that reaches
-  # a person. This job runs after the coverage job whatever its result, unless the run
-  # itself was cancelled, and .github/scripts/api-coverage-slack.ts decides what to post:
+  # a person. This job runs after the coverage job whatever its result, the run
+  # cancelled included, and .github/scripts/api-coverage-slack.ts decides what to post:
   # - nothing for a scheduled run in which every step ran and the report passed;
   # - a pass for a manual run that passed, so the Slack path can be tried on demand;
   # - an alert for anything else, with the offline tests, the spec download (and the
   #   HTTP status it got), the report and the upload each marked as it went.
-  # A post Slack refuses fails this job. Without SLACK_WEBHOOK_URL (a fork) the script
-  # posts nothing and warns.
+  # A post Slack refuses fails this job, and so does a missing SLACK_WEBHOOK_URL on
+  # permitio/permit-python; a fork without it posts nothing and logs a notice. When the
+  # post does not run or fails, the last step says the run failed.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
     # About 10 seconds.
     timeout-minutes: 5
     needs: [coverage]
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,6 +162,7 @@ jobs:
           package-manager-cache: false
 
       - name: Post the result to Slack
+        id: post
         env:
           COVERAGE_RESULT: ${{ needs.coverage.result }}
           COVERAGE_REPORT: ${{ needs.coverage.outputs.report }}
@@ -170,3 +172,64 @@ jobs:
           UPLOAD_OUTCOME: ${{ needs.coverage.outputs.upload }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         run: node .github/scripts/api-coverage-slack.ts
+
+      # The post above did not run or did not finish: the checkout or Node failed, or the
+      # script could not build or post the message. This posts that the run failed, with
+      # its link, from this step alone. Its bash is the same as the last step of
+      # security.yml's notify job; see there.
+      - name: Post that the run failed
+        if: ${{ failure() && steps.post.outcome != 'success' }}
+        shell: bash
+        env:
+          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SECRET_NAME: SLACK_WEBHOOK_URL
+          TITLE: ":rotating_light: API coverage alert: the API Coverage workflow failed"
+          DETAIL: >-
+            The API Coverage run of ${{ github.repository }} (${{ github.ref_name }})
+            could not post its result. The coverage job ended
+            ${{ needs.coverage.result }}.
+        run: |
+          set -euo pipefail
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          webhook=""
+          read -r webhook <<<"${WEBHOOK}" || true
+          not_set="${SECRET_NAME} is not set, so Slack was not told that this run failed."
+          if [[ -z ${webhook} ]]; then
+            if [[ ${GITHUB_REPOSITORY} == "permitio/permit-python" && ${GITHUB_EVENT_NAME} != pull_request* ]]; then
+              echo "::error title=Slack not configured::${not_set}"
+              exit 1
+            fi
+            echo "::notice title=Slack not configured::${not_set}"
+            exit 0
+          fi
+          if [[ ! ${webhook} =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]]; then
+            echo "::error title=Slack post failed::${SECRET_NAME} is not an https://hooks.slack.com/services/ URL."
+            exit 1
+          fi
+          payload="${RUNNER_TEMP}/slack-run-failed.json"
+          # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
+          # kept on one line, and can neither ping, link nor format itself.
+          jq -n --arg title "${TITLE}" --arg detail "${DETAIL}" --arg run "${run_url}" '
+            def inert:
+              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+              | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
+              | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
+              | gsub("_"; [65343] | implode) | gsub("~"; [65374] | implode);
+            {
+              text: $title,
+              blocks: [
+                {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
+                {type: "section", text: {type: "mrkdwn", text: ($detail[:2900] | inert)}},
+                {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
+              ],
+              unfurl_links: false,
+              unfurl_media: false
+            }' >"${payload}"
+          if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
+            --header 'Content-Type: application/json' --data-binary "@${payload}" \
+            "${webhook}" >/dev/null; then
+            echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
+            exit 1
+          fi
+          echo "Posted that the run failed to Slack."

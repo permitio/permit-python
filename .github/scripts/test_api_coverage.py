@@ -1336,12 +1336,13 @@ def test_the_coverage_job_hands_its_report_and_step_outcomes_to_its_outputs(
 def test_notify_runs_after_any_coverage_job_of_a_scheduled_or_manual_run(
     coverage_workflow: dict[str, Any],
 ) -> None:
-    # Without !cancelled(), a failed `needs` job skips notify, and a red run posts nothing.
-    # Whether a run that passed posts is api-coverage-slack.ts's to decide.
+    # !cancelled() would skip it when the run is cancelled, and the default success()
+    # whenever the coverage job failed: both are weeks with no result, which must not be
+    # silent. Whether a run that passed posts is api-coverage-slack.ts's to decide.
     notify = coverage_workflow["jobs"]["notify"]
     assert notify["needs"] == ["coverage"]
     assert " ".join(notify["if"].split()) == (
-        "${{ !cancelled() && (github.event_name == 'schedule' || "
+        "${{ always() && (github.event_name == 'schedule' || "
         "github.event_name == 'workflow_dispatch') }}"
     )
 
