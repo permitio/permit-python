@@ -355,13 +355,15 @@ Before each post, `validatePayload` in `slack.ts` checks the message against Sla
 Kit rules: the block types and keys, the number of blocks, fields and elements, and that
 mrkdwn escapes `&`, `<` and `>`, links only to https and pings no one. A message that breaks
 a rule fails the step; a text over Slack's limit is cut, ending with `… (truncated)`.
-`slack-format.test.ts` builds every message the scripts post, from the test data and from
-worst cases (long lists, long names, special characters), and checks that each passes
-`validatePayload` unchanged and matches its golden copy in
-`.github/scripts/testdata/slack-previews`. After a deliberate change to a message, rewrite
-the copies with `UPDATE_SLACK_PREVIEWS=1 node --test slack-format.test.ts` and review the
-diff. That run also prints a Slack Block Kit Builder link for each message, to see it
-rendered.
+`node .github/scripts/slack-previews.ts` runs each Slack script over each of its cases (an
+alert, a notice, each scan that fails, nothing found, each kind of release, and worst cases
+with long lists, long names and special characters). It writes what the script posts to
+`.github/scripts/testdata/slack-previews/<message>--<case>.json`, with the channel and a
+sentence saying when it is posted (`payload` is null when nothing is posted), and prints a
+Slack Block Kit Builder link for each message, to see it rendered. `slack-format.test.ts`
+checks that each message passes `validatePayload` with no text cut and matches its file, so
+after a deliberate change to a message, run the script and review the diff. A new Slack
+script needs one entry in the script's `MESSAGES` list.
 
 The `Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm

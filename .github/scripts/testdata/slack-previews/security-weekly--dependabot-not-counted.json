@@ -1,0 +1,7 @@
+{
+  "message": "security-weekly",
+  "case": "dependabot-not-counted",
+  "channel": "security",
+  "when": "Every scan found nothing, but the Dependabot queue could not be counted.",
+  "payload": null
+}
