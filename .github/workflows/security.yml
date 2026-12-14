@@ -340,17 +340,18 @@ jobs:
           SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/security-slack.ts
 
-      # A step failed and the post above did not succeed: the checkout or Node failed, or
-      # the script could not build or post the message. This posts that the run failed, with
-      # its link, from this step alone, so it needs nothing the checkout brings. Its bash
+      # The post above did not succeed: the checkout or Node failed, the script could not
+      # build or post the message, or the run was cancelled. This posts that the run failed,
+      # with its link, from this step alone, so it needs nothing the checkout brings. Its bash
       # is the same as the last step of python-sdk-publish.yml's notify job
       # (.github/scripts/test_ci_checks.py checks that, and runs it, and
       # run-failed-step.test.ts checks what it posts with validatePayload). Like slack.ts, it
       # posts only to an https://hooks.slack.com/services/ URL, never prints it, fails
       # without it on UPSTREAM_REPOSITORY (permitio/permit-python), and logs a notice
-      # without it elsewhere.
+      # without it elsewhere. The other three set RESULT_OF and RESULT, and it adds how that
+      # job ended, in words, as ended() in slack.ts says it.
       - name: Post that the run failed
-        if: ${{ always() && failure() && steps.post.outcome != 'success' }}
+        if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
           WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
@@ -378,11 +379,23 @@ jobs:
             exit 1
           fi
           payload="${RUNNER_TEMP}/slack-run-failed.json"
+          detail=${DETAIL}
+          # RESULT_OF names a job whose result, RESULT, the message gives in words.
+          if [[ -n ${RESULT_OF:-} ]]; then
+            case ${RESULT:-} in
+              success) ended="passed" ;;
+              failure) ended="failed" ;;
+              cancelled) ended="was cancelled" ;;
+              skipped) ended="did not run" ;;
+              *) ended="has no result" ;;
+            esac
+            detail="${detail} ${RESULT_OF} ${ended}."
+          fi
           # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
           # kept on one line, and can neither ping, link nor format itself. It is cut after
           # escaping, to 1400 characters, so it fits in Slack's 3000 even when each
           # character is an emoji, which counts as two.
-          jq -n --arg title "${TITLE}" --arg detail "${DETAIL}" --arg run "${run_url}" '
+          jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
             def inert:
               gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
               | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")

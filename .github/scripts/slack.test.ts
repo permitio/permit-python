@@ -5,10 +5,12 @@ import { describe, it } from "node:test";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 import {
   codeSpan,
+  ended,
   escapeMrkdwn,
   fitLines,
   header,
   InputError,
+  JOB_RESULTS,
   parseWebhookUrl,
   postToSlack,
   runContext,
@@ -62,6 +64,13 @@ describe("escapeMrkdwn", () => {
 describe("codeSpan", () => {
   it("keeps the span closed and the name as it is spelled", () => {
     assert.equal(codeSpan("typing_extensions`<b>"), "`typing_extensions\u2019&lt;b&gt;`");
+  });
+});
+
+describe("ended", () => {
+  it("words each job result to follow the job's name", () => {
+    assert.deepEqual(JOB_RESULTS, ["success", "failure", "cancelled", "skipped"]);
+    assert.deepEqual(JOB_RESULTS.map(ended), ["passed", "failed", "was cancelled", "did not run"]);
   });
 });
 

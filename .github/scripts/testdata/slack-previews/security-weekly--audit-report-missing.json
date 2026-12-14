@@ -26,7 +26,7 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:x: No report: the audit job ended failure and left no reports. The run's log says why. A quiet run is not evidence of a clean tree."
+            "text": "*Dependency audit*\n:x: No report: the audit job failed and left no reports. The run's log says why. A quiet run is not evidence of a clean tree."
           },
           {
             "type": "mrkdwn",

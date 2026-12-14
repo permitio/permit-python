@@ -53,6 +53,7 @@ import {
   type Block,
   codeSpan,
   contextBlock,
+  ended,
   type Env,
   escapeMrkdwn,
   fitLines,
@@ -389,7 +390,7 @@ export function assess(run: WeeklyRun): { alerts: string[]; notices: string[] } 
       );
     }
     if (result !== "success" && !auditFailureExplained(summary)) {
-      alerts.push(`a dependency audit job that ended ${result}`);
+      alerts.push(`a dependency audit job that ${ended(result)}`);
     }
     if (summary.accepted.length > 0) {
       notices.push(
@@ -484,13 +485,13 @@ function missingReportLine(audit: WeeklyRun["audit"]): string {
   if (audit.download !== "success") {
     return audit.result === "success"
       ? ":x: No report: the audit's reports could not be downloaded. The run's log says why."
-      : `:x: No report: the audit job ended ${audit.result} and left no reports. The run's ` +
+      : `:x: No report: the audit job ${ended(audit.result)} and left no reports. The run's ` +
           "log says why.";
   }
   if (audit.summarise !== "success") {
     return (
-      `:x: No report: format_audit.py did not summarise the audit's reports (step ` +
-      `${audit.summarise}). The run's log says why.`
+      `:x: No report: format_audit.py did not summarise the audit's reports (the step ` +
+      `${ended(audit.summarise)}). The run's log says why.`
     );
   }
   return ":x: No report: the summary was not written. The run's log says why.";
@@ -514,7 +515,7 @@ function auditField(audit: WeeklyRun["audit"]): string {
   }
   if (result !== "success" && !auditFailureExplained(summary)) {
     lines.push(
-      `:x: The job ended ${result}, and its report says nothing that fails it; the run's ` +
+      `:x: The job ${ended(result)}, and its report says nothing that fails it; the run's ` +
         "log says why.",
     );
   }
@@ -539,8 +540,8 @@ function trufflehogField(trufflehog: WeeklyRun["trufflehog"]): string {
       return `${secrets} Where each one is was posted before this message.`;
     }
     return (
-      `${secrets}\n:x: The post of where each one is ` +
-      `${post === null ? "did not run" : `ended ${post}`}; run ` +
+      `${secrets}\n:x: Where each one is was not posted: that step ` +
+      `${post === null ? "did not run" : ended(post)}. Run ` +
       "`LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to see it."
     );
   }
@@ -563,7 +564,7 @@ function gitleaksField(gitleaks: WeeklyRun["gitleaks"]): string {
     const what = found === 0 ? "No finding" : plural(found, "finding", "findings");
     return (
       `:x: ${what} in the history, but the upload to code scanning did not ` +
-      `finish (job ${result}), so its alerts are not up to date.`
+      `finish (the job ${ended(result)}), so its alerts are not up to date.`
     );
   }
   return found === 0

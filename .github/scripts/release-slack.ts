@@ -30,6 +30,7 @@
 import {
   codeSpan,
   contextBlock,
+  ended,
   type Env,
   escapeMrkdwn,
   header,
@@ -100,13 +101,6 @@ export interface JobOutcome {
   readonly result: JobResult;
 }
 
-/** What a job that did not pass did, by its result. */
-const NOT_PASSED: Readonly<Record<Exclude<JobResult, "success">, string>> = {
-  failure: "failed",
-  cancelled: "was cancelled",
-  skipped: "did not run",
-};
-
 /** A release whose run did not pass: what the alert can say even when its inputs are odd. */
 export interface FailedRelease {
   readonly context: RunContext;
@@ -132,14 +126,14 @@ export function buildFailurePayload(
   const version = escapeMrkdwn(versionOf(release.tag));
   const stopped = jobs.flatMap((job) =>
     job.result === "failure" || job.result === "cancelled"
-      ? [`${job.name} ${NOT_PASSED[job.result]}`]
+      ? [`${job.name} ${ended(job.result)}`]
       : [],
   );
   const why = stopped.length === 0 ? "No job ran" : stopped.join("; ");
   const lines = jobs.map((job) =>
     job.result === "success"
       ? `:white_check_mark: ${job.name}`
-      : `:x: ${job.name} ${NOT_PASSED[job.result]}`,
+      : `:x: ${job.name} ${ended(job.result)}`,
   );
   const name = escapeMrkdwn(release.name === "" ? release.tag : release.name, 150);
   return {

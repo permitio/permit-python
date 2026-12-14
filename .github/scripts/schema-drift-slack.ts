@@ -37,6 +37,7 @@ import { type CheckReport, firstLine, parseCheckReport } from "./check-report.ts
 import {
   codeSpan,
   contextBlock,
+  ended,
   type Env,
   escapeMrkdwn,
   header,
@@ -100,16 +101,16 @@ function failure(run: DriftRun): { title: string; line: string; summary: string 
         title: "API schema drift check did not complete",
         line:
           `:white_check_mark: ${MODELS} matches the API schema apart from allowlisted ` +
-          `differences.\n:x: *The drift job then ended ${job}*, so the run is not clean. ` +
+          `differences.\n:x: *The drift job then ${ended(job)}*, so the run is not clean. ` +
           "The run's log says why.",
-        summary: `the drift job ended ${job} after the comparison passed`,
+        summary: `the drift job ${ended(job)} after the comparison passed`,
       };
     }
     case "did-not-run": {
       return {
         title: "API schema drift check did not complete",
         line:
-          `:x: *The comparison did not run* (job result: ${job}): ` +
+          `:x: *The comparison did not run* (the drift job ${ended(job)}): ` +
           `${codeSpan(firstLine(report.reason), MAX_REASON_CHARS)}. ${retry}`,
         summary: "the comparison did not run",
       };
@@ -118,7 +119,7 @@ function failure(run: DriftRun): { title: string; line: string; summary: string 
       return {
         title: "API schema drift check did not complete",
         line:
-          `:x: *The comparison did not run* (job result: ${job}): the drift job stopped ` +
+          `:x: *The comparison did not run* (the drift job ${ended(job)}): the drift job stopped ` +
           `before the comparison wrote a result. ${retry}`,
         summary: "the comparison did not run",
       };
@@ -127,7 +128,7 @@ function failure(run: DriftRun): { title: string; line: string; summary: string 
       return {
         title: "API schema drift check did not complete",
         line:
-          `:x: *The comparison's result could not be read* (job result: ${job}): ` +
+          `:x: *The comparison's result could not be read* (the drift job ${ended(job)}): ` +
           `${escapeMrkdwn(report.reason, MAX_REASON_CHARS)}. ${retry}`,
         summary: "the comparison's result could not be read",
       };

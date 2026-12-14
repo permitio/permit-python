@@ -1,6 +1,7 @@
 // Tests for check-slack-previews.ts: `node --test .github/scripts/check-slack-previews.test.ts`.
 // Each case runs its message's main() the way its notify step runs it, with the webhook
-// set, and must post what its sentence says, or nothing.
+// set, and must post what its sentence says, or nothing. A fallback case runs the job's
+// last step instead (run-failed-step.ts).
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -46,11 +47,11 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   "schema-drift--job-cancelled": {
     exit: 0,
     text: DRIFT_ALERT,
-    holds: "(job result: cancelled): the drift job stopped before the comparison wrote a result",
+    holds: "(the drift job was cancelled): the drift job stopped before the comparison wrote",
   },
   "schema-drift--failed-after-pass": {
     exit: 0,
-    text: `${DRIFT_ALERT}permitio/permit-python: the drift job ended failure after the comparison`,
+    text: `${DRIFT_ALERT}permitio/permit-python: the drift job failed after the comparison`,
   },
   "schema-drift--result-unreadable": {
     exit: 0,
@@ -59,6 +60,11 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   },
   "schema-drift--post-refused": { exit: 1, text: ":rotating_light: API schema drift found in " },
   "schema-drift--worst-case": { exit: 0, text: DRIFT_ALERT },
+  "schema-drift--fallback": {
+    exit: 0,
+    text: ":rotating_light: Schema drift alert: the Schema Drift workflow failed",
+    holds: "could not post its result. The drift job failed.",
+  },
   "api-coverage--gaps-found": {
     exit: 0,
     text: ":rotating_light: API coverage needs triage in ",
@@ -100,7 +106,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   "api-coverage--job-cancelled": {
     exit: 0,
     text: COVERAGE_ALERT,
-    holds: "No result: the job ended cancelled before the report wrote one.",
+    holds: "No result: the job was cancelled before the report wrote one.",
   },
   "api-coverage--upload-failed": {
     exit: 0,
@@ -108,7 +114,7 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   },
   "api-coverage--job-failed-outside-parts": {
     exit: 0,
-    text: `${COVERAGE_ALERT}permitio/permit-python: the coverage job ended failure.`,
+    text: `${COVERAGE_ALERT}permitio/permit-python: the coverage job failed.`,
   },
   "api-coverage--result-unreadable": {
     exit: 0,
@@ -116,6 +122,11 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   },
   "api-coverage--post-refused": { exit: 1, text: ":rotating_light: API coverage needs triage in " },
   "api-coverage--worst-case": { exit: 0, text: COVERAGE_ALERT },
+  "api-coverage--fallback": {
+    exit: 0,
+    text: ":rotating_light: API coverage alert: the API Coverage workflow failed",
+    holds: "could not post its result. The coverage job was cancelled.",
+  },
 };
 
 const MESSAGES = [SCHEMA_DRIFT_PREVIEW, API_COVERAGE_PREVIEW];
@@ -143,7 +154,7 @@ async function runCase(
     stepEnv(message, entry),
     answer === undefined ? undefined : [new Response(answer.body, { status: answer.status })],
   );
-  return { status: await message.main(io), recorded };
+  return { status: await (entry.main ?? message.main)(io), recorded };
 }
 
 describe("the schema drift and API coverage previews", () => {

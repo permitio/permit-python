@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "The release workflow for v4.1.0 could not post its result. Publish to PyPI ended success."
+          "text": "The release workflow for v4.1.0 could not post its result. The Publish to PyPI job passed."
         }
       },
       {

@@ -34,7 +34,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*Coverage report*\n:x: No result: the job ended cancelled before the report wrote one."
+            "text": "*Coverage report*\n:x: No result: the job was cancelled before the report wrote one."
           },
           {
             "type": "mrkdwn",

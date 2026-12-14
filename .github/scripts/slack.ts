@@ -457,6 +457,18 @@ export function matching(env: Env, name: string, pattern: RegExp): string {
   return value;
 }
 
+const ENDED: Readonly<Record<JobResult, string>> = {
+  success: "passed",
+  failure: "failed",
+  cancelled: "was cancelled",
+  skipped: "did not run",
+};
+
+/** How a job or step ended, in words that follow its name: "the audit job failed". */
+export function ended(result: JobResult): string {
+  return ENDED[result];
+}
+
 export function jobResult(env: Env, name: string): JobResult {
   const value = required(env, name);
   const result = JOB_RESULTS.find((known) => known === value);

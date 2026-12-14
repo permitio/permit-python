@@ -4,7 +4,7 @@
   "channel": "security",
   "when": "The dependency audit job failed, and its report shows nothing that explains it.",
   "payload": {
-    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): a dependency audit job that ended failure.",
+    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): a dependency audit job that failed.",
     "blocks": [
       {
         "type": "header",
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*Weekly security scan*: a dependency audit job that ended failure."
+          "text": "*Weekly security scan*: a dependency audit job that failed."
         }
       },
       {
@@ -26,7 +26,7 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:white_check_mark: No known advisory in the newest or the lowest versions pyproject.toml allows.\n:x: The job ended failure, and its report says nothing that fails it; the run's log says why."
+            "text": "*Dependency audit*\n:white_check_mark: No known advisory in the newest or the lowest versions pyproject.toml allows.\n:x: The job failed, and its report says nothing that fails it; the run's log says why."
           },
           {
             "type": "mrkdwn",

@@ -235,7 +235,7 @@ describe("buildCoverageMessage", () => {
     assert.deepEqual(fields(payload), [
       `*Offline tests*\n:x: ${notRun}`,
       `*Live control-plane spec*\n:x: ${notRun}`,
-      "*Coverage report*\n:x: No result: the job ended failure before the report wrote one.",
+      "*Coverage report*\n:x: No result: the job failed before the report wrote one.",
       `*Report artifact*\n:x: ${notRun}`,
     ]);
     assert.equal(
@@ -262,7 +262,7 @@ describe("buildCoverageMessage", () => {
       "*Offline tests*\n:x: Cancelled.",
       "*Live control-plane spec*\n:x: Did not run: the job stopped before this step. The " +
         "run's log says why.",
-      "*Coverage report*\n:x: No result: the job ended cancelled before the report wrote one.",
+      "*Coverage report*\n:x: No result: the job was cancelled before the report wrote one.",
       "*Report artifact*\n:x: Did not run: the job stopped before this step. The run's log " +
         "says why.",
     ]);
@@ -298,7 +298,7 @@ describe("buildCoverageMessage", () => {
       OK.fetch,
       OK.report,
       OK.upload,
-      "*Coverage job*\n:x: Ended failure after every part above worked. The run's log says why.",
+      "*Coverage job*\n:x: The job failed after every part above worked. The run's log says why.",
     ]);
   });
 

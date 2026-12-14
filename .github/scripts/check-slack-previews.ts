@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { main as coverageMain, SECRET_NAME as COVERAGE_SECRET } from "./api-coverage-slack.ts";
+import { runFailedStep } from "./run-failed-step.ts";
 import { main as driftMain, SECRET_NAME as DRIFT_SECRET } from "./schema-drift-slack.ts";
 import type { Io } from "./slack.ts";
 
@@ -24,6 +25,8 @@ export interface CheckPreviewCase {
   readonly env?: CaseEnv;
   /** What Slack answers the post; it takes it when this is not set. */
   readonly slackAnswer?: { readonly status: number; readonly body: string };
+  /** What posts it, when that is not the message's script. */
+  readonly main?: (io: Io) => Promise<number>;
 }
 
 export interface CheckPreviewMessage {
@@ -133,6 +136,14 @@ export const SCHEMA_DRIFT_PREVIEW: CheckPreviewMessage = {
         DRIFT_RESULT: "failure",
         DRIFT_REPORT: didNotRun(LONG_REASON),
       },
+    },
+    {
+      case: "fallback",
+      when:
+        "The drift alert did not succeed, here because Node could not be set up, so the " +
+        "job's last step posts this with bash, jq and curl.",
+      env: DRIFT_FOUND,
+      main: runFailedStep("schema-drift.yml"),
     },
   ],
 };
@@ -276,6 +287,14 @@ export const API_COVERAGE_PREVIEW: CheckPreviewMessage = {
         COVERAGE_REPORT: didNotRun(LONG_REASON),
         UPLOAD_OUTCOME: "failure",
       },
+    },
+    {
+      case: "fallback",
+      when:
+        "The coverage alert did not succeed, here in a run that was cancelled, so the job's " +
+        "last step posts this with bash, jq and curl.",
+      env: { ...GAPS_FOUND, COVERAGE_RESULT: "cancelled" },
+      main: runFailedStep("api-coverage.yml"),
     },
   ],
 };

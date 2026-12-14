@@ -34,7 +34,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*Coverage report*\n:x: No result: the job ended failure before the report wrote one."
+            "text": "*Coverage report*\n:x: No result: the job failed before the report wrote one."
           },
           {
             "type": "mrkdwn",

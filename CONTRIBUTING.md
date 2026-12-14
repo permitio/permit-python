@@ -388,8 +388,9 @@ posts in place of the script's message). It writes what the script posts to
 sentence saying when it is posted (`payload` is null when nothing is posted; a refused post
 adds Slack's answer and the step's log), and prints a Slack Block Kit Builder link for each
 message, to see it rendered. `slack-format.test.ts` checks that each message passes
-`validatePayload` with no text cut and matches its file, so after a deliberate change to a
-message, run the script and review the diff. A new Slack script needs one entry in the
+`validatePayload` with no text cut, says a job's result in words ("the audit job failed",
+not "ended failure"), and matches its file, so after a deliberate change to a message, run
+the script and review the diff. A new Slack script needs one entry in the
 script's `MESSAGES` list. The cases of the schema drift and API coverage messages live in
 `check-slack-previews.ts`, which `MESSAGES` takes them from, and
 `check-slack-previews.test.ts` checks that each case posts what its sentence says.
@@ -397,7 +398,8 @@ script's `MESSAGES` list. The cases of the schema drift and API coverage message
 that keeps the payload, so it needs bash, jq and yq v4 on `PATH`, as the GitHub runners have
 them. `run-failed-step.test.ts` runs it for each workflow, with a plain run and with tags and
 branch names that try to ping, link, format or run past Slack's limits, and checks that
-`validatePayload` takes each payload as it is. `test_ci_checks.py` checks that every Slack
+`validatePayload` takes each payload as it is and that it words a job's result as `ended` in
+`slack.ts` does. `test_ci_checks.py` checks that every Slack
 notify job ends with that step, the same bash in each, and that each step of those jobs has
 an `if:` that starts with `always()`.
 

@@ -30,11 +30,11 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*TruffleHog (verified secrets)*\n:rotating_light: 3 secrets in the history still work. Revoke each one where it was issued.\n:x: The post of where each one is ended failure; run `LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to see it."
+            "text": "*TruffleHog (verified secrets)*\n:rotating_light: 3 secrets in the history still work. Revoke each one where it was issued.\n:x: Where each one is was not posted: that step failed. Run `LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to see it."
           },
           {
             "type": "mrkdwn",
-            "text": "*gitleaks (whole history)*\n:x: 120 findings in the history, but the upload to code scanning did not finish (job failure), so its alerts are not up to date."
+            "text": "*gitleaks (whole history)*\n:x: 120 findings in the history, but the upload to code scanning did not finish (the job failed), so its alerts are not up to date."
           },
           {
             "type": "mrkdwn",

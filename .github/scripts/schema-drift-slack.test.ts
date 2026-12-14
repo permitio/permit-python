@@ -159,7 +159,7 @@ describe("buildDriftMessage", () => {
     assert.equal(payload.blocks[0]?.type, "header");
     assert.equal(
       sectionText(payload, 1),
-      ":x: *The comparison did not run* (job result: failure): `could not fetch the API " +
+      ":x: *The comparison did not run* (the drift job failed): `could not fetch the API " +
         "schema from https://api.permit.io/v2/openapi.json in 3 attempts: HTTP Error 500: " +
         "Internal Server Error`. There is no result, which is not a clean one. Read the log " +
         "and run the workflow again.",
@@ -190,13 +190,16 @@ describe("buildDriftMessage", () => {
     assert.doesNotMatch(line, /`code`/);
   });
 
-  for (const job of ["failure", "cancelled"] as const) {
-    it(`alerts when the drift job ended ${job} before the comparison wrote a result`, () => {
+  for (const [job, words] of [
+    ["failure", "failed"],
+    ["cancelled", "was cancelled"],
+  ] as const) {
+    it(`alerts when the drift job ${words} before the comparison wrote a result`, () => {
       const payload = alert({ job, report: report("") });
       assert.equal(payload.blocks[0]?.type, "header");
       assert.equal(
         sectionText(payload, 1),
-        `:x: *The comparison did not run* (job result: ${job}): the drift job stopped before ` +
+        `:x: *The comparison did not run* (the drift job ${words}): the drift job stopped before ` +
           "the comparison wrote a result. There is no result, which is not a clean one. Read " +
           "the log and run the workflow again.",
       );
@@ -206,11 +209,11 @@ describe("buildDriftMessage", () => {
 
   it("alerts when the job failed after the comparison passed, showing both", () => {
     const payload = alert({ job: "failure", report: report(example("pass")) });
-    assert.match(payload.text, /did not complete .*: the drift job ended failure after the/);
+    assert.match(payload.text, /did not complete .*: the drift job failed after the/);
     assert.equal(
       sectionText(payload, 1),
       ":white_check_mark: permit/api/models.py matches the API schema apart from " +
-        "allowlisted differences.\n:x: *The drift job then ended failure*, so the run is " +
+        "allowlisted differences.\n:x: *The drift job then failed*, so the run is " +
         "not clean. The run's log says why.",
     );
   });
@@ -219,7 +222,7 @@ describe("buildDriftMessage", () => {
     const payload = alert({ job: "failure", report: report("{not json") });
     assert.equal(
       sectionText(payload, 1),
-      ":x: *The comparison's result could not be read* (job result: failure): it is not " +
+      ":x: *The comparison's result could not be read* (the drift job failed): it is not " +
         "JSON. There is no result, which is not a clean one. Read the log and run the " +
         "workflow again.",
     );

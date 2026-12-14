@@ -43,6 +43,7 @@ import { type CheckReport, firstLine, parseCheckReport } from "./check-report.ts
 import {
   codeSpan,
   contextBlock,
+  ended,
   type Env,
   escapeMrkdwn,
   header,
@@ -190,7 +191,7 @@ function reportPart(report: CheckReport<CoverageCount>, job: JobResult): Part {
       return {
         name,
         ok: false,
-        text: `No result: the job ended ${job} before the report wrote one.`,
+        text: `No result: the job ${ended(job)} before the report wrote one.`,
         problem: "the report did not run",
       };
     }
@@ -235,8 +236,8 @@ export function parts(run: CoverageRun): Part[] {
     found.push({
       name: "Coverage job",
       ok: false,
-      text: `Ended ${run.job} after every part above worked. The run's log says why.`,
-      problem: `the coverage job ended ${run.job}`,
+      text: `The job ${ended(run.job)} after every part above worked. The run's log says why.`,
+      problem: `the coverage job ${ended(run.job)}`,
     });
   }
   return found;

@@ -26,7 +26,7 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:x: No report: format_audit.py did not summarise the audit's reports (step failure). The run's log says why. A quiet run is not evidence of a clean tree."
+            "text": "*Dependency audit*\n:x: No report: format_audit.py did not summarise the audit's reports (the step failed). The run's log says why. A quiet run is not evidence of a clean tree."
           },
           {
             "type": "mrkdwn",

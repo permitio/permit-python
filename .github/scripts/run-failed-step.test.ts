@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { fillExpressions, runFailedStep } from "./run-failed-step.ts";
-import { type SlackPayload, TRUNCATED, validatePayload } from "./slack.ts";
+import { ended, JOB_RESULTS, type SlackPayload, TRUNCATED, validatePayload } from "./slack.ts";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 
 const WORKFLOWS = [
@@ -122,6 +122,40 @@ describe("the post that the run failed", () => {
     const { io } = recordingIo(BASE_ENV);
 
     await assert.rejects(runFailedStep("test.yml")(io), /test\.yml has no notify step/);
+  });
+});
+
+describe("how the post that the run failed says a job ended", () => {
+  const job = { file: "python-sdk-publish.yml", env: { SLACK_WEBHOOK_URL: WEBHOOK } };
+
+  for (const result of JOB_RESULTS) {
+    it(`says a job that ended ${result} ${ended(result)}, as the Slack scripts do`, async () => {
+      const { payloads } = await runStep(job.file, { ...job.env, PUBLISH_RESULT: result });
+
+      const [payload] = payloads;
+      assert.ok(payload !== undefined);
+      assert.ok(
+        sectionText(payload).endsWith(
+          `could not post its result. The Publish to PyPI job ${ended(result)}.`,
+        ),
+        sectionText(payload),
+      );
+    });
+  }
+
+  it("says a job has no result when GitHub gives none", async () => {
+    const { payloads } = await runStep(job.file, { ...job.env, PUBLISH_RESULT: "" });
+
+    assert.ok(payloads[0] !== undefined);
+    assert.ok(sectionText(payloads[0]).endsWith("The Publish to PyPI job has no result."));
+  });
+
+  it("adds no job to the weekly scan's post, which sets no RESULT_OF", async () => {
+    const env = { SECURITY_SLACK_WEBHOOK_URL: WEBHOOK };
+    const { payloads } = await runStep("security.yml", env);
+
+    assert.ok(payloads[0] !== undefined);
+    assert.ok(sectionText(payloads[0]).endsWith("nothing is known about this week's scan."));
   });
 });
 

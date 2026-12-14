@@ -34,7 +34,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*gitleaks (whole history)*\n:x: 3 findings in the history, but the upload to code scanning did not finish (job failure), so its alerts are not up to date."
+            "text": "*gitleaks (whole history)*\n:x: 3 findings in the history, but the upload to code scanning did not finish (the job failed), so its alerts are not up to date."
           },
           {
             "type": "mrkdwn",

@@ -54,7 +54,8 @@ ADVISORY_JOBS = (COVERAGE_JOB, UNPINNED_PDP_JOB)
 def tool(name: str) -> str:
     path = shutil.which(name)
     if path is None:
-        pytest.fail(f"{name} is not on PATH; these tests run the workflow's bash, which needs it")
+        msg = f"{name} is not on PATH; these tests run the workflow's bash, which needs it"
+        raise FileNotFoundError(msg)
     return path
 
 
@@ -1314,6 +1315,8 @@ class RunFailedPost:
             "GITHUB_EVENT_NAME": "schedule",
             "WEBHOOK": SLACK_HOOK,
             "DETAIL": "The detail.",
+            # No job result to add, so DETAIL is what the section shows.
+            "RESULT_OF": "",
             **env,
         }
         return run_step(self.step, self.tmp_path, planted)
@@ -1349,11 +1352,11 @@ def test_every_slack_notify_job_runs_after_anything_and_says_when_it_did_not_pos
         assert "continue-on-error" not in job, name
         (post,) = [step for step in job["steps"] if step.get("id") == "post"]
         assert SLACK_SCRIPT.search(post["run"]), name
-        # Last, after the script's post failed or did not run because a step before it
-        # failed; the same bash everywhere.
+        # Last, whenever the script's post did not succeed: it failed, was cancelled, or
+        # failed because a step before it did. The same bash everywhere.
         step = job["steps"][-1]
         assert step["name"] == RUN_FAILED, name
-        assert step["if"] == "${{ always() && failure() && steps.post.outcome != 'success' }}", name
+        assert step["if"] == "${{ always() && steps.post.outcome != 'success' }}", name
         assert "continue-on-error" not in step, name
         assert step["run"] == bash, name
         # It uses nothing the checkout brings: no repository script, no action.
@@ -1389,7 +1392,7 @@ def test_every_step_of_a_slack_notify_job_runs_whatever_came_before() -> None:
     [
         "${{ always() }}",
         "${{ always() && steps.download.outcome == 'success' }}",
-        "${{ always() && failure() && steps.post.outcome != 'success' }}",
+        "${{ always() && steps.post.outcome != 'success' }}",
     ],
 )
 def test_runs_whatever_came_before_takes_always_first(condition: str) -> None:

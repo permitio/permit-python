@@ -4,7 +4,7 @@
   "channel": "rnd",
   "when": "Every part works, but the coverage job still fails.",
   "payload": {
-    "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the coverage job ended failure.",
+    "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the coverage job failed.",
     "blocks": [
       {
         "type": "header",
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*API coverage against the live spec*: the coverage job ended failure."
+          "text": "*API coverage against the live spec*: the coverage job failed."
         }
       },
       {
@@ -42,7 +42,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*Coverage job*\n:x: Ended failure after every part above worked. The run's log says why."
+            "text": "*Coverage job*\n:x: The job failed after every part above worked. The run's log says why."
           }
         ]
       },

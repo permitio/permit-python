@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": ":x: *The comparison did not run* (job result: failure): `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl 🚀 could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec …`. There is no result, which is not a clean one. Read the log and run the workflow again."
+          "text": ":x: *The comparison did not run* (the drift job failed): `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl 🚀 could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec could not read the spec …`. There is no result, which is not a clean one. Read the log and run the workflow again."
         }
       },
       {

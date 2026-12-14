@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": ":x: *The comparison did not run* (job result: cancelled): the drift job stopped before the comparison wrote a result. There is no result, which is not a clean one. Read the log and run the workflow again."
+          "text": ":x: *The comparison did not run* (the drift job was cancelled): the drift job stopped before the comparison wrote a result. There is no result, which is not a clean one. Read the log and run the workflow again."
         }
       },
       {

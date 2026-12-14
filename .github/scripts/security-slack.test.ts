@@ -348,7 +348,7 @@ describe("buildWeeklyMessage", () => {
       }),
       "a dependency audit that left no report",
       "Dependency audit",
-      ":x: No report: the audit job ended cancelled and left no reports. The run's log says " +
+      ":x: No report: the audit job was cancelled and left no reports. The run's log says " +
         "why. A quiet run is not evidence of a clean tree.",
     ],
     [
@@ -366,8 +366,8 @@ describe("buildWeeklyMessage", () => {
       run({ audit: audit({ summarise: "failure", report: { state: "missing" } }) }),
       "a dependency audit that left no report",
       "Dependency audit",
-      ":x: No report: format_audit.py did not summarise the audit's reports (step failure). " +
-        "The run's log says why. A quiet run is not evidence of a clean tree.",
+      ":x: No report: format_audit.py did not summarise the audit's reports (the step " +
+        "failed). The run's log says why. A quiet run is not evidence of a clean tree.",
     ],
     [
       "an audit summary that is not JSON",
@@ -401,9 +401,9 @@ describe("buildWeeklyMessage", () => {
     [
       "an audit job that failed with a clean report",
       withSummary({}, "failure"),
-      "a dependency audit job that ended failure",
+      "a dependency audit job that failed",
       "Dependency audit",
-      ":x: The job ended failure, and its report says nothing that fails it; the run's log " +
+      ":x: The job failed, and its report says nothing that fails it; the run's log " +
         "says why.",
     ],
     [
@@ -439,8 +439,9 @@ describe("buildWeeklyMessage", () => {
       run({ trufflehog: { result: "failure", verified: 1, locationsPost: "failure" } }),
       "1 verified secret",
       "TruffleHog (verified secrets)",
-      ":x: The post of where each one is ended failure; run `LOCATIONS_FILE=/dev/stdout " +
-        ".github/scripts/trufflehog-verified.sh` in a clone to see it.",
+      ":x: Where each one is was not posted: that step failed. Run " +
+        "`LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to " +
+        "see it.",
     ],
     [
       "a gitleaks scan that did not count",
@@ -461,8 +462,8 @@ describe("buildWeeklyMessage", () => {
       run({ gitleaks: { result: "failure", findings: 0 } }),
       "a gitleaks upload to code scanning that did not finish",
       "gitleaks (whole history)",
-      ":x: No finding in the history, but the upload to code scanning did not finish (job " +
-        "failure), so its alerts are not up to date.",
+      ":x: No finding in the history, but the upload to code scanning did not finish (the " +
+        "job failed), so its alerts are not up to date.",
     ],
     [
       "a Dependabot queue that was not counted",
@@ -620,7 +621,7 @@ describe("buildWeeklyMessage", () => {
 
   it("does not blame the audit job for a failure its report explains", () => {
     const { payload } = message(withSummary({ findings: [HIGH_FINDING] }, "failure"));
-    assert.ok(!payload.text.includes("ended failure"), payload.text);
+    assert.ok(!payload.text.includes("audit job that failed"), payload.text);
   });
 
   it("lists the scanner reports that could not be read", () => {

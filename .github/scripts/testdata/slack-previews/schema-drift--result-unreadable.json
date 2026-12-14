@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": ":x: *The comparison's result could not be read* (job result: failure): it is not JSON. There is no result, which is not a clean one. Read the log and run the workflow again."
+          "text": ":x: *The comparison's result could not be read* (the drift job failed): it is not JSON. There is no result, which is not a clean one. Read the log and run the workflow again."
         }
       },
       {

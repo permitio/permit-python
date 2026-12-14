@@ -44,6 +44,14 @@ describe("every Slack message", () => {
     assert.deepEqual(files, previews.map(previewFile).sort(), REWRITE);
   });
 
+  it("words each job or step result rather than quoting GitHub's", () => {
+    // "the audit job failed", not "the audit job ended failure" or "(job result: failure)".
+    const raw = /\b(?:ended|result:|job|step) (?:success|failure|cancelled|skipped)\b/;
+    for (const preview of previews) {
+      assert.doesNotMatch(JSON.stringify(preview.payload), raw, previewFile(preview));
+    }
+  });
+
   it("names each case once, with a sentence saying when it is posted", () => {
     for (const message of MESSAGES) {
       const names = message.cases.map((entry) => entry.case);
