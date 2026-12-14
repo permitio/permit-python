@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -715,15 +716,23 @@ def test_no_release_job_runs_after_a_job_it_needs_failed(publish: dict[str, Any]
     # A job's `if:` that calls a status function, such as !cancelled(), replaces GitHub's
     # implicit success(): the build would run after a failed branch check, and the upload
     # after a failed Security Gate. A failed job with continue-on-error counts as passed.
+    # The notify job alone runs whatever happened, to post it; no job needs it.
     for name, job in publish["jobs"].items():
-        assert not {"if", "continue-on-error"} & job.keys(), name
+        assert "continue-on-error" not in job, name
+        assert "notify" not in job.get("needs", []), name
+        if name != "notify":
+            assert "if" not in job, name
 
 
 def test_the_release_is_announced_after_pypi_has_it_with_the_branch_it_is_from(
     publish: dict[str, Any],
 ) -> None:
     job = publish["jobs"]["notify"]
-    assert job["needs"] == ["branch-check", "publish"]
+    # It waits for every other job, and runs whatever their results, the run cancelled
+    # included: release-slack.ts announces a release that passed and posts that one failed.
+    assert job["needs"] == [name for name in publish["jobs"] if name != "notify"]
+    assert job["if"] == "${{ always() }}"
+    assert "permissions" not in job
     assert publish["jobs"]["branch-check"]["outputs"] == {
         "branch": f"${{{{ steps.{branch_check_step(publish)['id']}.outputs.branch }}}}"
     }
@@ -732,7 +741,13 @@ def test_the_release_is_announced_after_pypi_has_it_with_the_branch_it_is_from(
     assert post["run"] == "node .github/scripts/release-slack.ts"
     # A post Slack refuses fails this job, after the release is on PyPI.
     assert not {"if", "continue-on-error"} & post.keys()
+    assert post["id"] == "post"
     assert post["env"] == {
+        "BRANCH_CHECK_RESULT": "${{ needs.branch-check.result }}",
+        "TESTS_RESULT": "${{ needs.test.result }}",
+        "BUILD_RESULT": "${{ needs.build.result }}",
+        "SCAN_RESULT": "${{ needs.scan.result }}",
+        "PUBLISH_RESULT": "${{ needs.publish.result }}",
         "RELEASE_TAG": "${{ github.event.release.tag_name }}",
         "RELEASE_NAME": "${{ github.event.release.name }}",
         "RELEASE_URL": "${{ github.event.release.html_url }}",
@@ -741,6 +756,21 @@ def test_the_release_is_announced_after_pypi_has_it_with_the_branch_it_is_from(
         "LATEST_TAG": f"${{{{ steps.{latest['id']}.outputs.tag }}}}",
         "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
     }
+
+
+def test_the_release_alert_names_each_job_as_the_run_does(publish: dict[str, Any]) -> None:
+    # release-slack.ts marks each job by the name the run's page shows, from the variable
+    # the notify job gives it that job's result.
+    source = (Path(__file__).parent / "release-slack.ts").read_text(encoding="utf-8")
+    named = re.findall(r'\{ variable: "(\w+)", name: "([^"]+)" \}', source)
+    (post,) = [s for s in publish["jobs"]["notify"]["steps"] if s.get("id") == "post"]
+    expected = [
+        (variable, publish["jobs"][match[1]]["name"])
+        for variable, value in post["env"].items()
+        if (match := re.fullmatch(r"\$\{\{ needs\.([\w-]+)\.result \}\}", value))
+    ]
+    assert named == expected
+    assert len(named) == len(publish["jobs"]) - 1
 
 
 @pytest.mark.parametrize(

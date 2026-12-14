@@ -3,13 +3,15 @@
 //
 // SLACK_NOTICE picks the message:
 // - weekly: the weekly or manual run's results, as an alert, a notice or nothing.
-//   - An alert for a HIGH or CRITICAL advisory, a verified secret, or a scan that
-//     failed, was cancelled or could not finish (the audit, a scanner report, TruffleHog,
-//     gitleaks, its upload to code scanning, or the start of the release/3.x scan).
+//   - An alert for a HIGH or CRITICAL advisory, a verified secret, or any part of the run
+//     that failed, was cancelled or did not run: the audit, a scanner report, pip-audit,
+//     the exception list, TruffleHog, gitleaks, its upload to code scanning, the
+//     Dependabot count, or the start of the release/3.x scan. Each such part is marked
+//     :x: with what happened. When no scan produced a result, the alert says the run
+//     failed.
 //   - A notice for anything else found: advisories below HIGH, gitleaks findings to
-//     review, advisories the exception list accepts, problems with that list, and trees
-//     pip-audit did not fully check.
-//   - Nothing when nothing is found.
+//     review, and advisories the exception list accepts.
+//   - Nothing only when every part ran and found nothing.
 //   Either message carries the dependency audit's findings (packages, advisory counts,
 //   worst severity, the fix), the scanner reports that could not be read, the exception
 //   list's problems and accepted advisories, the trees pip-audit did not fully check,
@@ -22,22 +24,28 @@
 // Input, through the environment:
 // - SLACK_NOTICE: weekly or verified-secrets.
 // - SECURITY_SLACK_WEBHOOK_URL: the incoming webhook, https://hooks.slack.com/services/...
-//   When it is not set the message is not posted, with a warning, and the step passes.
-// - GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA and GITHUB_REF_NAME
-//   come from the runner.
+//   When it is not set, slack.ts's runStep fails the step on a run of the upstream
+//   repository, and skips the post with a notice on a fork's.
+// - GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA, GITHUB_REF_NAME and
+//   GITHUB_EVENT_NAME come from the runner.
 // - weekly: AUDIT_SUMMARY, the file `format_audit.py --json` wrote from the audit job's
-//   reports (missing when there were none to read); AUDIT_RESULT, GITLEAKS_RESULT and
-//   TRUFFLEHOG_RESULT, each job's result; GITLEAKS_FINDINGS, the gitleaks job's finding
-//   count; TRUFFLEHOG_VERIFIED, how many secrets the trufflehog job verified;
-//   RELEASE_3X_RESULT, the release-3x job's result, on a run that has that job; and
-//   DEPENDABOT_OPEN and DEPENDABOT_OLDEST_DAYS, the open Dependabot pull requests and the
-//   oldest one's age in days (dependabot-queue.sh). A count is empty when its job or step
-//   stopped before it counted.
+//   reports (missing when there were none to read); AUDIT_DOWNLOAD and AUDIT_SUMMARISE,
+//   how the notify job's steps that download and summarise those reports ended;
+//   AUDIT_RESULT, GITLEAKS_RESULT and TRUFFLEHOG_RESULT, each job's result;
+//   GITLEAKS_FINDINGS, the gitleaks job's finding count; TRUFFLEHOG_VERIFIED, how many
+//   secrets the trufflehog job verified; TRUFFLEHOG_LOCATIONS_POST, how its post of where
+//   they are ended (empty when the job did not get that far); RELEASE_3X_RESULT, the
+//   release-3x job's result, on a run that has that job; and DEPENDABOT_OPEN and
+//   DEPENDABOT_OLDEST_DAYS, the open Dependabot pull requests and the oldest one's age in
+//   days (dependabot-queue.sh). A count is empty when its job or step stopped before it
+//   counted.
 // - verified-secrets: LOCATIONS_FILE, which trufflehog-verified.sh writes.
 //
-// Exit codes: 0 posted, or nothing to post, or no webhook (a warning); 1 Slack did not
-// take the message, or SECURITY_SLACK_WEBHOOK_URL is not a Slack webhook; 2 an input is
-// missing or invalid.
+// Exit codes: 0 posted, nothing to post, or no webhook on a fork (a notice); 1 Slack did
+// not take the message, SECURITY_SLACK_WEBHOOK_URL is not a Slack webhook, or it is not
+// set on the upstream repository; 2 an input is missing or invalid. On 1 or 2, for the
+// weekly message the notify job's last step posts that the run failed, without this
+// script; for where the verified secrets are, the weekly message says that post failed.
 
 import { readFile } from "node:fs/promises";
 
@@ -130,10 +138,22 @@ export type AuditReport =
 
 export interface WeeklyRun {
   readonly context: RunContext;
-  readonly audit: { readonly result: JobResult; readonly report: AuditReport };
+  readonly audit: {
+    readonly result: JobResult;
+    /** How the notify job's download of the audit's reports ended. */
+    readonly download: JobResult;
+    /** How the notify job's summary of those reports (format_audit.py --json) ended. */
+    readonly summarise: JobResult;
+    readonly report: AuditReport;
+  };
   readonly gitleaks: { readonly result: JobResult; readonly findings: number | null };
-  /** `verified`: how many secrets the scan verified; null when it did not count them. */
-  readonly trufflehog: { readonly result: JobResult; readonly verified: number | null };
+  readonly trufflehog: {
+    readonly result: JobResult;
+    /** How many secrets the scan verified; null when it did not count them. */
+    readonly verified: number | null;
+    /** How the post of where they are ended; null when the job did not get that far. */
+    readonly locationsPost: JobResult | null;
+  };
   /** The release-3x job's result; null on a run that has no such job. */
   readonly release3x: JobResult | null;
   /** Open Dependabot pull requests, and the oldest one's age; null when not counted. */
@@ -303,13 +323,34 @@ function auditFailureExplained(summary: AuditSummary): boolean {
   );
 }
 
-/** What the run found: the phrases that make it an alert, and those that make a notice. */
+/** Whether TruffleHog's result can be trusted: a count from a scan that finished. */
+function trufflehogScanned(trufflehog: WeeklyRun["trufflehog"]): boolean {
+  const { result, verified } = trufflehog;
+  return verified !== null && (result === "success" || verified > 0);
+}
+
+/**
+ * Whether any scan produced a result to report: the audit's summary, gitleaks' count or
+ * TruffleHog's. When none did, the message says the run failed.
+ */
+export function anyScanned(run: WeeklyRun): boolean {
+  return (
+    run.audit.report.state === "read" ||
+    run.gitleaks.findings !== null ||
+    trufflehogScanned(run.trufflehog)
+  );
+}
+
+/**
+ * What the run found: the phrases that make it an alert, and those that make a notice.
+ * Every part that failed, was cancelled or did not run is an alert.
+ */
 export function assess(run: WeeklyRun): { alerts: string[]; notices: string[] } {
   const alerts: string[] = [];
   const notices: string[] = [];
   const { report, result } = run.audit;
   if (report.state === "missing") {
-    alerts.push("no dependency audit report");
+    alerts.push("a dependency audit that left no report");
   } else if (report.state === "unreadable") {
     alerts.push("a dependency audit summary that could not be read");
   } else {
@@ -331,17 +372,24 @@ export function assess(run: WeeklyRun): { alerts: string[]; notices: string[] } 
         ),
       );
     }
-    if (result !== "success" && !auditFailureExplained(summary)) {
-      alerts.push(`a dependency audit job that ended ${result}`);
+    if (summary.pipAuditIncomplete.length > 0) {
+      alerts.push(`pip-audit did not fully check ${plural(
+        summary.pipAuditIncomplete.length,
+        "tree",
+        "trees",
+      )}`);
     }
     if (summary.exceptionProblems.length > 0) {
-      notices.push(
+      alerts.push(
         plural(
           summary.exceptionProblems.length,
-          "problem with the exception list",
-          "problems with the exception list",
+          "problem with the exception list, which fails the audit",
+          "problems with the exception list, which fail the audit",
         ),
       );
+    }
+    if (result !== "success" && !auditFailureExplained(summary)) {
+      alerts.push(`a dependency audit job that ended ${result}`);
     }
     if (summary.accepted.length > 0) {
       notices.push(
@@ -352,15 +400,12 @@ export function assess(run: WeeklyRun): { alerts: string[]; notices: string[] } 
         ),
       );
     }
-    if (summary.pipAuditIncomplete.length > 0) {
-      notices.push("trees pip-audit did not fully check");
-    }
   }
 
   const verified = run.trufflehog.verified ?? 0;
   if (verified > 0) {
     alerts.push(plural(verified, "verified secret", "verified secrets"));
-  } else if (run.trufflehog.result !== "success") {
+  } else if (!trufflehogScanned(run.trufflehog)) {
     alerts.push("a TruffleHog scan that did not complete");
   }
 
@@ -374,6 +419,10 @@ export function assess(run: WeeklyRun): { alerts: string[]; notices: string[] } 
     notices.push(`${plural(gitleaks, "gitleaks finding", "gitleaks findings")} to review`);
   }
 
+  if (run.dependabot.open === null) {
+    alerts.push("a Dependabot queue that was not counted");
+  }
+
   if (run.release3x === "failure" || run.release3x === "cancelled") {
     alerts.push("a release/3.x scan that did not start");
   }
@@ -383,11 +432,12 @@ export function assess(run: WeeklyRun): { alerts: string[]; notices: string[] } 
 // ---------------------------------------------------------------------------
 // The weekly message
 
-const FIELD_ICON: Readonly<Record<JobResult, string>> = {
-  success: ":white_check_mark:",
-  failure: ":x:",
-  cancelled: ":warning:",
-  skipped: ":warning:",
+/** What happened to a history scan that gave no usable count, by its job's result. */
+const NOT_SCANNED: Readonly<Record<JobResult, string>> = {
+  success: "The job passed but gave no count, so its result is unknown.",
+  failure: "Did not complete, so the history was not fully scanned.",
+  cancelled: "Cancelled, so the history was not fully scanned.",
+  skipped: "Did not run, so the history was not scanned.",
 };
 
 function auditHeadline(summary: AuditSummary): string {
@@ -429,23 +479,36 @@ function auditHeadline(summary: AuditSummary): string {
   );
 }
 
+/** Why there is no audit summary, from the audit job's result and the notify job's steps. */
+function missingReportLine(audit: WeeklyRun["audit"]): string {
+  if (audit.download !== "success") {
+    return audit.result === "success"
+      ? ":x: No report: the audit's reports could not be downloaded. The run's log says why."
+      : `:x: No report: the audit job ended ${audit.result} and left no reports. The run's ` +
+          "log says why.";
+  }
+  if (audit.summarise !== "success") {
+    return (
+      `:x: No report: format_audit.py did not summarise the audit's reports (step ` +
+      `${audit.summarise}). The run's log says why.`
+    );
+  }
+  return ":x: No report: the summary was not written. The run's log says why.";
+}
+
 function auditField(audit: WeeklyRun["audit"]): string {
   const { report, result } = audit;
   if (report.state === "missing") {
-    return (
-      `:warning: No report (job ${result}): the audit did not complete, or its reports ` +
-      "could not be downloaded or summarised; the run's log says which. A quiet run is " +
-      "not evidence of a clean tree."
-    );
+    return `${missingReportLine(audit)} A quiet run is not evidence of a clean tree.`;
   }
   if (report.state === "unreadable") {
-    return `:warning: Its summary could not be read: ${escapeMrkdwn(report.reason, 200)}`;
+    return `:x: Its summary could not be read: ${escapeMrkdwn(report.reason, 200)}`;
   }
   const { summary } = report;
   const lines = [auditHeadline(summary)];
   if (summary.errors.length > 0) {
     lines.push(
-      `:warning: ${plural(summary.errors.length, "scanner report", "scanner reports")} ` +
+      `:x: ${plural(summary.errors.length, "scanner report", "scanner reports")} ` +
         "could not be read, so the trees were not fully scanned.",
     );
   }
@@ -458,8 +521,8 @@ function auditField(audit: WeeklyRun["audit"]): string {
   if (summary.pipAuditIncomplete.length > 0) {
     const trees = summary.pipAuditIncomplete.map((tree) => escapeMrkdwn(tree)).join(", ");
     lines.push(
-      `:warning: pip-audit did not fully check ${trees}, so an advisory only pip-audit ` +
-        "reports could be missing.",
+      `:x: pip-audit did not fully check ${trees}, so an advisory only pip-audit ` +
+        "reports could be missing. The run's log says why.",
     );
   }
   return lines.join("\n");
@@ -468,26 +531,23 @@ function auditField(audit: WeeklyRun["audit"]): string {
 function trufflehogField(trufflehog: WeeklyRun["trufflehog"]): string {
   const verified = trufflehog.verified ?? 0;
   if (verified > 0) {
-    return (
+    const secrets =
       `:rotating_light: ${plural(verified, "secret", "secrets")} in the history still ` +
-      `${verified === 1 ? "works" : "work"}. Where each one is was posted before this ` +
-      "message; the run's log says if that post failed. Revoke each one where it was issued."
+      `${verified === 1 ? "works" : "work"}. Revoke each one where it was issued.`;
+    const post = trufflehog.locationsPost;
+    if (post === "success") {
+      return `${secrets} Where each one is was posted before this message.`;
+    }
+    return (
+      `${secrets}\n:x: The post of where each one is ` +
+      `${post === null ? "did not run" : `ended ${post}`}; run ` +
+      "`LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to see it."
     );
   }
-  switch (trufflehog.result) {
-    case "success": {
-      return ":white_check_mark: No verified secret in the history.";
-    }
-    case "failure": {
-      return ":warning: Did not complete: the history was not scanned. The run's log says why.";
-    }
-    case "cancelled": {
-      return ":warning: Cancelled: the history was not scanned.";
-    }
-    case "skipped": {
-      return ":warning: Skipped: the history was not scanned.";
-    }
+  if (trufflehogScanned(trufflehog)) {
+    return ":white_check_mark: No verified secret in the history.";
   }
+  return `:x: ${NOT_SCANNED[trufflehog.result]} The run's log says why.`;
 }
 
 /**
@@ -497,12 +557,12 @@ function trufflehogField(trufflehog: WeeklyRun["trufflehog"]): string {
 function gitleaksField(gitleaks: WeeklyRun["gitleaks"]): string {
   const { result, findings: found } = gitleaks;
   if (found === null) {
-    return `${FIELD_ICON[result]} Ended ${result}: the history was not scanned.`;
+    return `:x: ${NOT_SCANNED[result]} The run's log says why.`;
   }
   if (result !== "success") {
     const what = found === 0 ? "No finding" : plural(found, "finding", "findings");
     return (
-      `:warning: ${what} in the history, but the upload to code scanning did not ` +
+      `:x: ${what} in the history, but the upload to code scanning did not ` +
       `finish (job ${result}), so its alerts are not up to date.`
     );
   }
@@ -514,7 +574,7 @@ function gitleaksField(gitleaks: WeeklyRun["gitleaks"]): string {
 function dependabotField(dependabot: WeeklyRun["dependabot"]): string {
   const { open, oldestDays } = dependabot;
   if (open === null) {
-    return ":grey_question: Not counted: the run's log says why.";
+    return ":x: Not counted: dependabot-queue.sh failed. The run's log says why.";
   }
   if (open === 0) {
     return ":white_check_mark: No open pull request.";
@@ -617,9 +677,10 @@ function auditSections(summary: AuditSummary): Block[] {
 export type Level = "alert" | "notice";
 
 /**
- * The weekly message: an alert, a notice, or null when the run found nothing. The alert
- * opens with a header, :rotating_light: and "Security alert"; the notice with a line,
- * :information_source: and "Security notice".
+ * The weekly message: an alert, a notice, or null when every part ran and found nothing.
+ * The alert opens with a header, :rotating_light: and "Security alert"; the notice with a
+ * line, :information_source: and "Security notice". When no scan produced a result, the
+ * alert's header says the scan failed.
  */
 export function buildWeeklyMessage(
   run: WeeklyRun,
@@ -629,20 +690,40 @@ export function buildWeeklyMessage(
     return null;
   }
   const isAlert = alerts.length > 0;
+  const failed = !anyScanned(run);
   const summary = [...alerts, ...notices].join("; ");
   const scanned = `${run.context.repo} (${run.context.branch})`;
   const scannedMrkdwn = `${escapeMrkdwn(run.context.repo)} (${escapeMrkdwn(run.context.branch)})`;
-  const opening: Block[] = isAlert
-    ? [
-        header(`:rotating_light: Security alert: ${scanned}`),
-        section(`*Weekly security scan*: ${summary}.`),
-      ]
-    : [
-        section(
-          `:information_source: *Security notice: weekly security scan of ${scannedMrkdwn}*: ` +
-            `${summary}.`,
-        ),
-      ];
+  let opening: Block[];
+  let text: string;
+  if (failed) {
+    opening = [
+      header(`:rotating_light: Security alert: the weekly security scan of ${scanned} failed`),
+      section(
+        `*<${run.context.runUrl}|The run> failed: no scan produced a result*, so nothing is ` +
+          `known about the dependencies or the history this week: ${summary}.`,
+      ),
+    ];
+    text =
+      `:rotating_light: Security alert: the weekly security scan of ${scannedMrkdwn} ` +
+      `failed: ${summary}.`;
+  } else if (isAlert) {
+    opening = [
+      header(`:rotating_light: Security alert: ${scanned}`),
+      section(`*Weekly security scan*: ${summary}.`),
+    ];
+    text = `:rotating_light: Security alert: weekly security scan of ${scannedMrkdwn}: ${summary}.`;
+  } else {
+    opening = [
+      section(
+        `:information_source: *Security notice: weekly security scan of ${scannedMrkdwn}*: ` +
+          `${summary}.`,
+      ),
+    ];
+    text =
+      `:information_source: Security notice: weekly security scan of ${scannedMrkdwn}: ` +
+      `${summary}.`;
+  }
   const fields = [
     `*Dependency audit*\n${auditField(run.audit)}`,
     `*TruffleHog (verified secrets)*\n${trufflehogField(run.trufflehog)}`,
@@ -660,11 +741,10 @@ export function buildWeeklyMessage(
     ...(report.state === "read" ? auditSections(report.summary) : []),
     contextBlock(run.context),
   ];
-  const kind = isAlert ? ":rotating_light: Security alert" : ":information_source: Security notice";
   return {
     level: isAlert ? "alert" : "notice",
     payload: {
-      text: `${kind}: weekly security scan of ${scannedMrkdwn}: ${summary}.`,
+      text,
       blocks,
       unfurl_links: false,
       unfurl_media: false,
@@ -712,6 +792,8 @@ async function weeklyRun(env: Env, context: RunContext): Promise<WeeklyRun> {
     context,
     audit: {
       result: jobResult(env, "AUDIT_RESULT"),
+      download: jobResult(env, "AUDIT_DOWNLOAD"),
+      summarise: jobResult(env, "AUDIT_SUMMARISE"),
       report: await readAuditReport(required(env, "AUDIT_SUMMARY")),
     },
     gitleaks: {
@@ -721,6 +803,10 @@ async function weeklyRun(env: Env, context: RunContext): Promise<WeeklyRun> {
     trufflehog: {
       result: jobResult(env, "TRUFFLEHOG_RESULT"),
       verified: optionalCount(env, "TRUFFLEHOG_VERIFIED"),
+      locationsPost:
+        (env["TRUFFLEHOG_LOCATIONS_POST"] ?? "") === ""
+          ? null
+          : jobResult(env, "TRUFFLEHOG_LOCATIONS_POST"),
     },
     release3x,
     dependabot: {

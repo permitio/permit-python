@@ -617,7 +617,11 @@ export interface Io {
 }
 
 /** A workflow command's data, with the characters that would end it escaped. */
-export function annotation(kind: "error" | "warning", title: string, message: string): string {
+export function annotation(
+  kind: "error" | "warning" | "notice",
+  title: string,
+  message: string,
+): string {
   const data = message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
   return `::${kind} title=${title}::${data}`;
 }
@@ -633,10 +637,25 @@ export interface Message {
   readonly notConfigured: string;
 }
 
+/** The repository whose runs must post: without the webhook there, the step fails. */
+export const UPSTREAM_REPOSITORY = "permitio/permit-python";
+
+/**
+ * Whether a run may skip the post when the secret is not set: a fork's run, or a pull
+ * request's, which GitHub gives no secrets when it comes from a fork.
+ */
+function maySkipWithoutWebhook(env: Env): boolean {
+  return (
+    env["GITHUB_REPOSITORY"] !== UPSTREAM_REPOSITORY ||
+    (env["GITHUB_EVENT_NAME"] ?? "").startsWith("pull_request")
+  );
+}
+
 /**
  * Builds a message and posts it; returns the step's exit code. 0: posted, nothing to post,
- * or no webhook (a warning); 1: Slack did not take it, or the secret is not a Slack
- * webhook; 2: an input is missing or invalid, or the message is not valid Block Kit.
+ * or no webhook on a fork or a pull request (a notice); 1: Slack did not take it, the
+ * secret is not a Slack webhook, or it is not set on a run of {@link UPSTREAM_REPOSITORY};
+ * 2: an input is missing or invalid, or the message is not valid Block Kit.
  */
 export async function runStep(
   io: Io,
@@ -651,8 +670,12 @@ export async function runStep(
     }
     const rawWebhook = env[message.secretName]?.trim() ?? "";
     if (rawWebhook === "") {
-      log(annotation("warning", "Slack not configured", message.notConfigured));
-      return 0;
+      if (maySkipWithoutWebhook(env)) {
+        log(annotation("notice", "Slack not configured", message.notConfigured));
+        return 0;
+      }
+      log(annotation("error", "Slack not configured", message.notConfigured));
+      return 1;
     }
     const webhook = parseWebhookUrl(rawWebhook);
     if (webhook === null) {

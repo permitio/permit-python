@@ -2,15 +2,32 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildReleasePayload, main, readRelease } from "./release-slack.ts";
-import { InputError } from "./slack.ts";
+import {
+  buildFailurePayload,
+  buildReleasePayload,
+  main,
+  readFailedRelease,
+  readRelease,
+  RELEASE_JOBS,
+} from "./release-slack.ts";
+import { type Block, InputError, type SlackPayload } from "./slack.ts";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 
 const RELEASE_URL = "https://github.com/permitio/permit-python/releases/tag/v4.1.0";
 
+const PASSED = {
+  BRANCH_CHECK_RESULT: "success",
+  TESTS_RESULT: "success",
+  BUILD_RESULT: "success",
+  SCAN_RESULT: "success",
+  PUBLISH_RESULT: "success",
+};
+
 const ENV = {
   ...RUNNER_ENV,
+  ...PASSED,
   GITHUB_REF_NAME: "v4.1.0",
+  GITHUB_EVENT_NAME: "release",
   SLACK_WEBHOOK_URL: WEBHOOK,
   RELEASE_TAG: "v4.1.0",
   RELEASE_NAME: "permit 4.1.0",
@@ -24,6 +41,21 @@ function announcement(env: Readonly<Record<string, string>>): string {
   const payload = buildReleasePayload(readRelease(env));
   return payload.text;
 }
+
+function blockTexts(payload: SlackPayload): string[] {
+  return payload.blocks.flatMap((block: Block) => {
+    switch (block.type) {
+      case "header":
+        return [block.text.text];
+      case "context":
+        return block.elements.map((element) => element.text);
+      case "section":
+        return "fields" in block ? block.fields.map((field) => field.text) : [block.text.text];
+    }
+  });
+}
+
+const RUN_LINK = "<https://github.com/permitio/permit-python/actions/runs/42|View the run>";
 
 describe("buildReleasePayload", () => {
   it("gives the version, the release, PyPI, and that it is Latest", () => {
@@ -132,6 +164,72 @@ describe("readRelease", () => {
   });
 });
 
+describe("buildFailurePayload", () => {
+  const jobs = (results: readonly string[]) =>
+    RELEASE_JOBS.map((job, index) => ({
+      name: job.name,
+      result: (results[index] ?? "success") as "success" | "failure" | "cancelled" | "skipped",
+    }));
+
+  it("names the version, the job that failed, and marks each job that did not pass", () => {
+    const payload = buildFailurePayload(
+      readFailedRelease(ENV),
+      jobs(["success", "success", "success", "failure", "skipped"]),
+    );
+    assert.deepEqual(blockTexts(payload), [
+      ":x: Release failed: permit 4.1.0",
+      "*permit 4.1.0 was not released*: Security Gate failed. The run's log says why.",
+      `*Release*\n<${RELEASE_URL}|permit 4.1.0>`,
+      "*Jobs*\n" +
+        ":white_check_mark: Tagged commit is on its release branch\n" +
+        ":white_check_mark: Tests\n" +
+        ":white_check_mark: Build distribution\n" +
+        ":x: Security Gate failed\n" +
+        ":x: Publish to PyPI did not run",
+      "Branch `v4.1.0` · Commit " +
+        `<https://github.com/permitio/permit-python/commit/${RUNNER_ENV.GITHUB_SHA}|0123456> · ` +
+        RUN_LINK,
+    ]);
+    assert.equal(payload.text, ":x: Release failed: permit 4.1.0. Security Gate failed.");
+  });
+
+  it("names every job that failed or was cancelled", () => {
+    const payload = buildFailurePayload(
+      readFailedRelease(ENV),
+      jobs(["failure", "cancelled", "skipped", "skipped", "skipped"]),
+    );
+    assert.equal(
+      payload.text,
+      ":x: Release failed: permit 4.1.0. Tagged commit is on its release branch failed; " +
+        "Tests was cancelled.",
+    );
+  });
+
+  it("says no job ran when each was skipped", () => {
+    const payload = buildFailurePayload(
+      readFailedRelease(ENV),
+      jobs(["skipped", "skipped", "skipped", "skipped", "skipped"]),
+    );
+    assert.equal(payload.text, ":x: Release failed: permit 4.1.0. No job ran.");
+  });
+
+  it("shows a tag that is not a release tag as it is, inert", () => {
+    const payload = buildFailurePayload(
+      readFailedRelease({ ...ENV, RELEASE_TAG: "<!here> *v9*", RELEASE_NAME: "" }),
+      jobs(["success", "success", "failure"]),
+    );
+    assert.equal(blockTexts(payload)[0], ":x: Release failed: permit <!here> *v9*");
+    assert.equal(
+      payload.text,
+      ":x: Release failed: permit &lt;!here&gt; ∗v9∗. Build distribution failed.",
+    );
+    assert.equal(
+      blockTexts(payload)[2],
+      `*Release*\n<${RELEASE_URL}|&lt;!here&gt; ∗v9∗>`,
+    );
+  });
+});
+
 describe("main", () => {
   it("posts the announcement to SLACK_WEBHOOK_URL", async () => {
     const { io, recorded } = recordingIo({
@@ -145,13 +243,74 @@ describe("main", () => {
     assert.deepEqual(recorded.lines, ["Posted the release announcement to Slack."]);
   });
 
-  it("warns and passes without a webhook", async () => {
+  for (const job of RELEASE_JOBS) {
+    for (const result of ["failure", "cancelled"] as const) {
+      it(`posts that the release failed when ${job.name} ended ${result}`, async () => {
+        const { io, recorded } = recordingIo({ ...ENV, [job.variable]: result });
+        assert.equal(await main(io), 0);
+        const [payload] = posted(recorded);
+        assert.ok(payload !== undefined);
+        assert.ok(payload.text.startsWith(":x: Release failed: permit 4.1.0. "), payload.text);
+        assert.equal(payload.blocks[0]?.type, "header");
+        assert.ok(blockTexts(payload).some((text) => text.includes(RUN_LINK)));
+        assert.ok(
+          blockTexts(payload).some((text) =>
+            text.split("\n").some((line) => line.startsWith(`:x: ${job.name} `)),
+          ),
+        );
+        assert.deepEqual(recorded.lines, ["Posted that the release failed to Slack."]);
+      });
+    }
+  }
+
+  it("posts that the release failed when the branch check wrote no branch", async () => {
+    const { io, recorded } = recordingIo({
+      ...ENV,
+      BRANCH_CHECK_RESULT: "failure",
+      BUILD_RESULT: "skipped",
+      SCAN_RESULT: "skipped",
+      PUBLISH_RESULT: "skipped",
+      RELEASE_BRANCH: "",
+      LATEST_TAG: "",
+    });
+    assert.equal(await main(io), 0);
+    assert.ok(posted(recorded)[0]?.text.startsWith(":x: Release failed: permit 4.1.0."));
+  });
+
+  it("posts that the release failed on a tag the build refused", async () => {
+    const { io, recorded } = recordingIo({
+      ...ENV,
+      RELEASE_TAG: "latest",
+      BUILD_RESULT: "failure",
+      SCAN_RESULT: "skipped",
+      PUBLISH_RESULT: "skipped",
+    });
+    assert.equal(await main(io), 0);
+    assert.ok(posted(recorded)[0]?.text.startsWith(":x: Release failed: permit latest."));
+  });
+
+  it("fails without a webhook on a release of the upstream repository", async () => {
     const { io, recorded } = recordingIo({ ...ENV, SLACK_WEBHOOK_URL: "" });
+    assert.equal(await main(io), 1);
+    assert.equal(recorded.calls.length, 0);
+    assert.match(
+      recorded.lines[0] ?? "",
+      /^::error title=Slack not configured::SLACK_WEBHOOK_URL is not set/,
+    );
+  });
+
+  it("skips the post with a notice without a webhook on a fork", async () => {
+    const { io, recorded } = recordingIo({
+      ...ENV,
+      GITHUB_REPOSITORY: "someone/permit-python",
+      RELEASE_URL: "https://github.com/someone/permit-python/releases/tag/v4.1.0",
+      SLACK_WEBHOOK_URL: "",
+    });
     assert.equal(await main(io), 0);
     assert.equal(recorded.calls.length, 0);
     assert.match(
       recorded.lines[0] ?? "",
-      /^::warning title=Slack not configured::SLACK_WEBHOOK_URL is not set/,
+      /^::notice title=Slack not configured::SLACK_WEBHOOK_URL is not set/,
     );
   });
 
@@ -160,9 +319,28 @@ describe("main", () => {
     assert.equal(await main(io), 1);
   });
 
+  it("fails when Slack refuses the alert that the release failed", async () => {
+    const { io } = recordingIo({ ...ENV, PUBLISH_RESULT: "failure" }, [
+      new Response("invalid_blocks", { status: 400 }),
+    ]);
+    assert.equal(await main(io), 1);
+  });
+
   it("exits 2 on a tag it cannot read, posting nothing", async () => {
     const { io, recorded } = recordingIo({ ...ENV, RELEASE_TAG: "latest" });
     assert.equal(await main(io), 2);
     assert.equal(recorded.calls.length, 0);
   });
+
+  for (const [name, value] of [
+    ["PUBLISH_RESULT", ""],
+    ["SCAN_RESULT", "neutral"],
+    ["RELEASE_URL", "https://evil.example/releases/v4.1.0"],
+  ] as const) {
+    it(`exits 2 on ${name}=${JSON.stringify(value)}, posting nothing`, async () => {
+      const { io, recorded } = recordingIo({ ...ENV, PUBLISH_RESULT: "failure", [name]: value });
+      assert.equal(await main(io), 2);
+      assert.equal(recorded.calls.length, 0);
+    });
+  }
 });
