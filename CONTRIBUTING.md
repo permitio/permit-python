@@ -349,7 +349,24 @@ words `security.yml`'s weekly message and the post of where verified secrets are
 `release-slack.ts` the release announcement. Their tests are the `*.test.ts` files beside
 them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
 `.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
-`format_audit.py --json` still writes them. The `Slack Script Tests` job type-checks the
+`format_audit.py --json` still writes them.
+
+Before each post, `validatePayload` in `slack.ts` checks the message against Slack's Block
+Kit rules: the block types and keys, the number of blocks, fields and elements, and that
+mrkdwn escapes `&`, `<` and `>`, links only to https and pings no one. A message that breaks
+a rule fails the step; a text over Slack's limit is cut, ending with `… (truncated)`.
+`node .github/scripts/slack-previews.ts` runs each Slack script over each of its cases (an
+alert, a notice, each scan that fails, nothing found, each kind of release, Slack refusing
+the post, and worst cases with long lists, long names and special characters). It writes
+what the script posts to `.github/scripts/testdata/slack-previews/<message>--<case>.json`,
+with the channel and a sentence saying when it is posted (`payload` is null when nothing is
+posted; a refused post adds Slack's answer and the step's log), and prints a
+Slack Block Kit Builder link for each message, to see it rendered. `slack-format.test.ts`
+checks that each message passes `validatePayload` with no text cut and matches its file, so
+after a deliberate change to a message, run the script and review the diff. A new Slack
+script needs one entry in the script's `MESSAGES` list.
+
+The `Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
 with no install scripts and no release younger than 7 days
 (`.github/scripts/pnpm-workspace.yaml`), and runs the tests:

@@ -1,0 +1,42 @@
+{
+  "message": "release",
+  "case": "3x-security",
+  "channel": "rnd",
+  "when": "PyPI publishes a security release from the release/3.x maintenance branch.",
+  "payload": {
+    "text": ":rocket: permit 3.0.4 is on PyPI: a 3.x security release, from `release/3.x`.",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": ":rocket: *permit 3.0.4 is on PyPI*: a 3.x security release, from `release/3.x`."
+        }
+      },
+      {
+        "type": "section",
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*Release*\n<https://github.com/permitio/permit-python/releases/tag/v3.0.4|permit 3.0.4>"
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*PyPI*\n<https://pypi.org/project/permit/3.0.4/|permit 3.0.4>"
+          }
+        ]
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `release/3.x` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

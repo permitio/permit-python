@@ -1,0 +1,69 @@
+{
+  "message": "security-weekly",
+  "case": "alert",
+  "channel": "security",
+  "when": "The weekly scan finds a HIGH or CRITICAL advisory, here one with a fix and one without.",
+  "payload": {
+    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): 2 HIGH/CRITICAL advisories; trees pip-audit did not fully check.",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: Security alert: permitio/permit-python (main)",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*Weekly security scan*: 2 HIGH/CRITICAL advisories; trees pip-audit did not fully check."
+        }
+      },
+      {
+        "type": "section",
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*Dependency audit*\n:rotating_light: *2 HIGH/CRITICAL* of 3 advisories: 1 fixable, 1 with no fix available yet.\n:warning: pip-audit did not fully check runtime-floor, so an advisory only pip-audit reports could be missing."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*TruffleHog (verified secrets)*\n:white_check_mark: No verified secret in the history."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*gitleaks (whole history)*\n:white_check_mark: No finding in the history."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Dependabot queue*\n:warning: 3 open pull requests, the oldest 9 days old."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*release/3.x scan*\n:white_check_mark: Started. That run posts its own results."
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*Packages with a HIGH/CRITICAL advisory*\n• `aiohttp` 3.14.5 — 1 advisory (CRITICAL worst) — no fix available\n• `multidict` 6.7.0 — 1 advisory (HIGH worst) — raise its floor in pyproject.toml to `7.2.1`"
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

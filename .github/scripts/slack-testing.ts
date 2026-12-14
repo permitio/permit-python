@@ -1,5 +1,5 @@
-// What the tests of the Slack scripts share: the runner's variables, a webhook, and an Io
-// that records what a script logs and posts.
+// What the tests of the Slack scripts and slack-previews.ts share: the runner's variables,
+// a webhook, and an Io that records what a script logs and posts.
 import type { Fetch, Io, SlackPayload } from "./slack.ts";
 
 export const WEBHOOK = "https://hooks.slack.com/services/T000/B000/planted";

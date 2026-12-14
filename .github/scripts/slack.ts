@@ -18,10 +18,33 @@ const SLACK_WEBHOOK_PATH_PREFIX = "/services/";
 // Slack answers a refused post with a short code such as `invalid_token`. Any other body
 // (a proxy's error page) could echo the request URL, which is the credential.
 const SLACK_ERROR_CODE = /^[a-z_]{1,64}$/;
-// A section's text holds at most 3000 characters.
-const SECTION_MAX_CHARS = 2900;
-// A header's text holds at most 150.
-const HEADER_MAX_CHARS = 150;
+
+// Slack's rules for a message, from its docs:
+// - https://docs.slack.dev/block-kit/: at most 50 blocks in a message.
+// - .../reference/block-kit/blocks/header-block: a plain_text object of at most 150
+//   characters.
+// - .../reference/block-kit/blocks/section-block: a text object of 1 to 3000
+//   characters, or 1 to 10 fields of at most 2000 each, or both.
+// - .../reference/block-kit/blocks/context-block: 1 to 10 elements.
+// - .../reference/block-kit/composition-objects/text-object: 1 to 3000 characters.
+// - .../reference/methods/chat.postMessage: the top-level text is what notifications and
+//   screen readers show; Slack advises at most 4000 characters.
+// - .../messaging/sending-messages-using-incoming-webhooks: a webhook cannot set the
+//   channel, user name or icon.
+// - .../messaging/formatting-message-text: in mrkdwn, `&`, `<` and `>` are control
+//   characters, escaped as `&amp;`, `&lt;` and `&gt;`; `<https://url|label>` is a link,
+//   and `<!here>` or `@here` can ping a channel.
+// validatePayload takes only what this poster sends: header, section and context blocks
+// of mrkdwn text, a plain_text header, and https links.
+const MAX_BLOCKS = 50;
+const MAX_HEADER_CHARS = 150;
+const MAX_TEXT_OBJECT_CHARS = 3000;
+const MAX_FIELDS = 10;
+const MAX_FIELD_CHARS = 2000;
+const MAX_CONTEXT_ELEMENTS = 10;
+const MAX_FALLBACK_CHARS = 4000;
+// What fitLines fills: a section's text, less room for its title line.
+const SECTION_MAX_CHARS = MAX_TEXT_OBJECT_CHARS - 100;
 const VALUE_MAX_CHARS = 100;
 
 export const JOB_RESULTS = ["success", "failure", "cancelled", "skipped"] as const;
@@ -57,6 +80,11 @@ export class InputError extends Error {
 /** Slack did not take the message; the message never holds the webhook. */
 export class SlackPostError extends Error {
   override name = "SlackPostError";
+}
+
+/** A payload that is not valid Block Kit; the message names where, never the text. */
+export class SlackFormatError extends Error {
+  override name = "SlackFormatError";
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +153,7 @@ export function codeSpan(value: string, maxChars = VALUE_MAX_CHARS): string {
 export function header(text: string): Block {
   return {
     type: "header",
-    text: { type: "plain_text", text: oneLine(text, HEADER_MAX_CHARS - 1), emoji: true },
+    text: { type: "plain_text", text: oneLine(text, MAX_HEADER_CHARS - 1), emoji: true },
   };
 }
 
@@ -150,6 +178,229 @@ export function fitLines(lines: readonly string[], maxLines: number): string {
   }
   const left = lines.length - kept.length;
   return left > 0 ? [...kept, `…and ${left} more.`].join("\n") : kept.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Block Kit
+
+/** What ends a text cut to fit Slack's limits. */
+export const TRUNCATED = "… (truncated)";
+
+const SURROGATE_HIGH_AT_END = /[\uD800-\uDBFF]$/;
+const OPEN_LINK_AT_END = /<[^>]*$/;
+const PART_ENTITY_AT_END = /&[a-z]*$/;
+const LINK = /^https:\/\/[^\s<>|]+(?:\|[^<>]+)?$/;
+const BARE_AMPERSAND = /&(?!(?:amp|lt|gt);)/;
+const PINGS = /@(?:channel|here|everyone)/i;
+
+/** The index of the `*` that opens bold text `line` leaves open, or -1. */
+function openBoldAt(line: string): number {
+  let open = -1;
+  let inCode = false;
+  let inLink = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === "<") {
+      inLink = true;
+    } else if (char === ">") {
+      inLink = false;
+    } else if (char === "`" && !inLink) {
+      inCode = !inCode;
+    } else if (char === "*" && !inCode && !inLink) {
+      open = open === -1 ? index : -1;
+    }
+  }
+  return open;
+}
+
+/**
+ * `text` cut to at most `max` characters, ending with {@link TRUNCATED}. It cuts at a
+ * line break when that keeps at least half the text; otherwise it backs off out of a
+ * link, an entity, a code span, bold text or a surrogate pair, so what is kept renders as
+ * it was written.
+ */
+export function truncate(text: string, max: number): string {
+  if (text.length <= max) {
+    return text;
+  }
+  let kept = text.slice(0, max - TRUNCATED.length - 1);
+  const lineBreak = kept.lastIndexOf("\n");
+  if (lineBreak >= kept.length / 2) {
+    return `${kept.slice(0, lineBreak)}\n${TRUNCATED}`;
+  }
+  kept = kept
+    .replace(SURROGATE_HIGH_AT_END, "")
+    .replace(OPEN_LINK_AT_END, "")
+    .replace(PART_ENTITY_AT_END, "");
+  const lineStart = kept.lastIndexOf("\n") + 1;
+  const lastLine = kept.slice(lineStart);
+  if (lastLine.split("`").length % 2 === 0) {
+    kept = kept.slice(0, kept.lastIndexOf("`"));
+  }
+  const bold = openBoldAt(kept.slice(lineStart));
+  if (bold !== -1) {
+    kept = kept.slice(0, lineStart + bold);
+  }
+  return `${kept.trimEnd()}${TRUNCATED}`;
+}
+
+type JsonObject = Readonly<Record<string, unknown>>;
+
+function invalid(path: string, problem: string): never {
+  throw new SlackFormatError(`The Slack message is not valid Block Kit: ${path} ${problem}.`);
+}
+
+function objectAt(value: unknown, path: string, keys: readonly string[]): JsonObject {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return invalid(path, "is not an object");
+  }
+  const unknown = Object.keys(value).filter((key) => !keys.includes(key));
+  if (unknown.length > 0) {
+    invalid(path, `has ${unknown.join(", ")}, which this poster does not send`);
+  }
+  return value as JsonObject;
+}
+
+function listAt(value: unknown, path: string, max: number): readonly unknown[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    return invalid(path, "is not a list with at least one item");
+  }
+  if (value.length > max) {
+    invalid(path, `has ${value.length} items, and Slack takes at most ${max}`);
+  }
+  return value;
+}
+
+function stringAt(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.trim() === "") {
+    return invalid(path, "is not text, or is empty");
+  }
+  return value;
+}
+
+/** Checks mrkdwn's control characters. The error never repeats the text: it can be private. */
+function checkMrkdwn(text: string, path: string): void {
+  const outsideLinks = text.replaceAll(/<([^<>]*)>/g, (_match, inside: string) => {
+    if (!LINK.test(inside)) {
+      invalid(path, "has a <…> that is not an https link; escape < and > as &lt; and &gt;");
+    }
+    return "";
+  });
+  if (/[<>]/.test(outsideLinks)) {
+    invalid(path, "has a < or > outside a link; escape it as &lt; or &gt;");
+  }
+  if (BARE_AMPERSAND.test(text)) {
+    invalid(path, "has an & that is not &amp;, &lt; or &gt;; escape it as &amp;");
+  }
+  if (PINGS.test(text)) {
+    invalid(path, "has @channel, @here or @everyone, which pings; use escapeMrkdwn");
+  }
+}
+
+function mrkdwnAt(value: unknown, path: string, max: number): MrkdwnText {
+  const object = objectAt(value, path, ["type", "text"]);
+  if (object["type"] !== "mrkdwn") {
+    invalid(`${path}.type`, 'is not "mrkdwn"');
+  }
+  const text = stringAt(object["text"], `${path}.text`);
+  checkMrkdwn(text, `${path}.text`);
+  return { type: "mrkdwn", text: truncate(text, max) };
+}
+
+function headerAt(block: JsonObject, path: string): Block {
+  const text = objectAt(block["text"], `${path}.text`, ["type", "text", "emoji"]);
+  if (text["type"] !== "plain_text") {
+    invalid(`${path}.text.type`, 'is not "plain_text"');
+  }
+  if (text["emoji"] !== true) {
+    invalid(`${path}.text.emoji`, "is not true");
+  }
+  const plain = stringAt(text["text"], `${path}.text.text`);
+  if (/[\n\r]/.test(plain)) {
+    invalid(`${path}.text.text`, "has a line break; a header is one line");
+  }
+  return {
+    type: "header",
+    text: { type: "plain_text", text: truncate(plain, MAX_HEADER_CHARS), emoji: true },
+  };
+}
+
+function sectionAt(block: JsonObject, path: string): Block {
+  const hasText = "text" in block;
+  if (hasText === ("fields" in block)) {
+    invalid(path, hasText ? "has both text and fields" : "has neither text nor fields");
+  }
+  if (hasText) {
+    return {
+      type: "section",
+      text: mrkdwnAt(block["text"], `${path}.text`, MAX_TEXT_OBJECT_CHARS),
+    };
+  }
+  const fields = listAt(block["fields"], `${path}.fields`, MAX_FIELDS);
+  return {
+    type: "section",
+    fields: fields.map((field, index) =>
+      mrkdwnAt(field, `${path}.fields[${index}]`, MAX_FIELD_CHARS),
+    ),
+  };
+}
+
+function contextAt(block: JsonObject, path: string): Block {
+  const elements = listAt(block["elements"], `${path}.elements`, MAX_CONTEXT_ELEMENTS);
+  return {
+    type: "context",
+    elements: elements.map((element, index) =>
+      mrkdwnAt(element, `${path}.elements[${index}]`, MAX_TEXT_OBJECT_CHARS),
+    ),
+  };
+}
+
+function blockAt(value: unknown, path: string): Block {
+  const type = objectAt(value, path, ["type", "text", "fields", "elements"])["type"];
+  switch (type) {
+    case "header": {
+      return headerAt(objectAt(value, path, ["type", "text"]), path);
+    }
+    case "section": {
+      return sectionAt(objectAt(value, path, ["type", "text", "fields"]), path);
+    }
+    case "context": {
+      return contextAt(objectAt(value, path, ["type", "elements"]), path);
+    }
+    default: {
+      return invalid(`${path}.type`, "is not header, section or context");
+    }
+  }
+}
+
+/**
+ * The payload as this poster sends it: Block Kit that Slack takes from an incoming
+ * webhook and renders as written. A text over Slack's limit is cut, ending with
+ * {@link TRUNCATED}; anything else Slack would refuse or render wrong (an unknown block
+ * or key, too many blocks, fields or elements, an empty text, an unescaped `&`, `<` or
+ * `>`, a link that is not https, a ping) throws a {@link SlackFormatError}.
+ */
+export function validatePayload(payload: unknown): SlackPayload {
+  const message = objectAt(payload, "the payload", [
+    "text",
+    "blocks",
+    "unfurl_links",
+    "unfurl_media",
+  ]);
+  const text = stringAt(message["text"], "text");
+  checkMrkdwn(text, "text");
+  for (const key of ["unfurl_links", "unfurl_media"]) {
+    if (message[key] !== false) {
+      invalid(key, "is not false, so Slack could add a preview of a link");
+    }
+  }
+  const blocks = listAt(message["blocks"], "blocks", MAX_BLOCKS);
+  return {
+    text: truncate(text, MAX_FALLBACK_CHARS),
+    blocks: blocks.map((block, index) => blockAt(block, `blocks[${index}]`)),
+    unfurl_links: false,
+    unfurl_media: false,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -304,7 +555,8 @@ function retryAfterMs(response: Response): number | null {
 }
 
 /**
- * Posts the payload. A 429, a 5xx, a network error and a timeout are tried again, up
+ * Posts the payload, once {@link validatePayload} has checked it and cut any text over
+ * Slack's limits. A 429, a 5xx, a network error and a timeout are tried again, up
  * to three attempts, waiting 2 s then 4 s, or as long as a 429's Retry-After asks (up to
  * 30 s); any other answer that is not 2xx fails at once. Slack may have taken a post it
  * answered too late, so a timeout's retry can post the message twice.
@@ -314,6 +566,7 @@ export async function postToSlack(
   payload: SlackPayload,
   options: PostOptions,
 ): Promise<void> {
+  const body = JSON.stringify(validatePayload(payload));
   const timeoutMs = options.timeoutMs ?? SLACK_TIMEOUT_MS;
   let failure = "";
   let delayMs = SLACK_RETRY_DELAY_MS;
@@ -330,7 +583,7 @@ export async function postToSlack(
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body,
       });
     } catch (error) {
       failure =
@@ -383,7 +636,7 @@ export interface Message {
 /**
  * Builds a message and posts it; returns the step's exit code. 0: posted, nothing to post,
  * or no webhook (a warning); 1: Slack did not take it, or the secret is not a Slack
- * webhook; 2: an input is missing or invalid.
+ * webhook; 2: an input is missing or invalid, or the message is not valid Block Kit.
  */
 export async function runStep(
   io: Io,
@@ -421,7 +674,7 @@ export async function runStep(
     log(`Posted ${message.what} to Slack.`);
     return 0;
   } catch (error) {
-    if (error instanceof InputError) {
+    if (error instanceof InputError || error instanceof SlackFormatError) {
       log(annotation("error", "Slack message not built", error.message));
       return 2;
     }
