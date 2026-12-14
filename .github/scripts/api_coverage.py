@@ -47,7 +47,10 @@ Contract (the workflows depend on it):
   request record that is missing, malformed, from a session that did not finish or that
   failed, or that holds fewer offline requests than the minimum, or any other error.
 * The Markdown report goes to --summary (default stdout), the full result as JSON to
-  --json, and --github-output receives the failure counts.
+  --json, and --github-output receives `report=`, the result as one line of JSON, which
+  api-coverage.yml hands to .github/scripts/api-coverage-slack.ts: `result` (pass, fail
+  or did-not-run) and `exit_code`, then the `missing`, `stale`, `changed` and `sdk_only`
+  failure counts, or the `reason` the report did not run.
 
 The `snapshot` subcommand writes the operation inventory of a downloaded spec, and its
 source and fetch date next to it, which is how the committed snapshots are refreshed.
@@ -1164,21 +1167,28 @@ def report_command(args: argparse.Namespace) -> int:
         reason = f"{type(exc).__name__}: {exc}"
     else:
         return _write_report(args, report)
+    did_not_run = {"result": "did-not-run", "exit_code": 2, "reason": reason}
     _emit(_did_not_run(reason), args.summary)
-    _write_json(args.json, {"result": "did-not-run", "exit_code": 2, "reason": reason})
+    _write_json(args.json, did_not_run)
+    _write_output(args.github_output, did_not_run)
     return 2
+
+
+def output_json(report: Report) -> dict[str, Any]:
+    """The result and the count of each kind of failure, as the `report=` output carries it."""
+    document: dict[str, Any] = {
+        "result": "pass" if report.exit_code == 0 else "fail",
+        "exit_code": report.exit_code,
+    }
+    for kind in ("missing", "stale", "changed", "sdk-only"):
+        document[kind.replace("-", "_")] = sum(1 for p in report.problems if p.kind == kind)
+    return document
 
 
 def _write_report(args: argparse.Namespace, report: Report) -> int:
     _emit(render(report), args.summary)
     _write_json(args.json, as_json(report))
-    if args.github_output:
-        kinds = ("missing", "stale", "changed", "sdk-only")
-        counts = {kind: sum(1 for p in report.problems if p.kind == kind) for kind in kinds}
-        with Path(args.github_output).open("a", encoding="utf-8") as handle:
-            handle.write(
-                "".join(f"{kind.replace('-', '_')}={count}\n" for kind, count in counts.items())
-            )
+    _write_output(args.github_output, output_json(report))
     for problem in report.problems:
         print(f"{problem.kind}: {problem.subject}: {problem.detail}", file=sys.stderr)
     return report.exit_code
@@ -1242,6 +1252,17 @@ def _write_json(target: str | None, document: object) -> None:
         _write(Path(target), document)
 
 
+def _write_output(github_output: str | None, document: dict[str, Any]) -> None:
+    """Append `report=` and the document as one line of JSON to a GITHUB_OUTPUT file.
+
+    json.dumps escapes every line break and control character, so the value cannot end
+    early or add an output of its own.
+    """
+    if github_output:
+        with Path(github_output).open("a", encoding="utf-8") as handle:
+            handle.write(f"report={json.dumps(document, sort_keys=True)}\n")
+
+
 def _emit(report: str, summary: str | None) -> None:
     if summary:
         with Path(summary).open("a", encoding="utf-8") as handle:
@@ -1290,7 +1311,7 @@ def parser() -> argparse.ArgumentParser:
     report.add_argument("--summary", help="append the Markdown report here instead of stdout")
     report.add_argument("--json", help="write the full result here as JSON")
     report.add_argument(
-        "--github-output", help="append missing=, stale=, changed= and sdk_only= counts here"
+        "--github-output", help="append report=, the result as one line of JSON, here"
     )
     report.set_defaults(handler=report_command)
 

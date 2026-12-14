@@ -1,0 +1,5 @@
+{
+  "exit_code": 2,
+  "reason": "could not read the Control plane spec at live/control-plane.json: [Errno 2] No such file or directory: 'live/control-plane.json'",
+  "result": "did-not-run"
+}

@@ -296,6 +296,18 @@ all three.
 
 See [skills/tests/README.md](skills/tests/README.md).
 
+### Scripts and languages
+
+TypeScript words and posts every Slack message. Each workflow that posts runs a
+`.github/scripts/*-slack.ts` script, which builds the message and posts it through
+`slack.ts`; `test_ci_checks.py` fails on a workflow step that posts any other way. Python
+stays where the work needs Python: the SDK itself, `packaging`'s version rules, `ast`, or
+pytest. Such a script computes its result and hands it to the Slack script as JSON:
+`format_audit.py --json` for the weekly security message, and the `report=` step output of
+`check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
+messages. Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
+scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
+
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
@@ -310,10 +322,13 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 `PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
-workflows fails its job when Slack rejects it, and that the workflows read no secret but
-those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
-workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
-step, read with yq, and `test_check_release_version.py` runs the tag check step of
+workflows is a Slack script that fails its job when Slack rejects it, and that the workflows
+read no secret but those listed under [Repository secrets](#repository-secrets);
+`test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
+`test_api_coverage.py` read `schema-drift.yml` and `api-coverage.yml` with yq and check what
+their notify jobs hand to the Slack scripts (`test_api_coverage.py` also runs the spec
+download step with a stand-in for `curl`), and `test_check_release_version.py` runs the tag
+check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
 `test_check_release_branch.py` runs the branch check, and the steps of `python-sdk-publish.yml`
 and `docs-deploy.yml` that call it, against planted git repositories with a stand-in for `gh`,
@@ -345,11 +360,17 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
 
 The Slack scripts are TypeScript, which Node (the version in `.nvmrc`) runs as it is:
 `slack.ts` posts for the others and checks the webhook is a Slack one, `security-slack.ts`
-words `security.yml`'s weekly message and the post of where verified secrets are, and
-`release-slack.ts` the release announcement. Their tests are the `*.test.ts` files beside
+words `security.yml`'s weekly message and the post of where verified secrets are,
+`release-slack.ts` the release announcement, and `schema-drift-slack.ts` and
+`api-coverage-slack.ts` the results of `schema-drift.yml` and `api-coverage.yml`, which
+they read with `check-report.ts`. Their tests are the `*.test.ts` files beside
 them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
 `.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
-`format_audit.py --json` still writes them. The `Slack Script Tests` job type-checks the
+`format_audit.py --json` still writes them. In the same way, `schema-drift-slack.test.ts`
+and `api-coverage-slack.test.ts` read the results in
+`.github/scripts/testdata/schema-drift-slack` and `.github/scripts/testdata/api-coverage-slack`,
+and `test_check_schema_drift.py` and `test_api_coverage.py` check that the Python scripts
+still write them. The `Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
 with no install scripts and no release younger than 7 days
 (`.github/scripts/pnpm-workspace.yaml`), and runs the tests:
@@ -768,12 +789,14 @@ workflow itself.
 
 The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
 the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
-the `SLACK_WEBHOOK_URL` secret points to. It posts every scheduled run that did not pass and
-every manual run, so Run workflow tries the Slack path on demand. A post that Slack rejects
-fails `Notify Slack`, instead of passing with a warning.
+the `SLACK_WEBHOOK_URL` secret points to, with `.github/scripts/schema-drift-slack.ts`. It
+runs after the drift job whatever its result, posts an alert for every scheduled run that
+did not pass, and posts the result of every manual run, so Run workflow tries the Slack
+path on demand. A post that Slack rejects fails `Notify Slack`, instead of passing with a
+warning.
 
 The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
-days later. The Slack message says which of two things happened:
+days later. The Slack alert says which of two things happened:
 
 - **API schema drift found** (exit 1): the check ran and found new failing drift or a stale
   allowlist entry; the job summary lists each one. Regenerate the models (above), or, for a
@@ -781,9 +804,10 @@ days later. The Slack message says which of two things happened:
   names the ticket that decided it. When the API returns something other than its schema,
   follow the API and name the ticket that fixes the schema. Delete each stale entry.
 - **API schema drift check did not complete** (exit 2, or the job failed or was cancelled
-  before the check finished): there is no result, which is not a clean one. Read the log and
-  run the workflow again. If it fails the same way, the job itself is broken, and fixing it
-  has the same deadline.
+  before the check finished): there is no result, which is not a clean one. The alert quotes
+  why when the check said so, for example that the schema download answered HTTP 500. Read
+  the log and run the workflow again. If it fails the same way, the job itself is broken,
+  and fixing it has the same deadline.
 
 ## API coverage report
 
@@ -860,7 +884,11 @@ CI runs the report in two places:
   or "not run" when there is no record.
 - `.github/workflows/api-coverage.yml`, weekly and on manual dispatch, against the live
   control-plane spec. It lists how the live spec differs from the committed snapshot,
-  fails on an untriaged GA operation, and posts to Slack when it fails.
+  and fails on an untriaged GA operation. When a scheduled run fails or cannot run, its
+  `Notify Slack` job posts an alert (`.github/scripts/api-coverage-slack.ts`) that marks
+  each part: the offline tests, the spec download with the HTTP status it got, the report
+  with its counts or why it did not run, and the upload of `api-coverage-live`. A manual
+  run posts its result whatever it is.
 
 When the live spec changes, refresh the control-plane snapshot. The weekly run's
 `api-coverage-live` artifact holds a ready one under `live/`; or take it yourself:

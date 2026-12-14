@@ -15,9 +15,9 @@ against planted job results, workflows, actions and gate exit codes. They need b
 On a Dependabot pull request the `pytest` job runs the offline tests only, and a test that
 hangs gets its stack printed before any job that runs the SDK's tests times out. A push to a PR
 cancels its older runs, and only the CI job and the cleanup steps call always(). The last
-tests read every workflow: each Slack post must fail its job when Slack rejects it, and the
-workflows, the local actions and dependabot.yml must read no secret but those
-CONTRIBUTING.md lists under "Repository secrets".
+tests read every workflow: each Slack post must be a Slack script that fails its job when
+Slack rejects it, and the workflows, the local actions and dependabot.yml must read no
+secret but those CONTRIBUTING.md lists under "Repository secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -1183,10 +1183,6 @@ def test_every_job_has_a_time_limit() -> None:
 
 # `echo "name<<DELIMITER"` starts a multi-line value in $GITHUB_OUTPUT or $GITHUB_ENV.
 MULTI_LINE_VALUE = re.compile(r"""echo\s+["']?[A-Za-z_][\w-]*<<(?P<delimiter>[^"'\s]*)""")
-SLACK_RENDER_STEPS = [
-    ("schema-drift.yml", "notify", "Render Slack message"),
-    ("api-coverage.yml", "notify", "Render Slack message"),
-]
 
 
 def run_blocks() -> list[tuple[str, str]]:
@@ -1207,63 +1203,12 @@ def run_blocks() -> list[tuple[str, str]]:
 
 def test_every_multi_line_value_ends_at_a_delimiter_from_a_variable() -> None:
     # A fixed delimiter that turns up in the text ends the value early, and the lines
-    # after it are written as outputs or variables of their own.
-    found = []
+    # after it are written as outputs or variables of their own. No workflow writes one
+    # today; this keeps a new one honest.
+    assert MULTI_LINE_VALUE.search('echo "text<<EOF"'), "the pattern no longer matches"
     for where, run in run_blocks():
         for match in MULTI_LINE_VALUE.finditer(run):
             assert match["delimiter"].startswith("$"), f"{where}: {match[0]}"
-            found.append(where)
-    assert len(found) >= len(SLACK_RENDER_STEPS), found
-
-
-def render_slack_text(step: dict[str, Any], tmp_path: Path) -> tuple[str, list[str]]:
-    """Runs a render step as GitHub runs a step with no `shell:`; returns delimiter and text.
-
-    A stand-in `python` prints one line in place of the audit report.
-    """
-    tmp_path.mkdir()
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    python = bin_dir / "python"
-    python.write_text("#!/bin/sh\necho 'the audit report'\n", encoding="utf-8")
-    python.chmod(0o755)
-    script = tmp_path / "step.sh"
-    script.write_text(step["run"], encoding="utf-8")
-    output = tmp_path / "github_output"
-    env = {key: f"<{key}>" for key in step.get("env", {})}
-    env.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
-    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
-        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    lines = output.read_text(encoding="utf-8").splitlines()
-    start = re.fullmatch(r"text<<(.+)", lines[0])
-    assert start, lines[0]
-    assert lines[-1] == start[1]
-    return start[1], lines[1:-1]
-
-
-@pytest.mark.parametrize(
-    ("workflow_file", "job", "name"), SLACK_RENDER_STEPS, ids=[w for w, _, _ in SLACK_RENDER_STEPS]
-)
-def test_each_slack_text_ends_at_a_new_random_delimiter(
-    tmp_path: Path, workflow_file: str, job: str, name: str
-) -> None:
-    path = REPO_ROOT / ".github" / "workflows" / workflow_file
-    step = find_step(read_workflow(path), (job, name))
-
-    first, text = render_slack_text(step, tmp_path / "first")
-    second, _ = render_slack_text(step, tmp_path / "second")
-
-    assert re.fullmatch(r"SLACK_EOF_[0-9a-f]{32}", first), first
-    assert first != second
-    assert text
-    assert not [line for line in text if first in line]
 
 
 # --- Slack posts in every workflow --------------------------------------------
@@ -1273,30 +1218,27 @@ SLACK_ACTION = "slackapi/slack-github-action@"
 SLACK_SCRIPT = re.compile(r"\bnode \.github/scripts/[\w-]+-slack\.ts\b")
 
 
-def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
-    # The action's `errors` input defaults to false: a post Slack rejects (a revoked
-    # webhook, a deleted channel) only logs a warning, and the job stays green. A script
-    # fails its step, which continue-on-error would turn back into a pass.
-    actions: list[str] = []
+def test_every_slack_post_is_a_script_that_fails_its_job_when_slack_rejects_it() -> None:
+    # TypeScript words and posts every Slack message, through slack.ts, which checks the
+    # webhook and exits 1 when Slack refuses a post (CONTRIBUTING.md, "Scripts and
+    # languages"). continue-on-error would turn that failure back into a pass.
     scripts: list[str] = []
     for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
         for job_id, job in read_workflow(path)["jobs"].items():
             for step in job.get("steps", []):
                 where = f"{path.name}: {job_id}: {step.get('name', step.get('uses'))}"
-                if str(step.get("uses", "")).startswith(SLACK_ACTION):
-                    assert step.get("with", {}).get("errors") in (True, "true"), (
-                        f"{where} does not set `errors: true`"
-                    )
-                    actions.append(where)
-                elif SLACK_SCRIPT.search(str(step.get("run", ""))):
+                assert not str(step.get("uses", "")).startswith(SLACK_ACTION), (
+                    f"{where} posts with {SLACK_ACTION}; post through a .github/scripts "
+                    "*-slack.ts script instead"
+                )
+                if SLACK_SCRIPT.search(str(step.get("run", ""))):
                     assert "continue-on-error" not in step, where
                     assert "continue-on-error" not in job, where
                     scripts.append(where)
-    # api-coverage.yml and schema-drift.yml post their scheduled runs with the action.
-    assert len(actions) >= 2, f"expected at least 2 Slack actions in the workflows: {actions}"
-    # security.yml posts its weekly message and where verified secrets are, and
-    # python-sdk-publish.yml announces each release.
-    assert len(scripts) >= 3, f"expected at least 3 Slack scripts in the workflows: {scripts}"
+    # security.yml posts its weekly message and where verified secrets are,
+    # python-sdk-publish.yml announces each release, and schema-drift.yml and
+    # api-coverage.yml post their results.
+    assert len(scripts) >= 5, f"expected at least 5 Slack scripts in the workflows: {scripts}"
 
 
 # --- secrets in every workflow, local action and dependabot.yml ---------------

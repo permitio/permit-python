@@ -1,0 +1,5 @@
+{
+  "exit_code": 2,
+  "reason": "could not fetch the API schema from https://api.permit.io/v2/openapi.json in 3 attempts: HTTP Error 500: Internal Server Error",
+  "result": "did-not-run"
+}

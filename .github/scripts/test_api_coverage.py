@@ -3,8 +3,13 @@
 These pin what the workflows rely on: which operations count as covered, which
 results fail the report and which are only listed, that the allowlist explains exactly
 what it records and goes stale when it no longer does, and that a report that could not
-run exits 2 and never reads as clean. The last tests run the report on the committed
-snapshots and allowlist, with planted failures.
+run exits 2 and never reads as clean. The `report=` line the report writes to
+GITHUB_OUTPUT is what api-coverage-slack.ts words; the tests check that the report writes
+testdata/api-coverage-slack's examples, which api-coverage-slack.test.ts reads. The last
+tests run the report on the committed snapshots and allowlist, with planted failures,
+and read api-coverage.yml with yq (mikefarah v4): its notify job must hand the report,
+each step's outcome and the spec download's HTTP status to the Slack script, and the
+download step, run with a stand-in curl, must write that status when it fails.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_api_coverage.py
@@ -13,7 +18,9 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_api_
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -26,6 +33,8 @@ SCRIPT = Path(__file__).parent / "api_coverage.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOTS = REPO_ROOT / ".github" / "api-specs"
 ALLOWLIST = Path(__file__).parent / "api_coverage_allowlist.json"
+# The results api-coverage-slack.test.ts words, as the report writes them.
+SLACK_TESTDATA = Path(__file__).parent / "testdata" / "api-coverage-slack"
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -216,7 +225,7 @@ def test_every_ga_operation_covered_passes(tmp_path: Path) -> None:
     assert "Every GA operation is covered or allowlisted" in outcome.summary
     assert outcome.result["result"] == "pass"
     assert statuses(outcome)["GET /v2/users/{user_id}"] == "covered"
-    assert outcome.output == "missing=0\nstale=0\nchanged=0\nsdk_only=0\n"
+    assert report_line(outcome)["result"] == "pass"
 
 
 def test_a_ga_operation_no_test_sends_fails_and_is_named(tmp_path: Path) -> None:
@@ -225,7 +234,14 @@ def test_a_ga_operation_no_test_sends_fails_and_is_named(tmp_path: Path) -> None
     assert problems(outcome, "missing") == ["Control plane GET /v2/users/{user_id}"]
     assert statuses(outcome)["GET /v2/users/{user_id}"] == "missing"
     assert "GA operations neither covered nor allowlisted" in outcome.summary
-    assert "missing=1\n" in outcome.output
+    assert report_line(outcome) == {
+        "result": "fail",
+        "exit_code": 1,
+        "missing": 1,
+        "stale": 0,
+        "changed": 0,
+        "sdk_only": 0,
+    }
 
 
 def test_missing_eap_and_deprecated_operations_are_listed_but_do_not_fail(tmp_path: Path) -> None:
@@ -514,6 +530,19 @@ def test_e2e_requests_that_match_nothing_are_listed(tmp_path: Path) -> None:
 # --- did not run --------------------------------------------------------------
 
 
+def report_line(outcome: Outcome) -> dict[str, Any]:
+    """The JSON of the one `report=` line the report wrote to GITHUB_OUTPUT."""
+    (line,) = outcome.output.splitlines()
+    assert line.startswith("report="), line
+    loaded: dict[str, Any] = json.loads(line.removeprefix("report="))
+    return loaded
+
+
+def example(name: str) -> dict[str, Any]:
+    loaded: dict[str, Any] = json.loads((SLACK_TESTDATA / f"{name}.json").read_text())
+    return loaded
+
+
 def assert_did_not_run(outcome: Outcome, message: str) -> None:
     assert outcome.code == 2
     assert "The report did not run" in outcome.summary
@@ -524,6 +553,8 @@ def assert_did_not_run(outcome: Outcome, message: str) -> None:
         "reason": outcome.result["reason"],
     }
     assert re.search(message, outcome.result["reason"]), outcome.result["reason"]
+    # The Slack message reads why from the step's output.
+    assert report_line(outcome) == outcome.result
 
 
 @pytest.mark.parametrize(
@@ -886,13 +917,65 @@ def test_an_error_while_writing_the_outputs_exits_2(tmp_path: Path) -> None:
 # --- outputs ------------------------------------------------------------------
 
 
-def test_github_output_carries_one_count_per_failure_kind(tmp_path: Path) -> None:
+def test_github_output_carries_a_count_per_failure_kind(tmp_path: Path) -> None:
     outcome = report(
         tmp_path,
         requests=[*COVERING[1:], ("POST", "/v2/echo")],
         operations=[entry("GET /v2/gone"), entry("POST /v2/requests")],
     )
-    assert outcome.output == "missing=1\nstale=1\nchanged=1\nsdk_only=1\n"
+    assert outcome.code == 1
+    assert report_line(outcome) == example("fail")
+    assert example("fail") == {
+        "result": "fail",
+        "exit_code": 1,
+        "missing": 1,
+        "stale": 1,
+        "changed": 1,
+        "sdk_only": 1,
+    }
+
+
+def test_github_output_carries_a_pass(tmp_path: Path) -> None:
+    outcome = report(tmp_path)
+    assert outcome.code == 0
+    assert report_line(outcome) == example("pass")
+    assert example("pass") == {
+        "result": "pass",
+        "exit_code": 0,
+        "missing": 0,
+        "stale": 0,
+        "changed": 0,
+        "sdk_only": 0,
+    }
+
+
+def test_a_live_spec_that_was_not_fetched_writes_why_the_report_did_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The api-coverage-slack.ts example of a run whose spec download failed: the fetch
+    # step wrote no live snapshot, so the report has no control-plane spec to read.
+    # Relative paths keep the reason the same on every machine.
+    report(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    outcome = run_report(
+        tmp_path,
+        "--spec",
+        "control-plane=live/control-plane.json",
+        "--spec",
+        "pdp=pdp.json",
+        "--allowlist",
+        "allowlist.json",
+        "--record",
+        "offline.jsonl",
+        "--min-records",
+        "1",
+        "--min-operations",
+        "control-plane=1",
+        "--min-operations",
+        "pdp=1",
+    )
+    assert_did_not_run(outcome, "could not read the Control plane spec at live/control-plane.json")
+    assert report_line(outcome) == example("did-not-run")
 
 
 def test_the_summary_is_appended_to_the_given_file(tmp_path: Path) -> None:
@@ -1201,3 +1284,142 @@ def test_bad_arguments_exit_2(tmp_path: Path) -> None:
     )
     assert completed.returncode == 2
     assert "the following arguments are required: --allowlist" in completed.stderr
+
+
+# --- api-coverage.yml's Slack message -----------------------------------------
+#
+# The notify job runs api-coverage-slack.ts, which words the coverage job's result, its
+# `report` output and each step's outcome (api-coverage-slack.test.ts tests the wording).
+
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "api-coverage.yml"
+
+
+def tool(name: str) -> str:
+    path = shutil.which(name)
+    if path is None:
+        pytest.fail(f"{name} is not on PATH; the workflow tests need it")
+    return path
+
+
+@pytest.fixture(scope="module")
+def coverage_workflow() -> dict[str, Any]:
+    completed = subprocess.run(  # noqa: S603 - yq reads the workflow file under test
+        [tool("yq"), "-o=json", ".", str(WORKFLOW)], capture_output=True, text=True, check=True
+    )
+    workflow: dict[str, Any] = json.loads(completed.stdout)
+    return workflow
+
+
+def coverage_step(workflow: dict[str, Any], step_id: str) -> dict[str, Any]:
+    (step,) = [s for s in workflow["jobs"]["coverage"]["steps"] if s.get("id") == step_id]
+    found: dict[str, Any] = step
+    return found
+
+
+def test_the_coverage_job_hands_its_report_and_step_outcomes_to_its_outputs(
+    coverage_workflow: dict[str, Any],
+) -> None:
+    assert coverage_workflow["jobs"]["coverage"]["outputs"] == {
+        "report": "${{ steps.report.outputs.report }}",
+        "tests": "${{ steps.tests.outcome }}",
+        "fetch": "${{ steps.fetch.outcome }}",
+        "fetch_status": "${{ steps.fetch.outputs.status }}",
+        "upload": "${{ steps.upload.outcome }}",
+    }
+    assert '--github-output "$GITHUB_OUTPUT"' in coverage_step(coverage_workflow, "report")["run"]
+    # The steps after the offline tests run when those fail, so the message can say
+    # what each one did.
+    for step_id in ("fetch", "report", "upload"):
+        assert coverage_step(coverage_workflow, step_id)["if"] == "${{ !cancelled() }}"
+
+
+def test_notify_runs_after_any_coverage_job_of_a_scheduled_or_manual_run(
+    coverage_workflow: dict[str, Any],
+) -> None:
+    # Without !cancelled(), a failed `needs` job skips notify, and a red run posts nothing.
+    # Whether a run that passed posts is api-coverage-slack.ts's to decide.
+    notify = coverage_workflow["jobs"]["notify"]
+    assert notify["needs"] == ["coverage"]
+    assert " ".join(notify["if"].split()) == (
+        "${{ !cancelled() && (github.event_name == 'schedule' || "
+        "github.event_name == 'workflow_dispatch') }}"
+    )
+
+
+def test_the_post_step_runs_the_slack_script_on_the_coverage_job(
+    coverage_workflow: dict[str, Any],
+) -> None:
+    steps = coverage_workflow["jobs"]["notify"]["steps"]
+    (post,) = [step for step in steps if step.get("name") == "Post the result to Slack"]
+    assert post["run"] == "node .github/scripts/api-coverage-slack.ts"
+    assert post["env"] == {
+        "COVERAGE_RESULT": "${{ needs.coverage.result }}",
+        "COVERAGE_REPORT": "${{ needs.coverage.outputs.report }}",
+        "TESTS_OUTCOME": "${{ needs.coverage.outputs.tests }}",
+        "FETCH_OUTCOME": "${{ needs.coverage.outputs.fetch }}",
+        "FETCH_STATUS": "${{ needs.coverage.outputs.fetch_status }}",
+        "UPLOAD_OUTCOME": "${{ needs.coverage.outputs.upload }}",
+        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+    }
+    (node,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/setup-node@")]
+    assert node["with"]["node-version-file"] == ".nvmrc"
+    assert steps.index(node) < steps.index(post)
+
+
+def run_fetch_step(
+    workflow: dict[str, Any], tmp_path: Path, status: str, curl_exit: int
+) -> tuple[subprocess.CompletedProcess[str], str, bool]:
+    """Run the fetch step with a curl that answers `status` and exits `curl_exit`.
+
+    Returns the step's process, its GITHUB_OUTPUT and whether it went on to run uv.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text(
+        f"#!/bin/sh\nprintf '%s' '{status}'\nexit {curl_exit}\n", encoding="utf-8"
+    )
+    (bin_dir / "uv").write_text(f"#!/bin/sh\ntouch '{tmp_path / 'uv-ran'}'\n", encoding="utf-8")
+    for stand_in in bin_dir.iterdir():
+        stand_in.chmod(0o755)
+    step = coverage_step(workflow, "fetch")
+    script = tmp_path / "fetch.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.touch()
+    env = {
+        **step["env"],
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_OUTPUT": str(output),
+    }
+    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
+        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return completed, output.read_text(encoding="utf-8"), (tmp_path / "uv-ran").exists()
+
+
+@pytest.mark.parametrize(
+    ("status", "curl_exit"),
+    [("500", 22), ("404", 22), ("000", 7), ("000", 28)],
+    ids=["HTTP 500", "HTTP 404", "no connection", "timeout"],
+)
+def test_a_failed_spec_download_fails_the_step_and_writes_its_status(
+    coverage_workflow: dict[str, Any], tmp_path: Path, status: str, curl_exit: int
+) -> None:
+    completed, output, uv_ran = run_fetch_step(coverage_workflow, tmp_path, status, curl_exit)
+    assert completed.returncode == curl_exit, completed.stderr
+    assert output == f"status={status}\n"
+    assert not uv_ran
+
+
+def test_a_spec_download_that_worked_writes_200_and_takes_the_snapshot(
+    coverage_workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    completed, output, uv_ran = run_fetch_step(coverage_workflow, tmp_path, "200", 0)
+    assert completed.returncode == 0, completed.stderr
+    assert output == "status=200\n"
+    assert uv_ran
