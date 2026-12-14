@@ -1462,6 +1462,43 @@ jobs:
           done <<<"${listed}"
           shellcheck "${scripts[@]}"
 
+  # The type check and tests of the Slack scripts (.github/scripts/*.ts), which post
+  # security.yml's weekly security notice and python-sdk-publish.yml's release
+  # announcement. Those workflows run the scripts with Node alone; the type check's
+  # TypeScript and Node types come from .github/scripts/pnpm-lock.yaml, installed
+  # with no install scripts (.github/scripts/pnpm-workspace.yaml).
+  slack-scripts-test:
+    name: Slack Script Tests
+    runs-on: ubuntu-24.04
+    # Under a minute.
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .github/scripts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      # corepack runs the pnpm package.json pins, checked against its hash.
+      - name: Install the type check's packages
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm exec tsc -p .
+
+      - name: Run the tests
+        run: node --test ./*.test.ts
+
   # gitleaks on the commits a pull request or a push adds, with the rules and
   # allowlist in .gitleaks.toml and the accepted findings in .gitleaksignore
   # (.github/scripts/gitleaks-scan.sh; CONTRIBUTING.md, "Secret scanning"). It fails
@@ -1686,6 +1723,7 @@ jobs:
       - migration-skill
       - pre-commit
       - pytest
+      - slack-scripts-test
       - workflow-hardening
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1696,7 +1734,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          EXPECTED_JOBS: 12
+          EXPECTED_JOBS: 13
         run: |
           if ! results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<<"$NEEDS"); then
             echo "::error title=CI::Could not read the job results."

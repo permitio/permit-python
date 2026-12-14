@@ -8,10 +8,11 @@ on a secret TruffleHog verified still works. These tests run the scripts: the in
 archives they build and serve as file:// URLs, the scans in planted git repositories and
 directories with stand-ins for gitleaks and TruffleHog that record how they were called
 and write planted reports. They read the workflows with yq (mikefarah v4) and run the
-install steps, the weekly gitleaks step, the step that posts where TruffleHog's verified
-secrets are and the Slack message step with stand-ins for curl, gitleaks and the audit's
-formatter; that message also says when the run did not start the release/3.x scan. They
-need bash, git, jq, tar and curl on PATH.
+install steps, the weekly gitleaks step, the step that summarises the audit for the weekly
+Slack message and dependabot-queue.sh, with stand-ins for gitleaks, the audit's formatter
+and gh. They check what the Slack posts get from the workflow; the posts themselves are
+security-slack.ts's, which security-slack.test.ts tests. They need bash, git, jq, tar and
+curl on PATH.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_secret_scans.py
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -603,6 +605,7 @@ class TruffleHogRun:
         stand_in(self.bin_dir, "trufflehog", FAKE_TRUFFLEHOG)
         self.args_log = tmp_path / "trufflehog-args.json"
         self.locations = tmp_path / "locations.txt"
+        self.output = tmp_path / "github_output"
         self.repo = tmp_path / "repo"
         self.repo.mkdir()
 
@@ -623,10 +626,15 @@ class TruffleHogRun:
             "FAKE_RESULTS": results,
             "FAKE_LOG": "".join(line + "\n" for line in lines),
             "FAKE_EXIT": str(exit_code),
+            "GITHUB_OUTPUT": str(self.output),
         }
         if locations:
             env["LOCATIONS_FILE"] = str(self.locations)
         return bash(TRUFFLEHOG, [], env, self.repo)
+
+    def outputs(self) -> str:
+        """What the script wrote to GITHUB_OUTPUT; empty when it wrote nothing."""
+        return self.output.read_text(encoding="utf-8") if self.output.exists() else ""
 
     def located(self) -> list[str]:
         return self.locations.read_text(encoding="utf-8").splitlines()
@@ -673,6 +681,7 @@ def test_trufflehog_scans_the_history_for_verified_secrets_only(
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "TruffleHog found no verified secret in 20440 chunks, 16763617 bytes.\n"
     assert trufflehog.located() == []
+    assert trufflehog.outputs() == "verified=0\n"
     assert trufflehog.args() == [
         "git",
         f"file://{trufflehog.repo.resolve()}",
@@ -693,10 +702,10 @@ VERIFIED = [
     ),
     verified(),
 ]
-# Where VERIFIED's secrets are, as the Slack post shows it: < > & escaped for mrkdwn.
+# Where VERIFIED's secrets are, as written: security-slack.ts escapes them for Slack.
 VERIFIED_LOCATIONS = [
     "• Github: tests/conftest.py, line 7, commit fedcba987654",
-    "• Stripe (rk_live_REDACTED): a &lt;b&gt; &amp; c.py, line 2, commit 000000000000",
+    "• Stripe (rk_live_REDACTED): a <b> & c.py, line 2, commit 000000000000",
     "• Github: tests/conftest.py, line 7, commit fedcba987654",
 ]
 VERIFIED_ANNOTATION = (
@@ -716,6 +725,7 @@ def test_trufflehog_fails_on_a_verified_secret_and_logs_only_its_count_and_detec
     assert result.stdout.splitlines() == [VERIFIED_ANNOTATION]
     assert result.stderr == ""
     assert trufflehog.located() == VERIFIED_LOCATIONS
+    assert trufflehog.outputs() == "verified=3\n"
     located = "\n".join(trufflehog.located())
     assert PLANTED_SECRET not in located
     assert "someone@example.com" not in located
@@ -760,6 +770,8 @@ def test_trufflehog_results_that_are_not_json_lines_did_not_complete(
         f"{TRUFFLEHOG_DID_NOT_COMPLETE}TruffleHog exited 183, and its results are not JSON lines.\n"
     )
     assert trufflehog.located() == []
+    # No count: the weekly message says the scan did not complete.
+    assert trufflehog.outputs() == ""
 
 
 def test_trufflehog_does_not_scan_without_a_locations_file(trufflehog: TruffleHogRun) -> None:
@@ -820,6 +832,9 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
     }
     scan = steps_named(security_workflow, "trufflehog", "Scan the history for verified secrets")
     assert scan["run"] == ".github/scripts/trufflehog-verified.sh"
+    assert security_workflow["jobs"]["trufflehog"]["outputs"] == {
+        "verified": f"${{{{ steps.{scan['id']}.outputs.verified }}}}"
+    }
     post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
     assert scan["env"]["LOCATIONS_FILE"] == post["env"]["LOCATIONS_FILE"]
     assert post["if"] == "${{ failure() }}"
@@ -831,114 +846,33 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
     ]
 
 
-# --- where the verified secrets are, posted to Slack --------------------------------
+# --- the Slack posts ---------------------------------------------------------------
+# security-slack.ts builds and posts both messages, and security-slack.test.ts checks
+# what they say. These check what the workflow gives it.
 
 POST_LOCATIONS = "Post where the verified secrets are to Slack"
-WEBHOOK = "https://hooks.slack.com/services/T000/B000/planted"
-
-# Records its arguments in CURL_ARGS, its stdin (the config) in CURL_STDIN and the file
-# --data-binary @FILE names in CURL_DATA.
-FAKE_SLACK_CURL = """\
-import json
-import os
-import sys
-
-args = sys.argv[1:]
-with open(os.environ["CURL_ARGS"], "w", encoding="utf-8") as log:
-    json.dump(args, log)
-with open(os.environ["CURL_STDIN"], "w", encoding="utf-8") as log:
-    log.write(sys.stdin.read())
-data = args[args.index("--data-binary") + 1].removeprefix("@")
-with open(data, encoding="utf-8") as payload:
-    text = payload.read()
-with open(os.environ["CURL_DATA"], "w", encoding="utf-8") as out:
-    out.write(text)
-"""
+POST_RESULTS = "Post the results to Slack"
+SECURITY_WEBHOOK = "${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}"
+SECURITY_SLACK = "node .github/scripts/security-slack.ts"
 
 
-class SlackPost:
-    """Runs the step that posts where the verified secrets are, with a stand-in curl."""
-
-    def __init__(self, workflow: dict[str, Any], tmp_path: Path) -> None:
-        self.step = steps_named(workflow, "trufflehog", POST_LOCATIONS)
-        self.tmp_path = tmp_path
-        self.bin_dir = tmp_path / "bin"
-        stand_in(self.bin_dir, "curl", FAKE_SLACK_CURL)
-        self.locations = tmp_path / "locations.txt"
-        self.args = tmp_path / "curl-args.json"
-        self.stdin = tmp_path / "curl-stdin"
-        self.data = tmp_path / "curl-data.json"
-
-    def run(self, webhook: str) -> subprocess.CompletedProcess[str]:
-        script = self.tmp_path / "step.sh"
-        script.write_text(self.step["run"], encoding="utf-8")
-        env = {
-            "PATH": f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "RUNNER_TEMP": str(self.tmp_path),
-            "LOCATIONS_FILE": str(self.locations),
-            "SLACK_WEBHOOK_URL": webhook,
-            "REPO": "permitio/permit-python",
-            "RUN_URL": "https://run",
-            "CURL_ARGS": str(self.args),
-            "CURL_STDIN": str(self.stdin),
-            "CURL_DATA": str(self.data),
-        }
-        return bash(script, [], env, self.tmp_path)
-
-
-@pytest.fixture
-def slack_post(security_workflow: dict[str, Any], tmp_path: Path) -> SlackPost:
-    return SlackPost(security_workflow, tmp_path)
-
-
-def test_the_locations_go_to_slack_with_the_webhook_off_the_command_line(
-    slack_post: SlackPost,
+def test_where_the_verified_secrets_are_goes_to_the_security_webhook(
+    security_workflow: dict[str, Any],
 ) -> None:
-    slack_post.locations.write_text("\n".join(VERIFIED_LOCATIONS) + "\n", encoding="utf-8")
+    steps = security_workflow["jobs"]["trufflehog"]["steps"]
+    names = [step.get("name") for step in steps]
+    node = steps_named(security_workflow, "trufflehog", "Set up Node")
+    post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
 
-    result = slack_post.run(WEBHOOK)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout == ""
-    args: list[str] = json.loads(slack_post.args.read_text(encoding="utf-8"))
-    assert WEBHOOK not in " ".join(args)
-    assert args[:2] == ["--config", "-"]
-    assert "--fail" in args
-    assert args[args.index("--max-time") + 1] == "30"
-    assert slack_post.stdin.read_text(encoding="utf-8") == f'url = "{WEBHOOK}"\n'
-    payload = json.loads(slack_post.data.read_text(encoding="utf-8"))
-    assert payload == {
-        "text": (
-            ":rotating_light: *permitio/permit-python - TruffleHog verified secrets that still"
-            " work.* Revoke each one where it was issued.\n"
-            + "\n".join(VERIFIED_LOCATIONS)
-            + "\n>https://run"
-        )
+    assert names.index("Set up Node") == names.index(POST_LOCATIONS) - 1
+    assert node["if"] == post["if"] == "${{ failure() }}"
+    assert node["with"]["node-version-file"] == ".nvmrc"
+    assert post["run"] == SECURITY_SLACK
+    assert post["env"] == {
+        "SLACK_NOTICE": "verified-secrets",
+        "LOCATIONS_FILE": "${{ runner.temp }}/trufflehog-locations.txt",
+        "SECURITY_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
     }
-
-
-@pytest.mark.parametrize("locations", [None, ""], ids=["no file", "empty file"])
-def test_nothing_goes_to_slack_without_a_location(
-    slack_post: SlackPost, locations: str | None
-) -> None:
-    if locations is not None:
-        slack_post.locations.write_text(locations, encoding="utf-8")
-
-    result = slack_post.run(WEBHOOK)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "nothing is posted" in result.stdout
-    assert not slack_post.args.exists()
-
-
-def test_without_a_webhook_the_post_warns_and_sends_nothing(slack_post: SlackPost) -> None:
-    slack_post.locations.write_text(VERIFIED_LOCATIONS[0] + "\n", encoding="utf-8")
-
-    result = slack_post.run("")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.startswith("::warning title=Slack not configured::")
-    assert not slack_post.args.exists()
 
 
 SARIF = {"runs": [{"results": [{"ruleId": "generic-api-key"}, {"ruleId": "github-pat"}]}]}
@@ -1014,113 +948,168 @@ def test_the_history_scan_does_not_run_without_the_config(
     assert not output.exists()
 
 
-def render_slack(workflow: dict[str, Any], tmp_path: Path, results: dict[str, str]) -> list[str]:
-    """The Slack text the notify job renders, with a stand-in for the audit's formatter."""
-    step = steps_named(workflow, "notify", "Render Slack message")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    python = bin_dir / "python"
-    python.write_text("#!/bin/sh\necho 'the audit report'\n", encoding="utf-8")
-    python.chmod(0o755)
-    script = tmp_path / "step.sh"
-    script.write_text(step["run"], encoding="utf-8")
-    output = tmp_path / "github_output"
-    env = {key: f"<{key}>" for key in step["env"]}
-    env.update(results)
-    env.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
-    result = bash(script, [], env, tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    return output.read_text(encoding="utf-8").splitlines()[1:-1]
+# --- the weekly Slack message ----------------------------------------------------------
 
 
-def test_slack_says_when_the_history_holds_no_verified_secret(
-    security_workflow: dict[str, Any], tmp_path: Path
+def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
+    security_workflow: dict[str, Any],
 ) -> None:
-    results = {
-        "TRUFFLEHOG_RESULT": "success",
-        "GITLEAKS_RESULT": "success",
-        "GITLEAKS_FINDINGS": "3",
-        "RELEASE_3X_RESULT": "success",
+    job = security_workflow["jobs"]["notify"]
+    assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
+    assert "env" not in job
+    assert [step["name"] for step in job["steps"]] == [
+        "Checkout",
+        "Set up Python",
+        "Set up Node",
+        "Download audit artifacts",
+        "Summarise the audit",
+        "Count the Dependabot queue",
+        POST_RESULTS,
+    ]
+    download = steps_named(security_workflow, "notify", "Download audit artifacts")
+    summarise = steps_named(security_workflow, "notify", "Summarise the audit")
+    assert download["continue-on-error"] is True
+    assert summarise["if"] == f"${{{{ steps.{download['id']}.outcome == 'success' }}}}"
+    assert summarise["continue-on-error"] is True
+    queue = steps_named(security_workflow, "notify", "Count the Dependabot queue")
+    assert queue["continue-on-error"] is True
+    assert queue["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert queue["run"] == ".github/scripts/dependabot-queue.sh"
+    post = steps_named(security_workflow, "notify", POST_RESULTS)
+    # A post Slack refuses fails the job.
+    assert not {"if", "continue-on-error"} & post.keys()
+    assert post["run"] == SECURITY_SLACK
+    assert post["env"] == {
+        "SLACK_NOTICE": "weekly",
+        "AUDIT_SUMMARY": "${{ runner.temp }}/audit-summary.json",
+        "AUDIT_RESULT": "${{ needs.audit.result }}",
+        "GITLEAKS_RESULT": "${{ needs.gitleaks.result }}",
+        "GITLEAKS_FINDINGS": "${{ needs.gitleaks.outputs.findings }}",
+        "TRUFFLEHOG_RESULT": "${{ needs.trufflehog.result }}",
+        "TRUFFLEHOG_VERIFIED": "${{ needs.trufflehog.outputs.verified }}",
+        "RELEASE_3X_RESULT": "${{ needs.release-3x.result }}",
+        "DEPENDABOT_OPEN": f"${{{{ steps.{queue['id']}.outputs.open }}}}",
+        "DEPENDABOT_OLDEST_DAYS": f"${{{{ steps.{queue['id']}.outputs.oldest_days }}}}",
+        "SECURITY_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
     }
 
-    text = render_slack(security_workflow, tmp_path, results)
 
-    assert text[-2:] == [
-        "*Secret scan:* TruffleHog found no verified secret in the history.",
-        "*gitleaks:* 3 finding(s) in code scanning to review.",
+def run_summarise(
+    workflow: dict[str, Any], tmp_path: Path, python: str
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Runs the step that summarises the audit, with `python` as the formatter's stand-in."""
+    step = steps_named(workflow, "notify", "Summarise the audit")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stand_in_python = bin_dir / "python"
+    stand_in_python.write_text(f"#!/bin/sh\n{python}\n", encoding="utf-8")
+    stand_in_python.chmod(0o755)
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
+    return bash(script, [], env, tmp_path), tmp_path / "audit-summary.json"
+
+
+def test_the_audit_summary_is_what_the_formatter_writes_with_json(
+    security_workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    result, summary = run_summarise(
+        security_workflow,
+        tmp_path,
+        """for arg; do [ "$arg" = --json ] && echo '{"read": 1}'; done""",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert summary.read_text(encoding="utf-8") == '{"read": 1}\n'
+
+
+def test_a_formatter_that_fails_leaves_no_audit_summary(
+    security_workflow: dict[str, Any], tmp_path: Path
+) -> None:
+    # Half a summary would read as a clean audit; no summary reads as one that did not
+    # complete.
+    result, summary = run_summarise(
+        security_workflow, tmp_path, """echo '{"findings": ['; exit 1"""
+    )
+
+    assert result.returncode == 1
+    assert not summary.exists()
+
+
+# --- dependabot-queue.sh ----------------------------------------------------------------
+
+QUEUE = SCRIPTS / "dependabot-queue.sh"
+# Records its arguments in GH_ARGS, prints FAKE_PRS and exits FAKE_EXIT.
+FAKE_GH = """\
+import json
+import os
+import sys
+
+with open(os.environ["GH_ARGS"], "w", encoding="utf-8") as log:
+    json.dump(sys.argv[1:], log)
+sys.stdout.write(os.environ.get("FAKE_PRS", ""))
+sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
+"""
+
+
+def run_queue(
+    tmp_path: Path, prs: list[dict[str, str]] | str, exit_code: int = 0
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    bin_dir = tmp_path / "bin"
+    stand_in(bin_dir, "gh", FAKE_GH)
+    output = tmp_path / "github_output"
+    args = tmp_path / "gh-args.json"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "permitio/permit-python",
+        "GITHUB_OUTPUT": str(output),
+        "GH_ARGS": str(args),
+        "FAKE_PRS": prs if isinstance(prs, str) else json.dumps(prs),
+        "FAKE_EXIT": str(exit_code),
+    }
+    return bash(QUEUE, [], env, tmp_path), output, args
+
+
+def days_ago(days: int) -> str:
+    created = datetime.now(UTC) - timedelta(days=days, hours=1)
+    return created.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_the_queue_counts_the_open_dependabot_pull_requests_and_the_oldest_age(
+    tmp_path: Path,
+) -> None:
+    prs = [{"createdAt": days_ago(3)}, {"createdAt": days_ago(10)}]
+
+    result, output, args = run_queue(tmp_path, prs)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text(encoding="utf-8") == "open=2\noldest_days=10\n"
+    assert json.loads(args.read_text(encoding="utf-8")) == [
+        "pr",
+        "list",
+        "--repo",
+        "permitio/permit-python",
+        "--app",
+        "dependabot",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "createdAt",
     ]
 
 
-@pytest.mark.parametrize("trufflehog_result", ["failure", "cancelled", "skipped"])
-def test_slack_raises_the_alarm_when_trufflehog_did_not_pass(
-    security_workflow: dict[str, Any], tmp_path: Path, trufflehog_result: str
-) -> None:
-    results = {
-        "TRUFFLEHOG_RESULT": trufflehog_result,
-        "GITLEAKS_RESULT": "failure",
-        "GITLEAKS_FINDINGS": "",
-        "RELEASE_3X_RESULT": "success",
-        "REPO": "permitio/permit-python",
-        "RUN_URL": "https://run",
-    }
+def test_an_empty_queue_has_no_oldest_age(tmp_path: Path) -> None:
+    result, output, _ = run_queue(tmp_path, [])
 
-    text = render_slack(security_workflow, tmp_path, results)
-
-    assert text[-3].startswith(
-        f":rotating_light: *permitio/permit-python - TruffleHog: {trufflehog_result}.*"
-    )
-    assert "Where each working secret is was posted before this message." in text[-3]
-    assert text[-2] == ">https://run"
-    assert text[-1] == ":warning: *gitleaks: failure.* The history was not scanned. See https://run"
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text(encoding="utf-8") == "open=0\noldest_days=\n"
 
 
-# A run on main starts the release/3.x scan (release-3x), whose own run posts its results.
-# A run of another branch's copy skips that job.
-@pytest.mark.release_3x
-@pytest.mark.parametrize("release_3x_result", ["success", "skipped"])
-def test_slack_says_nothing_of_release_3x_when_its_scan_started_or_was_not_due(
-    security_workflow: dict[str, Any], tmp_path: Path, release_3x_result: str
-) -> None:
-    results = {
-        "TRUFFLEHOG_RESULT": "success",
-        "GITLEAKS_RESULT": "success",
-        "GITLEAKS_FINDINGS": "0",
-        "RELEASE_3X_RESULT": release_3x_result,
-    }
+def test_a_queue_gh_cannot_list_is_not_counted(tmp_path: Path) -> None:
+    result, output, _ = run_queue(tmp_path, "", exit_code=1)
 
-    text = render_slack(security_workflow, tmp_path, results)
-
-    assert text[-1] == "*gitleaks:* 0 finding(s) in code scanning to review."
-    assert not [line for line in text if "release/3.x" in line]
-
-
-@pytest.mark.release_3x
-@pytest.mark.parametrize("release_3x_result", ["failure", "cancelled"])
-def test_slack_says_when_release_3x_was_not_scanned(
-    security_workflow: dict[str, Any], tmp_path: Path, release_3x_result: str
-) -> None:
-    results = {
-        "TRUFFLEHOG_RESULT": "success",
-        "GITLEAKS_RESULT": "success",
-        "GITLEAKS_FINDINGS": "0",
-        "RELEASE_3X_RESULT": release_3x_result,
-        "RUN_URL": "https://run",
-    }
-
-    text = render_slack(security_workflow, tmp_path, results)
-
-    assert text[-1] == (
-        f":warning: *release/3.x scan: {release_3x_result}.* This run did not start it, so "
-        "release/3.x was not scanned. See https://run"
-    )
-
-
-def test_each_slack_message_names_the_branch_it_scanned(
-    security_workflow: dict[str, Any],
-) -> None:
-    # release/3.x runs this workflow too, and posts to the same channel.
-    branch_label = "${{ github.repository }} (${{ github.ref_name }})"
-    render = steps_named(security_workflow, "notify", "Render Slack message")
-    post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
-    assert render["env"]["REPO"] == branch_label
-    assert post["env"]["REPO"] == branch_label
+    assert result.returncode == 1
+    assert result.stdout == "::warning title=Dependabot queue not counted::gh pr list failed.\n"
+    assert not output.exists()

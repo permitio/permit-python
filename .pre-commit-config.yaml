@@ -37,10 +37,14 @@ repos:
         language: python
       - id: check-json
         language: python
+        # tsconfig.json is JSON with comments, which tsc reads and json does not.
+        exclude: ^\.github/scripts/tsconfig\.json$
       - id: check-toml
         language: python
       - id: check-yaml
         language: python
+        # pnpm writes its lockfile as two YAML documents.
+        exclude: ^\.github/scripts/pnpm-lock\.yaml$
       - id: check-xml
         language: python
       - id: check-merge-conflict

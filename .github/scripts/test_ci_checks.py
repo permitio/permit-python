@@ -1184,7 +1184,6 @@ def test_every_job_has_a_time_limit() -> None:
 # `echo "name<<DELIMITER"` starts a multi-line value in $GITHUB_OUTPUT or $GITHUB_ENV.
 MULTI_LINE_VALUE = re.compile(r"""echo\s+["']?[A-Za-z_][\w-]*<<(?P<delimiter>[^"'\s]*)""")
 SLACK_RENDER_STEPS = [
-    ("security.yml", "notify", "Render Slack message"),
     ("schema-drift.yml", "notify", "Render Slack message"),
     ("api-coverage.yml", "notify", "Render Slack message"),
 ]
@@ -1270,30 +1269,41 @@ def test_each_slack_text_ends_at_a_new_random_delimiter(
 # --- Slack posts in every workflow --------------------------------------------
 
 SLACK_ACTION = "slackapi/slack-github-action@"
+# The Slack scripts (.github/scripts/slack.ts) exit 1 when Slack refuses a post.
+SLACK_SCRIPT = re.compile(r"\bnode \.github/scripts/[\w-]+-slack\.ts\b")
 
 
 def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
     # The action's `errors` input defaults to false: a post Slack rejects (a revoked
-    # webhook, a deleted channel) only logs a warning, and the job stays green.
-    posts: list[str] = []
+    # webhook, a deleted channel) only logs a warning, and the job stays green. A script
+    # fails its step, which continue-on-error would turn back into a pass.
+    actions: list[str] = []
+    scripts: list[str] = []
     for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
         for job_id, job in read_workflow(path)["jobs"].items():
             for step in job.get("steps", []):
+                where = f"{path.name}: {job_id}: {step.get('name', step.get('uses'))}"
                 if str(step.get("uses", "")).startswith(SLACK_ACTION):
-                    where = f"{path.name}: {job_id}: {step.get('name', step['uses'])}"
                     assert step.get("with", {}).get("errors") in (True, "true"), (
                         f"{where} does not set `errors: true`"
                     )
-                    posts.append(where)
-    # security.yml, api-coverage.yml and schema-drift.yml each post their scheduled runs.
-    assert len(posts) >= 3, f"expected at least 3 Slack posts in the workflows, found {posts}"
+                    actions.append(where)
+                elif SLACK_SCRIPT.search(str(step.get("run", ""))):
+                    assert "continue-on-error" not in step, where
+                    assert "continue-on-error" not in job, where
+                    scripts.append(where)
+    # api-coverage.yml and schema-drift.yml post their scheduled runs with the action.
+    assert len(actions) >= 2, f"expected at least 2 Slack actions in the workflows: {actions}"
+    # security.yml posts its weekly message and where verified secrets are, and
+    # python-sdk-publish.yml announces each release.
+    assert len(scripts) >= 3, f"expected at least 3 Slack scripts in the workflows: {scripts}"
 
 
 # --- secrets in every workflow, local action and dependabot.yml ---------------
 
 # The repository secrets the workflows may read. CONTRIBUTING.md ("Repository secrets")
 # lists them with the jobs that read them; change both together.
-REPOSITORY_SECRETS = {"PROJECT_API_KEY", "SLACK_WEBHOOK_URL"}
+REPOSITORY_SECRETS = {"PROJECT_API_KEY", "SECURITY_SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_URL"}
 # Plus the token GitHub makes for each run, which nobody stores.
 READABLE_SECRETS = REPOSITORY_SECRETS | {"GITHUB_TOKEN"}
 # A string literal of an expression (a quote inside one is doubled), or the expression's end.
@@ -1383,12 +1393,15 @@ def test_workflows_read_only_the_repository_secrets() -> None:
 
 
 def plant_github(tmp_path: Path, steps: list[dict[str, Any]] | None = None) -> Path:
-    """A `.github` with one workflow that reads both listed secrets, plus `steps` (JSON is YAML)."""
+    """A `.github` with one workflow that reads every listed secret, plus `steps` (JSON is YAML)."""
     github = tmp_path / ".github"
     (github / "workflows").mkdir(parents=True)
     job = {
         "runs-on": "ubuntu-24.04",
-        "env": {"PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}"},
+        "env": {
+            "PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}",
+            "SECURITY_WEBHOOK": "${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}",
+        },
         "steps": [
             {"run": 'echo "$WEBHOOK"', "env": {"WEBHOOK": "${{ secrets.SLACK_WEBHOOK_URL }}"}},
             *(steps or []),

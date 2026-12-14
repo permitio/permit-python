@@ -151,6 +151,34 @@ updates:
       prefix: "deps"
       prefix-development: "deps-dev"
 
+  # The type check's packages for the Slack scripts (.github/scripts/package.json):
+  # TypeScript and the Node types, in one pull request. The npm ecosystem covers
+  # pnpm: it updates package.json and pnpm-lock.yaml. A security update can lock a
+  # version younger than minimumReleaseAge (.github/scripts/pnpm-workspace.yaml),
+  # which pnpm install then rejects until the version is 7 days old.
+  - package-ecosystem: "npm"
+    directory: "/.github/scripts"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
+    groups:
+      type-check:
+        patterns: ["*"]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # The Node types follow the Node major in .nvmrc; move them together by hand.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "deps"
+      prefix-development: "deps-dev"
+
   # release/3.x, from which 3.x gets security fixes for 12 months after 4.0.0
   # (CONTRIBUTING.md, "Releasing a 3.x security fix"). Dependabot opens security
   # updates against the default branch only, and an entry with `target-branch`

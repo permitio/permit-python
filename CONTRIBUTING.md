@@ -320,8 +320,8 @@ and `docs-deploy.yml` that call it, against planted git repositories with a stan
 checks that the publish workflow's tag checks accept the same tags, and runs the step of
 `security.yml` that starts the weekly scan of `release/3.x`, so it needs git.
 `test_secret_scans.py` runs the secret scan scripts and steps against planted git
-repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
-and curl.
+repositories and release archives, with stand-ins for the scanners, and
+`dependabot-queue.sh` with a stand-in for `gh`, so it needs git, jq, tar and curl.
 `test_coverage_summary.py` runs `coverage_summary.sh` on data the `dev` group's coverage
 records in a planted project, and reads `test.yml` with yq.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
@@ -341,6 +341,25 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_check_dist_contents.py .github/scripts/test_scratch_env_steps.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
   .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
+```
+
+The Slack scripts are TypeScript, which Node (the version in `.nvmrc`) runs as it is:
+`slack.ts` posts for the others and checks the webhook is a Slack one, `security-slack.ts`
+words `security.yml`'s weekly message and the post of where verified secrets are, and
+`release-slack.ts` the release announcement. Their tests are the `*.test.ts` files beside
+them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
+`.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
+`format_audit.py --json` still writes them. The `Slack Script Tests` job type-checks the
+scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
+with no install scripts and no release younger than 7 days
+(`.github/scripts/pnpm-workspace.yaml`), and runs the tests:
+
+```sh
+cd .github/scripts
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm exec tsc -p .
+node --test ./*.test.ts
 ```
 
 ### End-to-end tests
@@ -507,8 +526,24 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 `.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
-[Secret scanning](#secret-scanning)) and posts the results to Slack. Each Slack message
-names the branch it scanned. A run on `main` also starts the workflow on `release/3.x`, where
+[Secret scanning](#secret-scanning)) and posts the results to the Slack channel
+`SECURITY_SLACK_WEBHOOK_URL` points to. `.github/scripts/security-slack.ts` words the
+message:
+
+- An alert, with a header and `:rotating_light:`, for a HIGH or CRITICAL advisory, a
+  verified secret, or a scan that failed, was cancelled or could not finish: the audit, a
+  scanner report, TruffleHog, gitleaks or its upload to code scanning, or the start of the
+  `release/3.x` scan.
+- A notice, one line with `:information_source:`, for anything else found: advisories below
+  HIGH, gitleaks findings to review, advisories the exception list accepts, problems with
+  that list, and trees pip-audit did not fully check.
+- Nothing, when the run found nothing.
+
+Both carry every finding (each package with its versions, advisory count, worst severity and
+fix), the scanner reports that could not be read, the exception list's problems and accepted
+advisories, the TruffleHog, gitleaks and `release/3.x` results, the open Dependabot pull
+requests and the oldest one's age, and the branch, commit and run. Neither mentions `@here`
+or `@channel`. A run on `main` also starts the workflow on `release/3.x`, where
 that branch's own copy does the same with its own scripts (see
 [Releasing a 3.x security fix](#releasing-a-3x-security-fix)); when it cannot start it,
 because `release/3.x` does not exist or GitHub refused, the job that starts it fails and the
@@ -595,7 +630,7 @@ that they pin the same gitleaks.
 
 ### Repository secrets
 
-The workflows read two repository secrets and no other:
+The workflows read three repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
@@ -618,9 +653,16 @@ The workflows read two repository secrets and no other:
   else in it, and a second secret holding that project's key for this one step, so that a
   leaked key reaches only that project. The repository keeps the one key for now
   (PER-20664). If it leaks, revoke it in the CI project and store a new one.
-- `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
-  `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
-  secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
+- `SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which the `Notify
+  Slack` jobs of `schema-drift.yml` and `api-coverage.yml`, and the `Announce the release in
+  Slack` job of `python-sdk-publish.yml`, post to.
+- `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
+  the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
+
+Without its webhook a job posts nothing and logs a warning. The Slack scripts
+(`.github/scripts/slack.ts`) fail the step when the secret is not a
+`https://hooks.slack.com/services/` URL or Slack refuses the post, and never print the
+webhook.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
@@ -1085,6 +1127,12 @@ while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a P
 token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
 publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
+Once **Publish to PyPI** has passed, **Announce the release in Slack** posts the version,
+the release's name and link, the PyPI link, and whether it is the Latest release from `main`
+or a security release from a maintenance branch, to the channel `SLACK_WEBHOOK_URL` points
+to (`.github/scripts/release-slack.ts`). Without the secret it logs a warning and passes; a
+post Slack refuses fails that job alone, with the release already on PyPI.
+
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
 **Tests** are `test.yml`'s, with their own caches and timeouts.
 
@@ -1148,8 +1196,9 @@ When the 12 months end, stop releasing 3.x, and keep `release/3.x` as the record
 shipped. In one pull request into `main`:
 
 - In `.github/workflows/security.yml`, delete the `release-3x` job, `release-3x` from the
-  `needs` of the `notify` job, and, in its **Render Slack message** step, the
-  `RELEASE_3X_RESULT` line and the `if` that posts the `release/3.x scan` line.
+  `needs` of the `notify` job, and the `RELEASE_3X_RESULT` line of its **Post the results to
+  Slack** step. In `.github/scripts/security-slack.ts` and its tests, delete the
+  `release/3.x scan` field (`release3x`).
 - In `.github/dependabot.yml`, delete the two entries with `target-branch: "release/3.x"`
   and the comment above them.
 - In `.github/scripts/check_release_branch.py`, delete the 3 from `MAINTENANCE_BRANCHES`,
@@ -1159,7 +1208,8 @@ shipped. In one pull request into `main`:
 - In `.github/scripts`, delete the tests and parameters marked `release_3x`
   (`rg -n release_3x .github/scripts`), the rest of the "weekly scan of release/3.x"
   section of `test_check_release_branch.py`, the `release_3x` marker in `pytest.ini`, and
-  `release-3x` from the `notify` `needs` that `test_secret_scans.py` expects.
+  `release-3x` from the `notify` `needs` and `RELEASE_3X_RESULT` from the post's `env`
+  that `test_secret_scans.py` expects.
 - Update what `SECURITY.md` (the 3.x row and the text above the table), `README.md`
   ("3.x support") and this file say about 3.x releases, and the comments and docstrings
   that `rg -n 'release/3\.x|release-3x|release_3x' .github` still finds.

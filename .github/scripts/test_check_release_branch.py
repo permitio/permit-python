@@ -142,13 +142,25 @@ class Origin:
             self.git(self.checkout, "update-ref", "--no-deref", "-d", ref)
 
     def check(
-        self, tag: str, tagged: str, *, gh_stdout: str = "false\n", gh_exit: int = 0
+        self,
+        tag: str,
+        tagged: str,
+        *,
+        gh_stdout: str = "false\n",
+        gh_exit: int = 0,
+        github_output: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Runs the script in a fresh checkout for the release of `tagged` with `tag`."""
+        """Runs the script in a fresh checkout for the release of `tagged` with `tag`.
+
+        GITHUB_OUTPUT is set to `github_output`, or unset when it is None.
+        """
         self.clone(tagged)
+        env = {**self.env, "GH_STDOUT": gh_stdout, "GH_EXIT": str(gh_exit)}
+        if github_output is not None:
+            env["GITHUB_OUTPUT"] = str(github_output)
         return subprocess.run(  # noqa: S603 - runs the script under test with this Python
             [sys.executable, str(SCRIPT), tag, tagged, REPOSITORY],
-            env={**self.env, "GH_STDOUT": gh_stdout, "GH_EXIT": str(gh_exit)},
+            env=env,
             cwd=self.checkout,
             capture_output=True,
             text=True,
@@ -244,6 +256,48 @@ def test_a_3x_release_on_release_3x_that_is_not_latest_passes(origin: Origin) ->
         "--jq",
         ".data.repository.release.isLatest",
     ]
+
+
+@pytest.mark.parametrize(
+    ("tag", "branch"),
+    [("v4.0.1", "main"), pytest.param("v3.2.1", "release/3.x", marks=pytest.mark.release_3x)],
+)
+def test_a_release_that_passes_writes_the_branch_it_is_from(
+    origin: Origin, tmp_path: Path, tag: str, branch: str
+) -> None:
+    on_main, on_release_branch = with_release_branch(origin)
+    output = tmp_path / "github_output"
+
+    result = origin.check(
+        tag, on_main if branch == "main" else on_release_branch, github_output=output
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text(encoding="utf-8") == f"branch={branch}\n"
+
+
+def test_a_release_that_fails_writes_no_branch(origin: Origin, tmp_path: Path) -> None:
+    _, on_release_branch = with_release_branch(origin)
+    output = tmp_path / "github_output"
+
+    result = origin.check("v4.0.1", on_release_branch, github_output=output)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert not output.exists()
+
+
+def test_a_release_that_passes_exits_2_when_it_cannot_write_github_output(
+    origin: Origin, tmp_path: Path
+) -> None:
+    tagged = origin.commit("release 4.0.0")
+    origin.publish("HEAD:main")
+
+    result = origin.check("v4.0.0", tagged, github_output=tmp_path)
+
+    assert result.returncode == 2
+    assert result.stdout.splitlines()[-1].startswith(
+        "::error title=Outcome not written::cannot write GITHUB_OUTPUT: "
+    )
 
 
 @pytest.mark.release_3x
@@ -663,6 +717,69 @@ def test_no_release_job_runs_after_a_job_it_needs_failed(publish: dict[str, Any]
     # after a failed Security Gate. A failed job with continue-on-error counts as passed.
     for name, job in publish["jobs"].items():
         assert not {"if", "continue-on-error"} & job.keys(), name
+
+
+def test_the_release_is_announced_after_pypi_has_it_with_the_branch_it_is_from(
+    publish: dict[str, Any],
+) -> None:
+    job = publish["jobs"]["notify"]
+    assert job["needs"] == ["branch-check", "publish"]
+    assert publish["jobs"]["branch-check"]["outputs"] == {
+        "branch": f"${{{{ steps.{branch_check_step(publish)['id']}.outputs.branch }}}}"
+    }
+    (latest,) = [s for s in job["steps"] if s.get("name") == "Read the Latest release"]
+    (post,) = [s for s in job["steps"] if s.get("name") == "Post the release to Slack"]
+    assert post["run"] == "node .github/scripts/release-slack.ts"
+    # A post Slack refuses fails this job, after the release is on PyPI.
+    assert not {"if", "continue-on-error"} & post.keys()
+    assert post["env"] == {
+        "RELEASE_TAG": "${{ github.event.release.tag_name }}",
+        "RELEASE_NAME": "${{ github.event.release.name }}",
+        "RELEASE_URL": "${{ github.event.release.html_url }}",
+        "RELEASE_PRERELEASE": "${{ github.event.release.prerelease }}",
+        "RELEASE_BRANCH": "${{ needs.branch-check.outputs.branch }}",
+        "LATEST_TAG": f"${{{{ steps.{latest['id']}.outputs.tag }}}}",
+        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("gh_stdout", "gh_exit", "output"), [("v4.1.0\n", 0, "tag=v4.1.0\n"), ("", 1, "")]
+)
+def test_the_announcement_reads_the_latest_release_tag(
+    publish: dict[str, Any], tmp_path: Path, gh_stdout: str, gh_exit: int, output: str
+) -> None:
+    (step,) = [
+        s for s in publish["jobs"]["notify"]["steps"] if s.get("name") == "Read the Latest release"
+    ]
+    assert step["continue-on-error"] is True
+    origin = Origin(tmp_path)
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    github_output = tmp_path / "github_output"
+    github_output.touch()
+    env = {
+        **origin.env,
+        "GITHUB_REPOSITORY": REPOSITORY,
+        "GITHUB_OUTPUT": str(github_output),
+        "GH_STDOUT": gh_stdout,
+        "GH_EXIT": str(gh_exit),
+    }
+
+    result = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
+        [tool("bash"), "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == gh_exit, result.stdout + result.stderr
+    assert github_output.read_text(encoding="utf-8") == output
+    assert origin.gh_calls() == [
+        ["api", f"repos/{REPOSITORY}/releases/latest", "--jq", ".tag_name"]
+    ]
 
 
 def run_step_in_checkout(

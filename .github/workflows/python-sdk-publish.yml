@@ -31,6 +31,10 @@ jobs:
     name: Tagged commit is on its release branch
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      # main or the maintenance branch the release is from, for the release
+      # announcement.
+      branch: ${{ steps.check.outputs.branch }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +53,7 @@ jobs:
       # .github/scripts/test_check_release_branch.py runs this step against a
       # planted origin.
       - name: Check that the tagged commit is on its release branch
+        id: check
         shell: bash
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -361,3 +366,50 @@ jobs:
       # No password: with no token given, the action authenticates by OIDC.
       - name: Publish package distributions to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # Announces the release to the R&D channel once PyPI has it
+  # (.github/scripts/release-slack.ts): the version, the release's name and link, the
+  # PyPI link, and whether it is the Latest release from main or a security release
+  # from a maintenance branch. It needs the publish job, so it runs only after the
+  # upload passed. Without SLACK_WEBHOOK_URL it warns and passes; a post Slack
+  # refuses fails this job alone, with the release already on PyPI.
+  notify:
+    name: Announce the release in Slack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [branch-check, publish]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      # Whether this release is the repository's Latest. When GitHub does not answer,
+      # the announcement says it could not tell.
+      - name: Read the Latest release
+        id: latest
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Post the release to Slack
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_URL: ${{ github.event.release.html_url }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+          RELEASE_BRANCH: ${{ needs.branch-check.outputs.branch }}
+          LATEST_TAG: ${{ steps.latest.outputs.tag }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: node .github/scripts/release-slack.ts
