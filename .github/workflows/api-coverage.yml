@@ -139,8 +139,9 @@ jobs:
   # - an alert for anything else, with the offline tests, the spec download (and the
   #   HTTP status it got), the report and the upload each marked as it went.
   # A post Slack refuses fails this job, and so does a missing SLACK_WEBHOOK_URL on
-  # permitio/permit-python; a fork without it posts nothing and logs a notice. When the
-  # post does not run or fails, the last step says the run failed.
+  # permitio/permit-python; a fork without it posts nothing and logs a notice. Each
+  # step's `if:` starts with always(), so that a step runs after a cancel or a failed
+  # step before it; when the post fails, the last step says the run failed.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
@@ -150,12 +151,14 @@ jobs:
     if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     steps:
       - name: Checkout
+        if: ${{ always() }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       # Node runs the script as it is; it needs no package (.github/scripts/slack.ts).
       - name: Set up Node
+        if: ${{ always() }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -163,6 +166,7 @@ jobs:
 
       - name: Post the result to Slack
         id: post
+        if: ${{ always() }}
         env:
           COVERAGE_RESULT: ${{ needs.coverage.result }}
           COVERAGE_REPORT: ${{ needs.coverage.outputs.report }}
@@ -173,12 +177,12 @@ jobs:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         run: node .github/scripts/api-coverage-slack.ts
 
-      # The post above did not run or did not finish: the checkout or Node failed, or the
-      # script could not build or post the message. This posts that the run failed, with
+      # A step failed and the post above did not succeed: the checkout or Node failed, or
+      # the script could not build or post the message. This posts that the run failed, with
       # its link, from this step alone. Its bash is the same as the last step of
       # security.yml's notify job; see there.
       - name: Post that the run failed
-        if: ${{ failure() && steps.post.outcome != 'success' }}
+        if: ${{ always() && failure() && steps.post.outcome != 'success' }}
         shell: bash
         env:
           WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
@@ -208,7 +212,9 @@ jobs:
           fi
           payload="${RUNNER_TEMP}/slack-run-failed.json"
           # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
-          # kept on one line, and can neither ping, link nor format itself.
+          # kept on one line, and can neither ping, link nor format itself. It is cut after
+          # escaping, to 1400 characters, so it fits in Slack's 3000 even when each
+          # character is an emoji, which counts as two.
           jq -n --arg title "${TITLE}" --arg detail "${DETAIL}" --arg run "${run_url}" '
             def inert:
               gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
@@ -216,11 +222,14 @@ jobs:
               | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
               | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
               | gsub("_"; [65343] | implode) | gsub("~"; [65374] | implode);
+            def fit:
+              if length > 1400 then (.[:1399] | sub("&[a-z]*$"; "")) + ([8230] | implode)
+              else . end;
             {
               text: $title,
               blocks: [
                 {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
-                {type: "section", text: {type: "mrkdwn", text: ($detail[:2900] | inert)}},
+                {type: "section", text: {type: "mrkdwn", text: ($detail | inert | fit)}},
                 {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
               ],
               unfurl_links: false,

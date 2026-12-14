@@ -307,10 +307,9 @@ pytest. Such a script computes its result and hands it to the Slack script as JS
 `check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
 messages. Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
 scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
-The one post that is not TypeScript is the last step of each `Notify Slack` job: when the
-script's post does not run or fails, that step posts that the run failed with bash, `jq` and
-`curl`, so it needs nothing from the checkout. `test_ci_checks.py` checks that every such job
-ends with it, the same bash in each.
+The one exception is the last step of each Slack notify job, which posts that the run
+failed with bash, `jq` and `curl` when the script's post did not succeed, so that it needs
+nothing from the checkout.
 
 ### The CI scripts' tests
 
@@ -382,8 +381,9 @@ mrkdwn escapes `&`, `<` and `>`, links only to https and pings no one. A message
 a rule fails the step; a text over Slack's limit is cut, ending with `… (truncated)`.
 `node .github/scripts/slack-previews.ts` runs each Slack script over each of its cases (an
 alert, a notice, each scan or job that fails or is cancelled, nothing found, each kind of
-release and each way a release fails, Slack refusing the post, and worst cases with long
-lists, long names and special characters). It writes what the script posts to
+release and each way a release fails, Slack refusing the post, worst cases with long
+lists, long names and special characters, and the `fallback` that a notify job's last step
+posts in place of the script's message). It writes what the script posts to
 `.github/scripts/testdata/slack-previews/<message>--<case>.json`, with the channel and a
 sentence saying when it is posted (`payload` is null when nothing is posted; a refused post
 adds Slack's answer and the step's log), and prints a Slack Block Kit Builder link for each
@@ -393,6 +393,13 @@ message, run the script and review the diff. A new Slack script needs one entry 
 script's `MESSAGES` list. The cases of the schema drift and API coverage messages live in
 `check-slack-previews.ts`, which `MESSAGES` takes them from, and
 `check-slack-previews.test.ts` checks that each case posts what its sentence says.
+`run-failed-step.ts` runs that last step's bash from its workflow, with a stand-in `curl`
+that keeps the payload, so it needs bash, jq and yq v4 on `PATH`, as the GitHub runners have
+them. `run-failed-step.test.ts` runs it for each workflow, with a plain run and with tags and
+branch names that try to ping, link, format or run past Slack's limits, and checks that
+`validatePayload` takes each payload as it is. `test_ci_checks.py` checks that every Slack
+notify job ends with that step, the same bash in each, and that each step of those jobs has
+an `if:` that starts with `always()`.
 
 The `Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
@@ -585,10 +592,10 @@ message:
   HIGH, gitleaks findings to review, and advisories the exception list accepts.
 - Nothing, only when every part ran and found nothing.
 
-The `Notify Slack` job runs whatever happened to the jobs before it, a cancelled run
-included. When its post does not run or fails (the checkout or Node failed, or the script
-could not build or post the message), its last step posts that the run failed, with the
-run's link, using nothing from the checkout.
+The `Notify Slack` job and each of its steps run whatever happened before them, a
+cancelled run included. When its post does not succeed (the checkout or Node failed, or the
+script could not build or post the message), its last step posts that the run failed, with
+the run's link, using nothing from the checkout.
 
 Both carry every finding (each package with its versions, advisory count, worst severity and
 fix), the scanner reports that could not be read, the exception list's problems and accepted
@@ -824,8 +831,8 @@ the `SLACK_WEBHOOK_URL` secret points to, with `.github/scripts/schema-drift-sla
 runs after the drift job whatever its result, a cancelled run included, posts an alert for
 every scheduled run that did not pass, and posts the result of every manual run, so Run
 workflow tries the Slack path on demand. A post that Slack rejects, or a missing secret on
-`permitio/permit-python`, fails `Notify Slack`; when its post does not run or fails, its
-last step posts that the run failed, with the run's link.
+`permitio/permit-python`, fails `Notify Slack`; when its post does not succeed, its last
+step posts that the run failed, with the run's link.
 
 The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
 days later. The Slack alert says which of two things happened:
@@ -920,8 +927,8 @@ CI runs the report in two places:
   cancelled, its `Notify Slack` job posts an alert (`.github/scripts/api-coverage-slack.ts`)
   that marks each part: the offline tests, the spec download with the HTTP status it got,
   the report with its counts or why it did not run, and the upload of `api-coverage-live`.
-  A manual run posts its result whatever it is. When the post does not run or fails, the
-  job's last step posts that the run failed, with the run's link.
+  A manual run posts its result whatever it is. When the post does not succeed, the job's
+  last step posts that the run failed, with the run's link.
 
 When the live spec changes, refresh the control-plane snapshot. The weekly run's
 `api-coverage-live` artifact holds a ready one under `live/`; or take it yourself:
@@ -1195,7 +1202,7 @@ the release's name and link, the PyPI link, and whether it is the Latest release
 or a security release from a maintenance branch. When any job failed or was cancelled, it
 posts that the release failed: the version, each job's result, and the run's link. No job
 needs it, so it cannot stop or fail the publish. A post Slack refuses, or a missing secret on
-`permitio/permit-python`, fails that job alone; when its post does not run or fails, its last
+`permitio/permit-python`, fails that job alone; when its post does not succeed, its last
 step posts that the run failed, using nothing from the checkout.
 
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of

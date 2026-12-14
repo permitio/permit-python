@@ -7,7 +7,9 @@
 //
 // slack-format.test.ts checks that each file is what this script writes today, so a
 // change to a message shows as a diff of these files. A new Slack script needs one entry
-// in MESSAGES: its main(), the channel it posts to, and its cases.
+// in MESSAGES: its main(), the channel it posts to, and its cases. A `fallback` case
+// shows what a notify job's last step, in bash, posts in place of its script's message;
+// run-failed-step.ts runs that step from the workflow.
 
 import { mkdtemp, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { join } from "node:path";
 
 import { API_COVERAGE_PREVIEW, SCHEMA_DRIFT_PREVIEW } from "./check-slack-previews.ts";
 import { main as releaseMain } from "./release-slack.ts";
+import { runFailedStep } from "./run-failed-step.ts";
 import { type AuditSummary, main as securityMain, type Severity } from "./security-slack.ts";
 import { type Io, type SlackPayload, validatePayload } from "./slack.ts";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
@@ -38,6 +41,8 @@ export interface PreviewCase {
   readonly files?: Readonly<Record<string, string>>;
   /** What Slack answers the post; it takes it when this is not set. */
   readonly slackAnswer?: SlackAnswer;
+  /** What posts it, when that is not the message's script. */
+  readonly main?: (io: Io) => Promise<number>;
 }
 
 export interface SlackAnswer {
@@ -398,6 +403,13 @@ export const MESSAGES: readonly PreviewMessage[] = [
         },
         files: { AUDIT_SUMMARY: summaryJson(worstCaseSummary()) },
       },
+      {
+        case: "fallback",
+        when:
+          "The post above did not succeed, here because Node could not be set up, so the " +
+          "job's last step posts this with bash, jq and curl.",
+        main: runFailedStep("security.yml"),
+      },
     ],
   },
   {
@@ -584,6 +596,13 @@ export const MESSAGES: readonly PreviewMessage[] = [
           PUBLISH_RESULT: "skipped",
         },
       },
+      {
+        case: "fallback",
+        when:
+          "The announcement did not succeed, here because the checkout failed after PyPI " +
+          "took the release, so the job's last step posts this with bash, jq and curl.",
+        main: runFailedStep("python-sdk-publish.yml"),
+      },
     ],
   },
   SCHEMA_DRIFT_PREVIEW,
@@ -628,7 +647,7 @@ async function runCase(message: PreviewMessage, entry: PreviewCase): Promise<Pre
       env,
       answer === undefined ? undefined : [new Response(answer.body, { status: answer.status })],
     );
-    const status = await message.main(io);
+    const status = await (entry.main ?? message.main)(io);
     const expected = answer === undefined || (answer.status >= 200 && answer.status < 300) ? 0 : 1;
     // A post Slack answers with a 5xx is tried again, with the same payload.
     const payloads = new Set(posted(recorded).map((payload) => JSON.stringify(payload)));

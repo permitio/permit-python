@@ -992,21 +992,25 @@ def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
     download = steps_named(security_workflow, "notify", "Download audit artifacts")
     summarise = steps_named(security_workflow, "notify", "Summarise the audit")
     assert download["continue-on-error"] is True
-    assert summarise["if"] == f"${{{{ steps.{download['id']}.outcome == 'success' }}}}"
+    assert summarise["if"] == (
+        f"${{{{ always() && steps.{download['id']}.outcome == 'success' }}}}"
+    )
     assert summarise["continue-on-error"] is True
     queue = steps_named(security_workflow, "notify", "Count the Dependabot queue")
     assert queue["continue-on-error"] is True
     assert queue["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert queue["run"] == ".github/scripts/dependabot-queue.sh"
-    # The checkout and Node are what the post needs: when either fails it does not run,
-    # and the last step posts that the run failed (test_ci_checks.py runs that step).
+    # The checkout and Node are what the post needs: when either fails the post fails
+    # too, and the last step posts that the run failed (test_ci_checks.py runs that step).
+    # Each runs whatever came before it, as every step of a Slack notify job does.
     for name in ("Checkout", "Set up Node"):
-        assert (
-            not {"if", "continue-on-error"} & steps_named(security_workflow, "notify", name).keys()
-        )
+        step = steps_named(security_workflow, "notify", name)
+        assert step["if"] == "${{ always() }}"
+        assert "continue-on-error" not in step
     post = steps_named(security_workflow, "notify", POST_RESULTS)
     # A post Slack refuses fails the job.
-    assert not {"if", "continue-on-error"} & post.keys()
+    assert post["if"] == "${{ always() }}"
+    assert "continue-on-error" not in post
     assert post["id"] == "post"
     assert post["run"] == SECURITY_SLACK
     assert post["env"] == {

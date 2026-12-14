@@ -740,7 +740,8 @@ def test_the_release_is_announced_after_pypi_has_it_with_the_branch_it_is_from(
     (post,) = [s for s in job["steps"] if s.get("name") == "Post the release to Slack"]
     assert post["run"] == "node .github/scripts/release-slack.ts"
     # A post Slack refuses fails this job, after the release is on PyPI.
-    assert not {"if", "continue-on-error"} & post.keys()
+    assert post["if"] == "${{ always() }}"
+    assert "continue-on-error" not in post
     assert post["id"] == "post"
     assert post["env"] == {
         "BRANCH_CHECK_RESULT": "${{ needs.branch-check.result }}",

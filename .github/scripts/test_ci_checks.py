@@ -14,11 +14,12 @@ against planted job results, workflows, actions and gate exit codes. They need b
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
 On a Dependabot pull request the `pytest` job runs the offline tests only, and a test that
 hangs gets its stack printed before any job that runs the SDK's tests times out. A push to a PR
-cancels its older runs, and only the CI job, the cleanup steps and the Slack notify jobs call
-always(). The last tests read every workflow: each Slack post must be a Slack script that fails
-its job when Slack rejects it, each Slack notify job must end with the step that posts that the
-run failed (which they run with a stand-in for curl), and the workflows, the local actions and
-dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Repository secrets".
+cancels its older runs, and only the CI job, the cleanup steps, and the Slack notify jobs and
+each of their steps call always(). The last tests read every workflow: each Slack post must be
+a Slack script that fails its job when Slack rejects it, each Slack notify job must end with the
+step that posts that the run failed (which they run with a stand-in for curl), and the
+workflows, the local actions and dependabot.yml must read no secret but those CONTRIBUTING.md
+lists under "Repository secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -856,7 +857,9 @@ def test_only_ci_and_cleanup_steps_run_after_a_cancel() -> None:
     found: set[str] = set()
     for path in [*workflow_files(), *action_files()]:
         found |= always_conditions(path)
-    assert found == RUN_AFTER_A_CANCEL
+    # Every step of a Slack notify job calls always(); the tests of those jobs check them.
+    notify_steps = tuple(f"{name}: jobs.notify: " for name in slack_notify_jobs())
+    assert {entry for entry in found if not entry.startswith(notify_steps)} == RUN_AFTER_A_CANCEL
 
 
 @pytest.mark.parametrize(
@@ -1350,7 +1353,7 @@ def test_every_slack_notify_job_runs_after_anything_and_says_when_it_did_not_pos
         # failed; the same bash everywhere.
         step = job["steps"][-1]
         assert step["name"] == RUN_FAILED, name
-        assert step["if"] == "${{ failure() && steps.post.outcome != 'success' }}", name
+        assert step["if"] == "${{ always() && failure() && steps.post.outcome != 'success' }}", name
         assert "continue-on-error" not in step, name
         assert step["run"] == bash, name
         # It uses nothing the checkout brings: no repository script, no action.
@@ -1359,6 +1362,53 @@ def test_every_slack_notify_job_runs_after_anything_and_says_when_it_did_not_pos
         # The same webhook as the script's post.
         secret = step["env"]["SECRET_NAME"]
         assert step["env"]["WEBHOOK"] == post["env"][secret] == f"${{{{ secrets.{secret} }}}}"
+
+
+# A step's `if:` that starts with always(), alone or before the step's own gate.
+STARTS_WITH_ALWAYS = re.compile(r"\$\{\{ always\(\)(?: && .+)? \}\}")
+
+
+def runs_whatever_came_before(step: dict[str, Any]) -> bool:
+    """Whether `step` runs after a cancel and after a step before it failed, its gate aside."""
+    return STARTS_WITH_ALWAYS.fullmatch(str(step.get("if", ""))) is not None
+
+
+def test_every_step_of_a_slack_notify_job_runs_whatever_came_before() -> None:
+    # A step with no `if:` runs on success(). Rather than rely on what that means after a
+    # cancel, each step says always(), and the post and the last step run even when the
+    # checkout or Node failed.
+    jobs = slack_notify_jobs()
+    assert set(RUN_FAILED_WORKFLOWS) <= jobs.keys()
+    for name, job in jobs.items():
+        for step in job["steps"]:
+            assert runs_whatever_came_before(step), f"{name}: {step['name']}: {step.get('if')}"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "${{ always() }}",
+        "${{ always() && steps.download.outcome == 'success' }}",
+        "${{ always() && failure() && steps.post.outcome != 'success' }}",
+    ],
+)
+def test_runs_whatever_came_before_takes_always_first(condition: str) -> None:
+    assert runs_whatever_came_before({"name": "s", "if": condition})
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"name": "s"},
+        {"name": "s", "if": "always()"},
+        {"name": "s", "if": "${{ !cancelled() }}"},
+        {"name": "s", "if": "${{ failure() && always() }}"},
+        {"name": "s", "if": "${{ always() || failure() }}"},
+        {"name": "s", "if": "${{ steps.always.outcome == 'success' }}"},
+    ],
+)
+def test_runs_whatever_came_before_needs_always_first(step: dict[str, Any]) -> None:
+    assert not runs_whatever_came_before(step)
 
 
 def test_the_run_failed_post_sends_the_title_detail_and_run_link(
