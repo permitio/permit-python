@@ -370,16 +370,25 @@ jobs:
             exit 1
           fi
           payload="${RUNNER_TEMP}/slack-run-failed.json"
-          jq -n --arg title "${TITLE}" --arg detail "${DETAIL}" --arg run "${run_url}" '{
-            text: $title,
-            blocks: [
-              {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
-              {type: "section", text: {type: "plain_text", text: $detail[:2900], emoji: true}},
-              {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
-            ],
-            unfurl_links: false,
-            unfurl_media: false
-          }' >"${payload}"
+          # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
+          # kept on one line, and can neither ping, link nor format itself.
+          jq -n --arg title "${TITLE}" --arg detail "${DETAIL}" --arg run "${run_url}" '
+            def inert:
+              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+              | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
+              | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
+              | gsub("_"; [65343] | implode) | gsub("~"; [65374] | implode);
+            {
+              text: $title,
+              blocks: [
+                {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
+                {type: "section", text: {type: "mrkdwn", text: ($detail[:2900] | inert)}},
+                {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
+              ],
+              unfurl_links: false,
+              unfurl_media: false
+            }' >"${payload}"
           if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
             --header 'Content-Type: application/json' --data-binary "@${payload}" \
             "${webhook}" >/dev/null; then

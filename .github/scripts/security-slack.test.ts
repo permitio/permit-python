@@ -694,6 +694,16 @@ describe("buildWeeklyMessage", () => {
     }
   });
 
+  it("says a Dependabot pull request opened today is less than a day old", () => {
+    const { payload } = message(
+      run({ gitleaks: { result: "success", findings: 1 }, dependabot: { open: 1, oldestDays: 0 } }),
+    );
+    assert.equal(
+      field(payload, "Dependabot queue"),
+      ":inbox_tray: 1 open pull request, the oldest less than a day old.",
+    );
+  });
+
   it("flags a Dependabot pull request older than a week", () => {
     const { payload } = message(
       run({ gitleaks: { result: "success", findings: 1 }, dependabot: { open: 1, oldestDays: 8 } }),
