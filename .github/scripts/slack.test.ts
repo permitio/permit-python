@@ -16,6 +16,7 @@ import {
   SLACK_MAX_RETRY_AFTER_MS,
   type SlackPayload,
   SlackPostError,
+  UPSTREAM_REPOSITORY,
 } from "./slack.ts";
 
 const PAYLOAD: SlackPayload = {
@@ -213,14 +214,38 @@ describe("runStep", () => {
     assert.deepEqual(recorded.lines, ["Posted the test message to Slack."]);
   });
 
-  it("warns and passes without a webhook", async () => {
-    const { io, recorded } = recordingIo({});
-    assert.equal(await runStep(io, async () => message), 0);
-    assert.deepEqual(recorded.lines, [
-      "::warning title=Slack not configured::THE_SECRET is not set.",
-    ]);
-    assert.equal(recorded.calls.length, 0);
-  });
+  for (const [what, env] of [
+    ["a fork's run", { GITHUB_REPOSITORY: "someone/permit-python", GITHUB_EVENT_NAME: "schedule" }],
+    [
+      "a pull request's run",
+      { GITHUB_REPOSITORY: UPSTREAM_REPOSITORY, GITHUB_EVENT_NAME: "pull_request" },
+    ],
+  ] as const) {
+    it(`skips the post with a notice on ${what} without a webhook`, async () => {
+      const { io, recorded } = recordingIo(env);
+      assert.equal(await runStep(io, async () => message), 0);
+      assert.deepEqual(recorded.lines, [
+        "::notice title=Slack not configured::THE_SECRET is not set.",
+      ]);
+      assert.equal(recorded.calls.length, 0);
+    });
+  }
+
+  for (const event of ["schedule", "workflow_dispatch", "release", ""]) {
+    const name = event === "" ? "unnamed" : event;
+    it(`fails without a webhook on the upstream repository's ${name} run`, async () => {
+      const { io, recorded } = recordingIo({
+        GITHUB_REPOSITORY: UPSTREAM_REPOSITORY,
+        GITHUB_EVENT_NAME: event,
+        THE_SECRET: " ",
+      });
+      assert.equal(await runStep(io, async () => message), 1);
+      assert.deepEqual(recorded.lines, [
+        "::error title=Slack not configured::THE_SECRET is not set.",
+      ]);
+      assert.equal(recorded.calls.length, 0);
+    });
+  }
 
   it("fails on a webhook that is not Slack's, without printing it", async () => {
     const elsewhere = "https://evil.example/services/T000/B000/planted";

@@ -123,6 +123,8 @@ jobs:
       contents: read
     outputs:
       verified: ${{ steps.scan.outputs.verified }}
+      # How the post of where the verified secrets are ended, for the weekly message.
+      locations_post: ${{ steps.locations.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,6 +164,7 @@ jobs:
           package-manager-cache: false
 
       - name: Post where the verified secrets are to Slack
+        id: locations
         if: ${{ failure() }}
         env:
           SLACK_NOTICE: verified-secrets
@@ -218,15 +221,22 @@ jobs:
   # only channel that reaches a person, which is why the message carries the
   # findings themselves (packages, counts, versions to upgrade to) rather than just
   # a verdict. .github/scripts/security-slack.ts words it: an alert for a HIGH or
-  # CRITICAL advisory, a verified secret or a scan that did not complete; a notice
-  # for anything else found; nothing when nothing is found.
+  # CRITICAL advisory, a verified secret or any part of the run that failed, was
+  # cancelled or did not run, each marked :x:; a notice for anything else found;
+  # nothing only when every part ran and found nothing.
+  #
+  # always(): the job runs after the jobs it needs failed or were cancelled, the run
+  # cancelled included, since that is when a silent Slack would hide a week with no
+  # scan. The steps before the post that can fail without stopping it set
+  # continue-on-error and give the post their outcome; when the post itself does not
+  # run or fails, the last step says the run failed.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
     # About 10 seconds.
     timeout-minutes: 5
     needs: [audit, gitleaks, trufflehog, release-3x]
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     permissions:
       contents: read
       # Counts the open Dependabot pull requests.
@@ -237,7 +247,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # Only the audit's summary needs Python. Without it that step fails, and the
+      # message says the audit left no report.
       - name: Set up Python
+        continue-on-error: true
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -262,9 +275,10 @@ jobs:
           path: /tmp/audit
 
       # The audit's findings as JSON for the message. When the reports were not
-      # downloaded, or this step fails, there is no summary, and the message says the
-      # audit did not complete rather than implying a clean tree.
+      # downloaded, or this step fails, there is no summary, and the message says which
+      # rather than implying a clean tree.
       - name: Summarise the audit
+        id: summarise
         if: ${{ steps.download.outcome == 'success' }}
         continue-on-error: true
         run: |
@@ -297,21 +311,79 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/dependabot-queue.sh
 
-      # Without SECURITY_SLACK_WEBHOOK_URL (a fork, or a repository that has not set
-      # it) the script posts nothing and warns, so a missing webhook reads as
-      # unconfigured rather than as a broken weekly audit. A post Slack rejects fails
-      # the job.
+      # A post Slack rejects fails the job, and so does a missing
+      # SECURITY_SLACK_WEBHOOK_URL on permitio/permit-python. A fork without it posts
+      # nothing and logs a notice.
       - name: Post the results to Slack
+        id: post
         env:
           SLACK_NOTICE: weekly
           AUDIT_SUMMARY: ${{ runner.temp }}/audit-summary.json
+          AUDIT_DOWNLOAD: ${{ steps.download.outcome }}
+          AUDIT_SUMMARISE: ${{ steps.summarise.outcome }}
           AUDIT_RESULT: ${{ needs.audit.result }}
           GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
           GITLEAKS_FINDINGS: ${{ needs.gitleaks.outputs.findings }}
           TRUFFLEHOG_RESULT: ${{ needs.trufflehog.result }}
           TRUFFLEHOG_VERIFIED: ${{ needs.trufflehog.outputs.verified }}
+          TRUFFLEHOG_LOCATIONS_POST: ${{ needs.trufflehog.outputs.locations_post }}
           RELEASE_3X_RESULT: ${{ needs.release-3x.result }}
           DEPENDABOT_OPEN: ${{ steps.queue.outputs.open }}
           DEPENDABOT_OLDEST_DAYS: ${{ steps.queue.outputs.oldest_days }}
           SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/security-slack.ts
+
+      # The post above did not run or did not finish: the checkout or Node failed, or the
+      # script could not build or post the message. This posts that the run failed, with
+      # its link, from this step alone, so it needs nothing the checkout brings. Its bash
+      # is the same as the last step of python-sdk-publish.yml's notify job
+      # (.github/scripts/test_ci_checks.py checks that, and runs it). Like slack.ts, it
+      # posts only to an https://hooks.slack.com/services/ URL, never prints it, fails
+      # without it on UPSTREAM_REPOSITORY (permitio/permit-python), and logs a notice
+      # without it elsewhere.
+      - name: Post that the run failed
+        if: ${{ failure() && steps.post.outcome != 'success' }}
+        shell: bash
+        env:
+          WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: SECURITY_SLACK_WEBHOOK_URL
+          TITLE: ":rotating_light: Security alert: the weekly security scan failed"
+          DETAIL: >-
+            The weekly security scan of ${{ github.repository }} (${{ github.ref_name }})
+            could not post its results, so nothing is known about this week's scan.
+        run: |
+          set -euo pipefail
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          webhook=""
+          read -r webhook <<<"${WEBHOOK}" || true
+          not_set="${SECRET_NAME} is not set, so Slack was not told that this run failed."
+          if [[ -z ${webhook} ]]; then
+            if [[ ${GITHUB_REPOSITORY} == "permitio/permit-python" && ${GITHUB_EVENT_NAME} != pull_request* ]]; then
+              echo "::error title=Slack not configured::${not_set}"
+              exit 1
+            fi
+            echo "::notice title=Slack not configured::${not_set}"
+            exit 0
+          fi
+          if [[ ! ${webhook} =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]]; then
+            echo "::error title=Slack post failed::${SECRET_NAME} is not an https://hooks.slack.com/services/ URL."
+            exit 1
+          fi
+          payload="${RUNNER_TEMP}/slack-run-failed.json"
+          jq -n --arg title "${TITLE}" --arg detail "${DETAIL}" --arg run "${run_url}" '{
+            text: $title,
+            blocks: [
+              {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
+              {type: "section", text: {type: "plain_text", text: $detail[:2900], emoji: true}},
+              {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
+            ],
+            unfurl_links: false,
+            unfurl_media: false
+          }' >"${payload}"
+          if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
+            --header 'Content-Type: application/json' --data-binary "@${payload}" \
+            "${webhook}" >/dev/null; then
+            echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
+            exit 1
+          fi
+          echo "Posted that the run failed to Slack."

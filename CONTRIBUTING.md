@@ -531,13 +531,19 @@ Audit` job (`.github/actions/dependency-audit`), scans the whole history for sec
 message:
 
 - An alert, with a header and `:rotating_light:`, for a HIGH or CRITICAL advisory, a
-  verified secret, or a scan that failed, was cancelled or could not finish: the audit, a
-  scanner report, TruffleHog, gitleaks or its upload to code scanning, or the start of the
-  `release/3.x` scan.
+  verified secret, or any part of the run that failed, was cancelled or did not run: the
+  audit or its reports, a scanner report, pip-audit, the exception list, TruffleHog, gitleaks
+  or its upload to code scanning, the Dependabot count, or the start of the `release/3.x`
+  scan. Each such part is marked `:x:` with what happened, beside the parts that ran. When
+  no scan produced a result, the alert says the run failed and links it.
 - A notice, one line with `:information_source:`, for anything else found: advisories below
-  HIGH, gitleaks findings to review, advisories the exception list accepts, problems with
-  that list, and trees pip-audit did not fully check.
-- Nothing, when the run found nothing.
+  HIGH, gitleaks findings to review, and advisories the exception list accepts.
+- Nothing, only when every part ran and found nothing.
+
+The `Notify Slack` job runs whatever happened to the jobs before it, a cancelled run
+included. When its post does not run or fails (the checkout or Node failed, or the script
+could not build or post the message), its last step posts that the run failed, with the
+run's link, using nothing from the checkout.
 
 Both carry every finding (each package with its versions, advisory count, worst severity and
 fix), the scanner reports that could not be read, the exception list's problems and accepted
@@ -659,10 +665,11 @@ The workflows read three repository secrets and no other:
 - `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
   the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
 
-Without its webhook a job posts nothing and logs a warning. The Slack scripts
-(`.github/scripts/slack.ts`) fail the step when the secret is not a
-`https://hooks.slack.com/services/` URL or Slack refuses the post, and never print the
-webhook.
+Without its webhook, a job on `permitio/permit-python` fails, so a weekly scan or a release
+nobody was told about shows red in Actions; on a fork, or a pull request's run, it posts
+nothing and logs a notice. The Slack scripts (`.github/scripts/slack.ts`) also fail the step
+when the secret is not a `https://hooks.slack.com/services/` URL or Slack refuses the post,
+and never print the webhook.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
@@ -1127,11 +1134,15 @@ while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a P
 token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
 publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
-Once **Publish to PyPI** has passed, **Announce the release in Slack** posts the version,
+**Announce the release in Slack** runs once every other job has ended, whatever their
+results, and posts to the channel `SLACK_WEBHOOK_URL` points to
+(`.github/scripts/release-slack.ts`). When **Publish to PyPI** passed, it posts the version,
 the release's name and link, the PyPI link, and whether it is the Latest release from `main`
-or a security release from a maintenance branch, to the channel `SLACK_WEBHOOK_URL` points
-to (`.github/scripts/release-slack.ts`). Without the secret it logs a warning and passes; a
-post Slack refuses fails that job alone, with the release already on PyPI.
+or a security release from a maintenance branch. When any job failed or was cancelled, it
+posts that the release failed: the version, each job's result, and the run's link. No job
+needs it, so it cannot stop or fail the publish. A post Slack refuses, or a missing secret on
+`permitio/permit-python`, fails that job alone; when its post does not run or fails, its last
+step posts that the run failed, using nothing from the checkout.
 
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
 **Tests** are `test.yml`'s, with their own caches and timeouts.

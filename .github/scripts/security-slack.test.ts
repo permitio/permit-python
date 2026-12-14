@@ -40,13 +40,26 @@ async function summaryOf(path: string): Promise<AuditSummary> {
   return report.summary;
 }
 
+type Audit = WeeklyRun["audit"];
+
+/** The audit part of a run: its job and the notify job's steps passed, with `changes`. */
+function audit(changes: Partial<Audit> = {}): Audit {
+  return {
+    result: "success",
+    download: "success",
+    summarise: "success",
+    report: { state: "read", summary: CLEAN },
+    ...changes,
+  };
+}
+
 /** A run that found nothing, with `changes` on top. */
 function run(changes: Partial<WeeklyRun> = {}, report?: AuditReport): WeeklyRun {
   return {
     context: CONTEXT,
-    audit: { result: "success", report: report ?? { state: "read", summary: CLEAN } },
+    audit: audit(report === undefined ? {} : { report }),
     gitleaks: { result: "success", findings: 0 },
-    trufflehog: { result: "success", verified: 0 },
+    trufflehog: { result: "success", verified: 0, locationsPost: null },
     release3x: "success",
     dependabot: { open: 2, oldestDays: 3 },
     ...changes,
@@ -57,8 +70,22 @@ function withSummary(
   changes: Partial<AuditSummary>,
   result: WeeklyRun["audit"]["result"] = "success",
 ): WeeklyRun {
-  return run({ audit: { result, report: { state: "read", summary: { ...CLEAN, ...changes } } } });
+  const report = { state: "read", summary: { ...CLEAN, ...changes } } as const;
+  return run({ audit: audit({ result, report }) });
 }
+
+/** A run in which no scan produced a result. */
+const NOTHING_SCANNED = run({
+  audit: audit({
+    result: "failure",
+    download: "failure",
+    summarise: "skipped",
+    report: { state: "missing" },
+  }),
+  gitleaks: { result: "cancelled", findings: null },
+  trufflehog: { result: "failure", verified: null, locationsPost: "skipped" },
+  dependabot: { open: null, oldestDays: null },
+});
 
 function message(weekly: WeeklyRun) {
   const built = buildWeeklyMessage(weekly);
@@ -83,6 +110,23 @@ function field(payload: SlackPayload, title: string): string {
   const found = blockTexts(payload).find((text) => text.startsWith(`*${title}*\n`));
   assert.ok(found !== undefined, `no field ${title}`);
   return found.slice(title.length + 3);
+}
+
+const FIELDS = [
+  "Dependency audit",
+  "TruffleHog (verified secrets)",
+  "gitleaks (whole history)",
+  "Dependabot queue",
+  "release/3.x scan",
+] as const;
+
+/** The fields with a line marked :x:, the red mark of a part that failed or did not run. */
+function redFields(payload: SlackPayload): string[] {
+  return FIELDS.filter((title) =>
+    field(payload, title)
+      .split("\n")
+      .some((line) => line.startsWith(":x:")),
+  );
 }
 
 const MEDIUM_FINDING = {
@@ -184,8 +228,7 @@ describe("buildWeeklyMessage", () => {
         emoji: true,
       },
     });
-    const summaryLine =
-      "2 HIGH/CRITICAL advisories; trees pip-audit did not fully check";
+    const summaryLine = "2 HIGH/CRITICAL advisories; pip-audit did not fully check 1 tree";
     assert.deepEqual(blockTexts(payload)[1], `*Weekly security scan*: ${summaryLine}.`);
     assert.equal(
       payload.text,
@@ -195,8 +238,8 @@ describe("buildWeeklyMessage", () => {
     assert.equal(
       field(payload, "Dependency audit"),
       ":rotating_light: *2 HIGH/CRITICAL* of 3 advisories: 1 fixable, 1 with no fix available " +
-        "yet.\n:warning: pip-audit did not fully check runtime-floor, so an advisory only " +
-        "pip-audit reports could be missing.",
+        "yet.\n:x: pip-audit did not fully check runtime-floor, so an advisory only " +
+        "pip-audit reports could be missing. The run's log says why.",
     );
     // The MEDIUM one's package is left out while there are HIGH/CRITICAL ones.
     assert.ok(
@@ -276,64 +319,265 @@ describe("buildWeeklyMessage", () => {
     ],
     [
       "a verified secret",
-      run({ trufflehog: { result: "failure", verified: 2 } }),
+      run({ trufflehog: { result: "failure", verified: 2, locationsPost: "success" } }),
       "2 verified secrets",
     ],
+  ];
+  for (const [what, weekly, phrase] of alerts) {
+    it(`alerts on ${what}, with no part in red`, () => {
+      const { level, payload } = message(weekly);
+      assert.equal(level, "alert");
+      assert.ok(payload.text.includes(phrase), payload.text);
+      assert.equal(payload.blocks[0]?.type, "header");
+      assert.deepEqual(redFields(payload), []);
+    });
+  }
+
+  // Each part that failed, was cancelled or did not run: the phrase the alert gives it,
+  // its field, and the line that field marks :x:.
+  const failures: [string, WeeklyRun, string, (typeof FIELDS)[number], string][] = [
     [
-      "a TruffleHog scan that failed",
-      run({ trufflehog: { result: "failure", verified: 0 } }),
-      "a TruffleHog scan that did not complete",
+      "an audit job that ended before uploading its reports",
+      run({
+        audit: audit({
+          result: "cancelled",
+          download: "failure",
+          summarise: "skipped",
+          report: { state: "missing" },
+        }),
+      }),
+      "a dependency audit that left no report",
+      "Dependency audit",
+      ":x: No report: the audit job ended cancelled and left no reports. The run's log says " +
+        "why. A quiet run is not evidence of a clean tree.",
     ],
     [
-      "a TruffleHog scan that was cancelled",
-      run({ trufflehog: { result: "cancelled", verified: null } }),
-      "a TruffleHog scan that did not complete",
+      "audit reports that could not be downloaded",
+      run({
+        audit: audit({ download: "failure", summarise: "skipped", report: { state: "missing" } }),
+      }),
+      "a dependency audit that left no report",
+      "Dependency audit",
+      ":x: No report: the audit's reports could not be downloaded. The run's log says why. A " +
+        "quiet run is not evidence of a clean tree.",
     ],
     [
-      "a gitleaks scan that did not count",
-      run({ gitleaks: { result: "failure", findings: null } }),
-      "a gitleaks scan that did not complete",
+      "audit reports format_audit.py could not summarise",
+      run({ audit: audit({ summarise: "failure", report: { state: "missing" } }) }),
+      "a dependency audit that left no report",
+      "Dependency audit",
+      ":x: No report: format_audit.py did not summarise the audit's reports (step failure). " +
+        "The run's log says why. A quiet run is not evidence of a clean tree.",
     ],
     [
-      "a gitleaks upload that failed",
-      run({ gitleaks: { result: "failure", findings: 0 } }),
-      "a gitleaks upload to code scanning that did not finish",
-    ],
-    [
-      "a release/3.x scan that did not start",
-      run({ release3x: "failure" }),
-      "a release/3.x scan that did not start",
-    ],
-    [
-      "a release/3.x scan that was cancelled",
-      run({ release3x: "cancelled" }),
-      "a release/3.x scan that did not start",
-    ],
-    ["no audit report", run({}, { state: "missing" }), "no dependency audit report"],
-    [
-      "an audit summary that could not be read",
+      "an audit summary that is not JSON",
       run({}, { state: "unreadable", reason: "it is not JSON" }),
       "a dependency audit summary that could not be read",
+      "Dependency audit",
+      ":x: Its summary could not be read: it is not JSON",
     ],
     [
       "a scanner report that could not be read",
       withSummary({ errors: ["trivy:runtime-floor: /tmp/audit/x.json is empty"] }, "failure"),
       "1 scanner report that could not be read",
+      "Dependency audit",
+      ":x: 1 scanner report could not be read, so the trees were not fully scanned.",
+    ],
+    [
+      "a tree pip-audit did not check",
+      withSummary({ pipAuditIncomplete: ["dev-ceiling"] }),
+      "pip-audit did not fully check 1 tree",
+      "Dependency audit",
+      ":x: pip-audit did not fully check dev-ceiling, so an advisory only pip-audit reports " +
+        "could be missing. The run's log says why.",
+    ],
+    [
+      "a problem with the exception list, which fails the audit job",
+      withSummary({ exceptionProblems: ["The exception for X matched no finding."] }, "failure"),
+      "1 problem with the exception list, which fails the audit",
+      "Dependency audit",
+      ":x: No advisory blocks, but the audit fails until the exception list is fixed.",
     ],
     [
       "an audit job that failed with a clean report",
       withSummary({}, "failure"),
       "a dependency audit job that ended failure",
+      "Dependency audit",
+      ":x: The job ended failure, and its report says nothing that fails it; the run's log " +
+        "says why.",
+    ],
+    [
+      "a TruffleHog scan that did not complete",
+      run({ trufflehog: { result: "failure", verified: 0, locationsPost: "skipped" } }),
+      "a TruffleHog scan that did not complete",
+      "TruffleHog (verified secrets)",
+      ":x: Did not complete, so the history was not fully scanned. The run's log says why.",
+    ],
+    [
+      "a TruffleHog scan that was cancelled",
+      run({ trufflehog: { result: "cancelled", verified: null, locationsPost: null } }),
+      "a TruffleHog scan that did not complete",
+      "TruffleHog (verified secrets)",
+      ":x: Cancelled, so the history was not fully scanned. The run's log says why.",
+    ],
+    [
+      "a TruffleHog job that did not run",
+      run({ trufflehog: { result: "skipped", verified: null, locationsPost: null } }),
+      "a TruffleHog scan that did not complete",
+      "TruffleHog (verified secrets)",
+      ":x: Did not run, so the history was not scanned. The run's log says why.",
+    ],
+    [
+      "a TruffleHog job that passed without a count",
+      run({ trufflehog: { result: "success", verified: null, locationsPost: "skipped" } }),
+      "a TruffleHog scan that did not complete",
+      "TruffleHog (verified secrets)",
+      ":x: The job passed but gave no count, so its result is unknown. The run's log says why.",
+    ],
+    [
+      "a verified secret whose locations were not posted",
+      run({ trufflehog: { result: "failure", verified: 1, locationsPost: "failure" } }),
+      "1 verified secret",
+      "TruffleHog (verified secrets)",
+      ":x: The post of where each one is ended failure; run `LOCATIONS_FILE=/dev/stdout " +
+        ".github/scripts/trufflehog-verified.sh` in a clone to see it.",
+    ],
+    [
+      "a gitleaks scan that did not count",
+      run({ gitleaks: { result: "failure", findings: null } }),
+      "a gitleaks scan that did not complete",
+      "gitleaks (whole history)",
+      ":x: Did not complete, so the history was not fully scanned. The run's log says why.",
+    ],
+    [
+      "a gitleaks job that was cancelled",
+      run({ gitleaks: { result: "cancelled", findings: null } }),
+      "a gitleaks scan that did not complete",
+      "gitleaks (whole history)",
+      ":x: Cancelled, so the history was not fully scanned. The run's log says why.",
+    ],
+    [
+      "a gitleaks upload that failed",
+      run({ gitleaks: { result: "failure", findings: 0 } }),
+      "a gitleaks upload to code scanning that did not finish",
+      "gitleaks (whole history)",
+      ":x: No finding in the history, but the upload to code scanning did not finish (job " +
+        "failure), so its alerts are not up to date.",
+    ],
+    [
+      "a Dependabot queue that was not counted",
+      run({ dependabot: { open: null, oldestDays: null } }),
+      "a Dependabot queue that was not counted",
+      "Dependabot queue",
+      ":x: Not counted: dependabot-queue.sh failed. The run's log says why.",
+    ],
+    [
+      "a release/3.x scan that did not start",
+      run({ release3x: "failure" }),
+      "a release/3.x scan that did not start",
+      "release/3.x scan",
+      ":x: Not started, so release/3.x was not scanned. The run's log says why.",
+    ],
+    [
+      "a release/3.x scan that was cancelled",
+      run({ release3x: "cancelled" }),
+      "a release/3.x scan that did not start",
+      "release/3.x scan",
+      ":x: Cancelled, so release/3.x was not scanned.",
     ],
   ];
-  for (const [what, weekly, phrase] of alerts) {
-    it(`alerts on ${what}`, () => {
+  for (const [what, weekly, phrase, title, line] of failures) {
+    it(`alerts on ${what}, marking that part alone in red`, () => {
       const { level, payload } = message(weekly);
       assert.equal(level, "alert");
-      assert.ok(payload.text.includes(phrase), payload.text);
       assert.equal(payload.blocks[0]?.type, "header");
+      assert.ok(payload.text.includes(phrase), payload.text);
+      assert.deepEqual(redFields(payload), [title]);
+      assert.ok(field(payload, title).split("\n").includes(line), field(payload, title));
+      // The parts that ran are shown as they are.
+      const [other, clean] =
+        title === "gitleaks (whole history)"
+          ? [
+              "TruffleHog (verified secrets)",
+              ":white_check_mark: No verified secret in the history.",
+            ]
+          : ["gitleaks (whole history)", ":white_check_mark: No finding in the history."];
+      assert.equal(field(payload, other), clean);
     });
   }
+
+  it("alerts when only the Dependabot count failed, though nothing else was found", () => {
+    const { level } = message(run({ dependabot: { open: null, oldestDays: null } }));
+    assert.equal(level, "alert");
+  });
+
+  it("marks every part that failed in one alert", () => {
+    const { payload } = message(
+      run({
+        gitleaks: { result: "failure", findings: null },
+        dependabot: { open: null, oldestDays: null },
+        release3x: "failure",
+      }),
+    );
+    assert.deepEqual(redFields(payload), [
+      "gitleaks (whole history)",
+      "Dependabot queue",
+      "release/3.x scan",
+    ]);
+    assert.equal(
+      field(payload, "TruffleHog (verified secrets)"),
+      ":white_check_mark: No verified secret in the history.",
+    );
+    assert.equal(
+      blockTexts(payload)[0],
+      ":rotating_light: Security alert: permitio/permit-python (main)",
+    );
+  });
+
+  it("says the run failed, with its link, when no scan produced a result", () => {
+    const { level, payload } = message(NOTHING_SCANNED);
+    assert.equal(level, "alert");
+    const runUrl = "https://github.com/permitio/permit-python/actions/runs/42";
+    assert.deepEqual(blockTexts(payload).slice(0, 2), [
+      ":rotating_light: Security alert: the weekly security scan of permitio/permit-python " +
+        "(main) failed",
+      `*<${runUrl}|The run> failed: no scan produced a result*, so nothing is known about the ` +
+        "dependencies or the history this week: a dependency audit that left no report; a " +
+        "TruffleHog scan that did not complete; a gitleaks scan that did not complete; a " +
+        "Dependabot queue that was not counted.",
+    ]);
+    assert.ok(
+      payload.text.startsWith(
+        ":rotating_light: Security alert: the weekly security scan of permitio/permit-python " +
+          "(main) failed: ",
+      ),
+      payload.text,
+    );
+    assert.deepEqual(redFields(payload), [
+      "Dependency audit",
+      "TruffleHog (verified secrets)",
+      "gitleaks (whole history)",
+      "Dependabot queue",
+    ]);
+    assert.ok(blockTexts(payload).at(-1)?.includes(`<${runUrl}|View the run>`));
+  });
+
+  it("does not say the run failed while one scan produced a result", () => {
+    for (const weekly of [
+      { ...NOTHING_SCANNED, gitleaks: { result: "success", findings: 0 } } as const,
+      {
+        ...NOTHING_SCANNED,
+        trufflehog: { result: "success", verified: 0, locationsPost: null },
+      } as const,
+      { ...NOTHING_SCANNED, audit: audit() },
+    ]) {
+      const { payload } = message(weekly);
+      assert.equal(
+        blockTexts(payload)[0],
+        ":rotating_light: Security alert: permitio/permit-python (main)",
+      );
+    }
+  });
 
   const notices: [string, WeeklyRun, string][] = [
     [
@@ -345,11 +589,6 @@ describe("buildWeeklyMessage", () => {
       "gitleaks findings to review",
       run({ gitleaks: { result: "success", findings: 3 } }),
       "3 gitleaks findings to review",
-    ],
-    [
-      "a problem with the exception list, which fails the audit job",
-      withSummary({ exceptionProblems: ["The exception for X matched no finding."] }, "failure"),
-      "1 problem with the exception list",
     ],
     [
       "an accepted advisory",
@@ -369,30 +608,19 @@ describe("buildWeeklyMessage", () => {
       }),
       "1 advisory the exception list accepts",
     ],
-    [
-      "a tree pip-audit did not check",
-      withSummary({ pipAuditIncomplete: ["dev-ceiling"] }),
-      "trees pip-audit did not fully check",
-    ],
   ];
   for (const [what, weekly, phrase] of notices) {
     it(`gives ${what} a notice`, () => {
       const { level, payload } = message(weekly);
       assert.equal(level, "notice");
       assert.ok(payload.text.includes(phrase), payload.text);
+      assert.deepEqual(redFields(payload), []);
     });
   }
 
   it("does not blame the audit job for a failure its report explains", () => {
     const { payload } = message(withSummary({ findings: [HIGH_FINDING] }, "failure"));
     assert.ok(!payload.text.includes("ended failure"), payload.text);
-  });
-
-  it("says what the job left when there is no audit report", () => {
-    const { payload } = message(
-      run({ audit: { result: "cancelled", report: { state: "missing" } } }),
-    );
-    assert.ok(field(payload, "Dependency audit").startsWith(":warning: No report (job cancelled)"));
   });
 
   it("lists the scanner reports that could not be read", () => {
@@ -474,16 +702,6 @@ describe("buildWeeklyMessage", () => {
       field(payload, "Dependabot queue"),
       ":warning: 1 open pull request, the oldest 8 days old.",
     );
-    const { payload: uncounted } = message(
-      run({
-        gitleaks: { result: "success", findings: 1 },
-        dependabot: { open: null, oldestDays: null },
-      }),
-    );
-    assert.equal(
-      field(uncounted, "Dependabot queue"),
-      ":grey_question: Not counted: the run's log says why.",
-    );
   });
 });
 
@@ -507,18 +725,39 @@ describe("buildVerifiedSecretsPayload", () => {
 describe("main", () => {
   const WEEKLY_ENV = {
     ...RUNNER_ENV,
+    GITHUB_EVENT_NAME: "schedule",
     SLACK_NOTICE: "weekly",
     SECURITY_SLACK_WEBHOOK_URL: WEBHOOK,
     AUDIT_SUMMARY: ALERT_SUMMARY,
+    AUDIT_DOWNLOAD: "success",
+    AUDIT_SUMMARISE: "success",
     AUDIT_RESULT: "failure",
     GITLEAKS_RESULT: "success",
     GITLEAKS_FINDINGS: "0",
     TRUFFLEHOG_RESULT: "success",
     TRUFFLEHOG_VERIFIED: "0",
+    TRUFFLEHOG_LOCATIONS_POST: "skipped",
     RELEASE_3X_RESULT: "success",
     DEPENDABOT_OPEN: "1",
     DEPENDABOT_OLDEST_DAYS: "2",
   };
+
+  async function cleanSummary(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "security-slack-"));
+    const clean = join(dir, "audit-summary.json");
+    await writeFile(
+      clean,
+      JSON.stringify({
+        findings: [],
+        packages: [],
+        errors: [],
+        pip_audit_incomplete: [],
+        accepted: [],
+        exception_problems: [],
+      }),
+    );
+    return clean;
+  }
 
   it("posts the weekly alert to SECURITY_SLACK_WEBHOOK_URL", async () => {
     const { io, recorded } = recordingIo({ ...WEEKLY_ENV, SLACK_WEBHOOK_URL: "https://x" });
@@ -539,23 +778,10 @@ describe("main", () => {
     assert.deepEqual(recorded.lines, ["Posted the weekly security notice to Slack."]);
   });
 
-  it("posts nothing when the run found nothing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "security-slack-"));
-    const clean = join(dir, "audit-summary.json");
-    await writeFile(
-      clean,
-      JSON.stringify({
-        findings: [],
-        packages: [],
-        errors: [],
-        pip_audit_incomplete: [],
-        accepted: [],
-        exception_problems: [],
-      }),
-    );
+  it("posts nothing when every part ran and found nothing", async () => {
     const { io, recorded } = recordingIo({
       ...WEEKLY_ENV,
-      AUDIT_SUMMARY: clean,
+      AUDIT_SUMMARY: await cleanSummary(),
       AUDIT_RESULT: "success",
     });
     assert.equal(await main(io), 0);
@@ -563,13 +789,108 @@ describe("main", () => {
     assert.deepEqual(recorded.lines, ["The weekly scan found nothing, so nothing is posted."]);
   });
 
-  it("warns and passes without a webhook", async () => {
+  // The workflow's failures as the notify job's environment gives them, each from a run
+  // that would otherwise post nothing: the post still runs, and alerts.
+  const failedEnv: [string, Record<string, string>, string][] = [
+    [
+      "the audit job failed and left no reports",
+      {
+        AUDIT_RESULT: "failure",
+        AUDIT_DOWNLOAD: "failure",
+        AUDIT_SUMMARISE: "skipped",
+        AUDIT_SUMMARY: join(TESTDATA, "absent.json"),
+      },
+      "a dependency audit that left no report",
+    ],
+    [
+      "the summary is not JSON",
+      { AUDIT_SUMMARY: join(TESTDATA, "..", "..", "security-slack.ts") },
+      "a dependency audit summary that could not be read",
+    ],
+    [
+      "gitleaks was cancelled before it counted",
+      { GITLEAKS_RESULT: "cancelled", GITLEAKS_FINDINGS: "" },
+      "a gitleaks scan that did not complete",
+    ],
+    [
+      "TruffleHog did not complete",
+      { TRUFFLEHOG_RESULT: "failure", TRUFFLEHOG_VERIFIED: "" },
+      "a TruffleHog scan that did not complete",
+    ],
+    [
+      "the Dependabot count failed",
+      { DEPENDABOT_OPEN: "", DEPENDABOT_OLDEST_DAYS: "" },
+      "a Dependabot queue that was not counted",
+    ],
+    [
+      "the release/3.x dispatch failed",
+      { RELEASE_3X_RESULT: "failure" },
+      "a release/3.x scan that did not start",
+    ],
+  ];
+  for (const [what, changes, phrase] of failedEnv) {
+    it(`posts an alert when ${what}`, async () => {
+      const { io, recorded } = recordingIo({
+        ...WEEKLY_ENV,
+        AUDIT_SUMMARY: await cleanSummary(),
+        AUDIT_RESULT: "success",
+        ...changes,
+      });
+      assert.equal(await main(io), 0);
+      const [payload] = posted(recorded);
+      assert.ok(payload?.text.includes(phrase), payload?.text);
+      assert.equal(payload?.blocks[0]?.type, "header");
+    });
+  }
+
+  it("posts that the run failed when every job failed or was cancelled", async () => {
+    const { io, recorded } = recordingIo({
+      ...WEEKLY_ENV,
+      AUDIT_SUMMARY: join(TESTDATA, "absent.json"),
+      AUDIT_RESULT: "cancelled",
+      AUDIT_DOWNLOAD: "failure",
+      AUDIT_SUMMARISE: "skipped",
+      GITLEAKS_RESULT: "cancelled",
+      GITLEAKS_FINDINGS: "",
+      TRUFFLEHOG_RESULT: "cancelled",
+      TRUFFLEHOG_VERIFIED: "",
+      TRUFFLEHOG_LOCATIONS_POST: "",
+      RELEASE_3X_RESULT: "cancelled",
+      DEPENDABOT_OPEN: "",
+      DEPENDABOT_OLDEST_DAYS: "",
+    });
+    assert.equal(await main(io), 0);
+    const [payload] = posted(recorded);
+    assert.ok(
+      payload?.text.startsWith(
+        ":rotating_light: Security alert: the weekly security scan of permitio/permit-python " +
+          "(main) failed: ",
+      ),
+      payload?.text,
+    );
+  });
+
+  it("fails without a webhook on a run of the upstream repository", async () => {
     const { io, recorded } = recordingIo({ ...WEEKLY_ENV, SECURITY_SLACK_WEBHOOK_URL: "" });
+    assert.equal(await main(io), 1);
+    assert.equal(recorded.calls.length, 0);
+    assert.match(
+      recorded.lines[0] ?? "",
+      /^::error title=Slack not configured::SECURITY_SLACK_WEBHOOK_URL is not set/,
+    );
+  });
+
+  it("skips the post with a notice without a webhook on a fork", async () => {
+    const { io, recorded } = recordingIo({
+      ...WEEKLY_ENV,
+      GITHUB_REPOSITORY: "someone/permit-python",
+      SECURITY_SLACK_WEBHOOK_URL: "",
+    });
     assert.equal(await main(io), 0);
     assert.equal(recorded.calls.length, 0);
     assert.match(
       recorded.lines[0] ?? "",
-      /^::warning title=Slack not configured::SECURITY_SLACK_WEBHOOK_URL is not set/,
+      /^::notice title=Slack not configured::SECURITY_SLACK_WEBHOOK_URL is not set/,
     );
   });
 
@@ -578,10 +899,20 @@ describe("main", () => {
     assert.equal(await main(io), 1);
   });
 
+  it("fails when Slack cannot be reached", async () => {
+    const { io, recorded } = recordingIo(WEEKLY_ENV, [new TypeError("fetch failed")]);
+    assert.equal(await main(io), 1);
+    assert.equal(recorded.calls.length, 3);
+    assert.match(recorded.lines[0] ?? "", /^::error title=Slack post failed::/);
+  });
+
   for (const [name, value] of [
     ["SLACK_NOTICE", "daily"],
     ["AUDIT_RESULT", "neutral"],
+    ["AUDIT_DOWNLOAD", ""],
+    ["AUDIT_SUMMARISE", "done"],
     ["GITLEAKS_FINDINGS", "three"],
+    ["TRUFFLEHOG_LOCATIONS_POST", "maybe"],
     ["RELEASE_3X_RESULT", ""],
     ["AUDIT_SUMMARY", ""],
   ] as const) {
@@ -598,12 +929,27 @@ describe("main", () => {
     await writeFile(locations, "• Github: a.py, line 1, commit 0123456789ab\n");
     const { io, recorded } = recordingIo({
       ...RUNNER_ENV,
+      GITHUB_EVENT_NAME: "schedule",
       SLACK_NOTICE: "verified-secrets",
       LOCATIONS_FILE: locations,
       SECURITY_SLACK_WEBHOOK_URL: WEBHOOK,
     });
     assert.equal(await main(io), 0);
     assert.ok(posted(recorded)[0]?.text.includes("TruffleHog verified 1 secret that still works"));
+  });
+
+  it("fails to post where the verified secrets are without a webhook upstream", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "security-slack-"));
+    const locations = join(dir, "locations.txt");
+    await writeFile(locations, "• Github: a.py, line 1, commit 0123456789ab\n");
+    const { io, recorded } = recordingIo({
+      ...RUNNER_ENV,
+      GITHUB_EVENT_NAME: "schedule",
+      SLACK_NOTICE: "verified-secrets",
+      LOCATIONS_FILE: locations,
+    });
+    assert.equal(await main(io), 1);
+    assert.equal(recorded.calls.length, 0);
   });
 
   it("posts nothing when the scan wrote no location", async () => {

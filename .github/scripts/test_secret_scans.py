@@ -832,10 +832,12 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
     }
     scan = steps_named(security_workflow, "trufflehog", "Scan the history for verified secrets")
     assert scan["run"] == ".github/scripts/trufflehog-verified.sh"
-    assert security_workflow["jobs"]["trufflehog"]["outputs"] == {
-        "verified": f"${{{{ steps.{scan['id']}.outputs.verified }}}}"
-    }
     post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
+    assert security_workflow["jobs"]["trufflehog"]["outputs"] == {
+        "verified": f"${{{{ steps.{scan['id']}.outputs.verified }}}}",
+        # The weekly message says when where the secrets are was not posted.
+        "locations_post": f"${{{{ steps.{post['id']}.outcome }}}}",
+    }
     assert scan["env"]["LOCATIONS_FILE"] == post["env"]["LOCATIONS_FILE"]
     assert post["if"] == "${{ failure() }}"
     assert security_workflow["jobs"]["notify"]["needs"] == [
@@ -951,6 +953,22 @@ def test_the_history_scan_does_not_run_without_the_config(
 # --- the weekly Slack message ----------------------------------------------------------
 
 
+def test_the_weekly_message_runs_whatever_happened_to_the_jobs_it_needs(
+    security_workflow: dict[str, Any],
+) -> None:
+    # !cancelled() would skip it when the run is cancelled, and the default success()
+    # whenever a scan failed: both are weeks with no scan, which must not be silent.
+    job = security_workflow["jobs"]["notify"]
+    assert job["if"] == (
+        "${{ always() && (github.event_name == 'schedule' || "
+        "github.event_name == 'workflow_dispatch') }}"
+    )
+    assert "continue-on-error" not in job
+    # No job needs it, so it cannot hold up or fail a scan.
+    for name, other in security_workflow["jobs"].items():
+        assert "notify" not in other.get("needs", []), name
+
+
 def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
     security_workflow: dict[str, Any],
 ) -> None:
@@ -965,7 +983,12 @@ def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
         "Summarise the audit",
         "Count the Dependabot queue",
         POST_RESULTS,
+        "Post that the run failed",
     ]
+    # The steps that can fail without stopping the post: each failure reaches the message
+    # through its outcome or its missing output, and the post still runs.
+    python = steps_named(security_workflow, "notify", "Set up Python")
+    assert python["continue-on-error"] is True
     download = steps_named(security_workflow, "notify", "Download audit artifacts")
     summarise = steps_named(security_workflow, "notify", "Summarise the audit")
     assert download["continue-on-error"] is True
@@ -975,18 +998,28 @@ def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
     assert queue["continue-on-error"] is True
     assert queue["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert queue["run"] == ".github/scripts/dependabot-queue.sh"
+    # The checkout and Node are what the post needs: when either fails it does not run,
+    # and the last step posts that the run failed (test_ci_checks.py runs that step).
+    for name in ("Checkout", "Set up Node"):
+        assert (
+            not {"if", "continue-on-error"} & steps_named(security_workflow, "notify", name).keys()
+        )
     post = steps_named(security_workflow, "notify", POST_RESULTS)
     # A post Slack refuses fails the job.
     assert not {"if", "continue-on-error"} & post.keys()
+    assert post["id"] == "post"
     assert post["run"] == SECURITY_SLACK
     assert post["env"] == {
         "SLACK_NOTICE": "weekly",
         "AUDIT_SUMMARY": "${{ runner.temp }}/audit-summary.json",
+        "AUDIT_DOWNLOAD": f"${{{{ steps.{download['id']}.outcome }}}}",
+        "AUDIT_SUMMARISE": f"${{{{ steps.{summarise['id']}.outcome }}}}",
         "AUDIT_RESULT": "${{ needs.audit.result }}",
         "GITLEAKS_RESULT": "${{ needs.gitleaks.result }}",
         "GITLEAKS_FINDINGS": "${{ needs.gitleaks.outputs.findings }}",
         "TRUFFLEHOG_RESULT": "${{ needs.trufflehog.result }}",
         "TRUFFLEHOG_VERIFIED": "${{ needs.trufflehog.outputs.verified }}",
+        "TRUFFLEHOG_LOCATIONS_POST": "${{ needs.trufflehog.outputs.locations_post }}",
         "RELEASE_3X_RESULT": "${{ needs.release-3x.result }}",
         "DEPENDABOT_OPEN": f"${{{{ steps.{queue['id']}.outputs.open }}}}",
         "DEPENDABOT_OLDEST_DAYS": f"${{{{ steps.{queue['id']}.outputs.oldest_days }}}}",
