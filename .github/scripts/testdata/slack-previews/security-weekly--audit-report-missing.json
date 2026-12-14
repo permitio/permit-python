@@ -2,9 +2,9 @@
   "message": "security-weekly",
   "case": "audit-report-missing",
   "channel": "security",
-  "when": "The dependency audit job wrote no report.",
+  "when": "The dependency audit job failed and left no reports to download.",
   "payload": {
-    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): no dependency audit report.",
+    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): a dependency audit that left no report.",
     "blocks": [
       {
         "type": "header",
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*Weekly security scan*: no dependency audit report."
+          "text": "*Weekly security scan*: a dependency audit that left no report."
         }
       },
       {
@@ -26,7 +26,7 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:warning: No report (job failure): the audit did not complete, or its reports could not be downloaded or summarised; the run's log says which. A quiet run is not evidence of a clean tree."
+            "text": "*Dependency audit*\n:x: No report: the audit job ended failure and left no reports. The run's log says why. A quiet run is not evidence of a clean tree."
           },
           {
             "type": "mrkdwn",

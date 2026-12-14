@@ -4,7 +4,7 @@
   "channel": "security",
   "when": "The weekly scan finds a HIGH or CRITICAL advisory, here one with a fix and one without.",
   "payload": {
-    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): 2 HIGH/CRITICAL advisories; trees pip-audit did not fully check.",
+    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): 2 HIGH/CRITICAL advisories; pip-audit did not fully check 1 tree.",
     "blocks": [
       {
         "type": "header",
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*Weekly security scan*: 2 HIGH/CRITICAL advisories; trees pip-audit did not fully check."
+          "text": "*Weekly security scan*: 2 HIGH/CRITICAL advisories; pip-audit did not fully check 1 tree."
         }
       },
       {
@@ -26,7 +26,7 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:rotating_light: *2 HIGH/CRITICAL* of 3 advisories: 1 fixable, 1 with no fix available yet.\n:warning: pip-audit did not fully check runtime-floor, so an advisory only pip-audit reports could be missing."
+            "text": "*Dependency audit*\n:rotating_light: *2 HIGH/CRITICAL* of 3 advisories: 1 fixable, 1 with no fix available yet.\n:x: pip-audit did not fully check runtime-floor, so an advisory only pip-audit reports could be missing. The run's log says why."
           },
           {
             "type": "mrkdwn",

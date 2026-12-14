@@ -4,7 +4,7 @@
   "channel": "security",
   "when": "A test of the limits, not a real run: 65 advisories and long lists of everything, long names, special characters and a long branch name.",
   "payload": {
-    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (feature/a-very-long-branch-name-a-very-long-branch-name-a-very-long-branch-name-a-very-long-branch-n…): 39 HIGH/CRITICAL advisories; 15 scanner reports that could not be read; 3 verified secrets; a gitleaks upload to code scanning that did not finish; a release/3.x scan that did not start; 12 problems with the exception list; 12 advisories the exception list accepts; trees pip-audit did not fully check; 120 gitleaks findings to review.",
+    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (feature/a-very-long-branch-name-a-very-long-branch-name-a-very-long-branch-name-a-very-long-branch-n…): 39 HIGH/CRITICAL advisories; 15 scanner reports that could not be read; pip-audit did not fully check 8 trees; 12 problems with the exception list, which fail the audit; 3 verified secrets; a gitleaks upload to code scanning that did not finish; a release/3.x scan that did not start; 12 advisories the exception list accepts; 120 gitleaks findings to review.",
     "blocks": [
       {
         "type": "header",
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*Weekly security scan*: 39 HIGH/CRITICAL advisories; 15 scanner reports that could not be read; 3 verified secrets; a gitleaks upload to code scanning that did not finish; a release/3.x scan that did not start; 12 problems with the exception list; 12 advisories the exception list accepts; trees pip-audit did not fully check; 120 gitleaks findings to review."
+          "text": "*Weekly security scan*: 39 HIGH/CRITICAL advisories; 15 scanner reports that could not be read; pip-audit did not fully check 8 trees; 12 problems with the exception list, which fail the audit; 3 verified secrets; a gitleaks upload to code scanning that did not finish; a release/3.x scan that did not start; 12 advisories the exception list accepts; 120 gitleaks findings to review."
         }
       },
       {
@@ -26,15 +26,15 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:rotating_light: *39 HIGH/CRITICAL* of 65 advisories: 29 fixable, 10 with no fix available yet.\n:warning: 15 scanner reports could not be read, so the trees were not fully scanned.\n:warning: pip-audit did not fully check tree-0-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-1-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-2-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-3-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-4-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-5-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-6-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-7-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, so an advisory only pip-audit reports could be missing."
+            "text": "*Dependency audit*\n:rotating_light: *39 HIGH/CRITICAL* of 65 advisories: 29 fixable, 10 with no fix available yet.\n:x: 15 scanner reports could not be read, so the trees were not fully scanned.\n:x: pip-audit did not fully check tree-0-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-1-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-2-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-3-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-4-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-5-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-6-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, tree-7-&lt;!channel&gt; @​here &amp; ∗bold∗ ＿it＿ ～s～ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl next line 🚀, so an advisory only pip-audit reports could be missing. The run's log says why."
           },
           {
             "type": "mrkdwn",
-            "text": "*TruffleHog (verified secrets)*\n:rotating_light: 3 secrets in the history still work. Where each one is was posted before this message; the run's log says if that post failed. Revoke each one where it was issued."
+            "text": "*TruffleHog (verified secrets)*\n:rotating_light: 3 secrets in the history still work. Revoke each one where it was issued.\n:x: The post of where each one is ended failure; run `LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to see it."
           },
           {
             "type": "mrkdwn",
-            "text": "*gitleaks (whole history)*\n:warning: 120 findings in the history, but the upload to code scanning did not finish (job failure), so its alerts are not up to date."
+            "text": "*gitleaks (whole history)*\n:x: 120 findings in the history, but the upload to code scanning did not finish (job failure), so its alerts are not up to date."
           },
           {
             "type": "mrkdwn",

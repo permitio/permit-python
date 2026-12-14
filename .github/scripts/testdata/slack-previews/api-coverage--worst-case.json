@@ -1,0 +1,58 @@
+{
+  "message": "api-coverage",
+  "case": "worst-case",
+  "channel": "rnd",
+  "when": "A test of the limits, not a real run: every part failed, with a long reason with special characters and a long branch name.",
+  "payload": {
+    "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the offline tests failed; the live spec was not fetched (HTTP 503); the report did not run; the report was not uploaded.",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: API coverage check did not complete: permitio/permit-python",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*API coverage against the live spec*: the offline tests failed; the live spec was not fetched (HTTP 503); the report did not run; the report was not uploaded."
+        }
+      },
+      {
+        "type": "section",
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*Offline tests*\n:x: Failed, so the request record is incomplete. The run's log says which tests."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Live control-plane spec*\n:x: Not fetched: the server answered HTTP 503."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Coverage report*\n:x: Did not run: `&lt;!channel&gt; @​here &amp; *bold* _it_ ~s~ ’code’ |pipe| &lt;https://evil.example|click&gt; rtl`. There is no result, which is not a clean one."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Report artifact*\n:x: `api-coverage-live` was not uploaded. The run's log says why."
+          }
+        ]
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `feature/a-very-long-branch-name-a-very-long-branch-name-a-very-long-branch-name-a-very-long-branch-n…` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "message": "schema-drift",
+  "case": "failed-after-pass",
+  "channel": "rnd",
+  "when": "The comparison passed, but the drift job failed after it.",
+  "payload": {
+    "text": ":rotating_light: API schema drift check did not complete in permitio/permit-python: the drift job ended failure after the comparison passed.",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: API schema drift check did not complete: permitio/permit-python",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": ":white_check_mark: permit/api/models.py matches the API schema apart from allowlisted differences.\n:x: *The drift job then ended failure*, so the run is not clean. The run's log says why."
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "The SDK maintainers own this run and fix it before the next scheduled run: <https://github.com/permitio/permit-python/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails|When the schema drift job fails>."
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

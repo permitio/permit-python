@@ -30,7 +30,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*TruffleHog (verified secrets)*\n:warning: Did not complete: the history was not scanned. The run's log says why."
+            "text": "*TruffleHog (verified secrets)*\n:x: Did not complete, so the history was not fully scanned. The run's log says why."
           },
           {
             "type": "mrkdwn",

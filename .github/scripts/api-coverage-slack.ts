@@ -95,7 +95,7 @@ interface Part {
 function notRun(outcome: Outcome): string {
   return outcome === "cancelled"
     ? "Cancelled."
-    : "Did not run: a step before it failed. The run's log says which.";
+    : "Did not run: the job stopped before this step. The run's log says why.";
 }
 
 function testsPart(tests: Outcome): Part {

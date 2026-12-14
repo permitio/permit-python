@@ -1,0 +1,29 @@
+{
+  "message": "schema-drift",
+  "case": "manual-pass",
+  "channel": "rnd",
+  "when": "A manual run's comparison ran and passed.",
+  "payload": {
+    "text": ":white_check_mark: API schema drift check passed in permitio/permit-python.",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": ":white_check_mark: *API schema drift check passed: permitio/permit-python*. permit/api/models.py matches the API schema apart from allowlisted differences; 1 new informational."
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

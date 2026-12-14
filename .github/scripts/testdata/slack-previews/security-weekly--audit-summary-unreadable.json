@@ -26,7 +26,7 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:warning: Its summary could not be read: it is not JSON"
+            "text": "*Dependency audit*\n:x: Its summary could not be read: it is not JSON"
           },
           {
             "type": "mrkdwn",

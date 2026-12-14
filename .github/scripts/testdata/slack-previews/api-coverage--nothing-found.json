@@ -1,0 +1,7 @@
+{
+  "message": "api-coverage",
+  "case": "nothing-found",
+  "channel": "rnd",
+  "when": "Every part of a scheduled run worked and the report passed, so nothing is posted.",
+  "payload": null
+}

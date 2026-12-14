@@ -1,0 +1,62 @@
+{
+  "message": "api-coverage",
+  "case": "job-failed-outside-parts",
+  "channel": "rnd",
+  "when": "Every part worked, but the coverage job still failed.",
+  "payload": {
+    "text": ":rotating_light: API coverage check did not complete in permitio/permit-python: the coverage job ended failure.",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: API coverage check did not complete: permitio/permit-python",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "*API coverage against the live spec*: the coverage job ended failure."
+        }
+      },
+      {
+        "type": "section",
+        "fields": [
+          {
+            "type": "mrkdwn",
+            "text": "*Offline tests*\n:white_check_mark: Passed, and their requests were recorded."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Live control-plane spec*\n:white_check_mark: Fetched."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Coverage report*\n:white_check_mark: Every GA operation in the live control-plane spec is covered or allowlisted."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Report artifact*\n:white_check_mark: Uploaded as `api-coverage-live`, with the live snapshot under `live/`."
+          },
+          {
+            "type": "mrkdwn",
+            "text": "*Coverage job*\n:x: Ended failure after every part above worked. The run's log says why."
+          }
+        ]
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "message": "api-coverage",
+  "case": "manual-pass",
+  "channel": "rnd",
+  "when": "Every part of a manual run worked and the report passed.",
+  "payload": {
+    "text": ":white_check_mark: API coverage against the live spec passed in permitio/permit-python.",
+    "blocks": [
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": ":white_check_mark: *API coverage against the live spec passed: permitio/permit-python*. Every GA operation in the live control-plane spec is covered or allowlisted."
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

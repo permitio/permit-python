@@ -231,7 +231,7 @@ describe("buildCoverageMessage", () => {
       FETCH_STATUS: "",
       UPLOAD_OUTCOME: "",
     });
-    const notRun = "Did not run: a step before it failed. The run's log says which.";
+    const notRun = "Did not run: the job stopped before this step. The run's log says why.";
     assert.deepEqual(fields(payload), [
       `*Offline tests*\n:x: ${notRun}`,
       `*Live control-plane spec*\n:x: ${notRun}`,
@@ -249,16 +249,31 @@ describe("buildCoverageMessage", () => {
     assert.match(context.elements[0]?.text ?? "", new RegExp(`<${RUN_URL}\\|View the run>`));
   });
 
-  it("says a part was cancelled", () => {
-    const payload = alert({ COVERAGE_RESULT: "cancelled", TESTS_OUTCOME: "cancelled" });
-    assert.equal(fields(payload)[0], "*Offline tests*\n:x: Cancelled.");
+  it("says a part was cancelled, and the parts after it did not run", () => {
+    const payload = alert({
+      COVERAGE_RESULT: "cancelled",
+      COVERAGE_REPORT: "",
+      TESTS_OUTCOME: "cancelled",
+      FETCH_OUTCOME: "",
+      FETCH_STATUS: "",
+      UPLOAD_OUTCOME: "",
+    });
+    assert.deepEqual(fields(payload), [
+      "*Offline tests*\n:x: Cancelled.",
+      "*Live control-plane spec*\n:x: Did not run: the job stopped before this step. The " +
+        "run's log says why.",
+      "*Coverage report*\n:x: No result: the job ended cancelled before the report wrote one.",
+      "*Report artifact*\n:x: Did not run: the job stopped before this step. The run's log " +
+        "says why.",
+    ]);
   });
 
   it("reads an outcome the runner never gives as a step that did not run", () => {
     const payload = alert({ COVERAGE_RESULT: "failure", UPLOAD_OUTCOME: "neutral" });
     assert.equal(
       fields(payload)[3],
-      "*Report artifact*\n:x: Did not run: a step before it failed. The run's log says which.",
+      "*Report artifact*\n:x: Did not run: the job stopped before this step. The run's log " +
+        "says why.",
     );
   });
 

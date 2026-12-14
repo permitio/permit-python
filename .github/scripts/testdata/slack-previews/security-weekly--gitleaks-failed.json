@@ -34,7 +34,7 @@
           },
           {
             "type": "mrkdwn",
-            "text": "*gitleaks (whole history)*\n:x: Ended failure: the history was not scanned."
+            "text": "*gitleaks (whole history)*\n:x: Did not complete, so the history was not fully scanned. The run's log says why."
           },
           {
             "type": "mrkdwn",

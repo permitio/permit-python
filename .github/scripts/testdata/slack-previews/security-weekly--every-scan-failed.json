@@ -2,15 +2,15 @@
   "message": "security-weekly",
   "case": "every-scan-failed",
   "channel": "security",
-  "when": "Every scan of the weekly run failed, and the Dependabot queue was not counted.",
+  "when": "No scan of the weekly run produced a result, so the alert says the run failed and links it.",
   "payload": {
-    "text": ":rotating_light: Security alert: weekly security scan of permitio/permit-python (main): no dependency audit report; a TruffleHog scan that did not complete; a gitleaks scan that did not complete; a release/3.x scan that did not start.",
+    "text": ":rotating_light: Security alert: the weekly security scan of permitio/permit-python (main) failed: a dependency audit that left no report; a TruffleHog scan that did not complete; a gitleaks scan that did not complete; a Dependabot queue that was not counted; a release/3.x scan that did not start.",
     "blocks": [
       {
         "type": "header",
         "text": {
           "type": "plain_text",
-          "text": ":rotating_light: Security alert: permitio/permit-python (main)",
+          "text": ":rotating_light: Security alert: the weekly security scan of permitio/permit-python (main) failed",
           "emoji": true
         }
       },
@@ -18,7 +18,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*Weekly security scan*: no dependency audit report; a TruffleHog scan that did not complete; a gitleaks scan that did not complete; a release/3.x scan that did not start."
+          "text": "*<https://github.com/permitio/permit-python/actions/runs/42|The run> failed: no scan produced a result*, so nothing is known about the dependencies or the history this week: a dependency audit that left no report; a TruffleHog scan that did not complete; a gitleaks scan that did not complete; a Dependabot queue that was not counted; a release/3.x scan that did not start."
         }
       },
       {
@@ -26,19 +26,19 @@
         "fields": [
           {
             "type": "mrkdwn",
-            "text": "*Dependency audit*\n:warning: No report (job failure): the audit did not complete, or its reports could not be downloaded or summarised; the run's log says which. A quiet run is not evidence of a clean tree."
+            "text": "*Dependency audit*\n:x: No report: the audit job ended failure and left no reports. The run's log says why. A quiet run is not evidence of a clean tree."
           },
           {
             "type": "mrkdwn",
-            "text": "*TruffleHog (verified secrets)*\n:warning: Did not complete: the history was not scanned. The run's log says why."
+            "text": "*TruffleHog (verified secrets)*\n:x: Did not complete, so the history was not fully scanned. The run's log says why."
           },
           {
             "type": "mrkdwn",
-            "text": "*gitleaks (whole history)*\n:x: Ended failure: the history was not scanned."
+            "text": "*gitleaks (whole history)*\n:x: Did not complete, so the history was not fully scanned. The run's log says why."
           },
           {
             "type": "mrkdwn",
-            "text": "*Dependabot queue*\n:grey_question: Not counted: the run's log says why."
+            "text": "*Dependabot queue*\n:x: Not counted: dependabot-queue.sh failed. The run's log says why."
           },
           {
             "type": "mrkdwn",
