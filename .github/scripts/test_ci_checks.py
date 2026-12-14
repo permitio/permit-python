@@ -1304,12 +1304,9 @@ def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
 
 # --- the post that a run failed, when its Slack script did not post ------------------
 
-# The jobs whose last step posts that the run failed when the script's post did not run
-# or did not finish, and the secret each posts to.
-RUN_FAILED_POSTS = [
-    ("security.yml", "SECURITY_SLACK_WEBHOOK_URL"),
-    ("python-sdk-publish.yml", "SLACK_WEBHOOK_URL"),
-]
+# Every `notify` job whose post is a Slack script must have this step last; these
+# workflows' copies of it are run below.
+RUN_FAILED_WORKFLOWS = ["security.yml", "python-sdk-publish.yml"]
 RUN_FAILED = "Post that the run failed"
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/planted"
 UPSTREAM = "permitio/permit-python"
@@ -1374,40 +1371,50 @@ class RunFailedPost:
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.fixture(params=[name for name, _ in RUN_FAILED_POSTS])
+@pytest.fixture(params=RUN_FAILED_WORKFLOWS)
 def run_failed(request: pytest.FixtureRequest, tmp_path: Path) -> RunFailedPost:
     return RunFailedPost(tmp_path, request.param)
 
 
-@pytest.mark.parametrize(("workflow_file", "secret"), RUN_FAILED_POSTS)
-def test_the_run_failed_post_runs_when_the_script_did_not_post(
-    workflow_file: str, secret: str
-) -> None:
-    job, step = run_failed_step(workflow_file)
-    (post,) = [s for s in job["steps"] if s.get("id") == "post"]
-    assert SLACK_SCRIPT.search(post["run"])
-    # After the script's post failed, or did not run because a step before it failed.
-    assert step["if"] == "${{ failure() && steps.post.outcome != 'success' }}"
-    assert job["steps"][-1] is step
-    assert "continue-on-error" not in step
-    assert "continue-on-error" not in job
-    assert step["env"]["WEBHOOK"] == f"${{{{ secrets.{secret} }}}}"
-    assert step["env"]["SECRET_NAME"] == secret
-    # It uses nothing the checkout brings: no repository script, no action.
-    assert "uses" not in step
-    assert ".github/" not in step["run"]
+def slack_notify_jobs() -> dict[str, dict[str, Any]]:
+    """The `notify` job of each workflow whose post is a Slack script, by workflow file."""
+    jobs: dict[str, dict[str, Any]] = {}
+    for path in workflow_files():
+        job = read_workflow(path)["jobs"].get("notify")
+        if job and any(SLACK_SCRIPT.search(str(step.get("run", ""))) for step in job["steps"]):
+            jobs[path.name] = job
+    return jobs
 
 
-def test_the_run_failed_posts_run_the_same_bash() -> None:
-    runs = {run_failed_step(name)[1]["run"] for name, _ in RUN_FAILED_POSTS}
-    assert len(runs) == 1
+def test_every_slack_notify_job_runs_after_anything_and_says_when_it_did_not_post() -> None:
+    jobs = slack_notify_jobs()
+    assert set(RUN_FAILED_WORKFLOWS) <= jobs.keys()
+    bash = run_failed_step(RUN_FAILED_WORKFLOWS[0])[1]["run"]
+    for name, job in jobs.items():
+        # After the jobs it needs failed or were cancelled, the run cancelled included.
+        assert ALWAYS.search(str(job.get("if", ""))), name
+        assert "continue-on-error" not in job, name
+        (post,) = [step for step in job["steps"] if step.get("id") == "post"]
+        assert SLACK_SCRIPT.search(post["run"]), name
+        # Last, after the script's post failed or did not run because a step before it
+        # failed; the same bash everywhere.
+        step = job["steps"][-1]
+        assert step["name"] == RUN_FAILED, name
+        assert step["if"] == "${{ failure() && steps.post.outcome != 'success' }}", name
+        assert "continue-on-error" not in step, name
+        assert step["run"] == bash, name
+        # It uses nothing the checkout brings: no repository script, no action.
+        assert "uses" not in step, name
+        assert ".github/" not in step["run"], name
+        # The same webhook as the script's post.
+        secret = step["env"]["SECRET_NAME"]
+        assert step["env"]["WEBHOOK"] == post["env"][secret] == f"${{{{ secrets.{secret} }}}}"
 
 
 def test_the_run_failed_post_sends_the_title_detail_and_run_link(
     run_failed: RunFailedPost,
 ) -> None:
-    # Untrusted text (a tag) reaches only plain_text, which neither pings nor links.
-    detail = "Release <!here> *v9* failed."
+    detail = "The release workflow for v4.1.0 could not post its result."
     result = run_failed.run(TITLE=":x: Something failed", DETAIL=detail)
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -1423,7 +1430,7 @@ def test_the_run_failed_post_sends_the_title_detail_and_run_link(
                 "type": "header",
                 "text": {"type": "plain_text", "text": ":x: Something failed", "emoji": True},
             },
-            {"type": "section", "text": {"type": "plain_text", "text": detail, "emoji": True}},
+            {"type": "section", "text": {"type": "mrkdwn", "text": detail}},
             {
                 "type": "context",
                 "elements": [
@@ -1437,6 +1444,38 @@ def test_the_run_failed_post_sends_the_title_detail_and_run_link(
         "unfurl_links": False,
         "unfurl_media": False,
     }
+
+
+# Untrusted text in DETAIL (a tag, a branch), and what the mrkdwn section gets: on one
+# line, unable to ping, link or format itself, as escapeMrkdwn in slack.ts makes it.
+HOSTILE_DETAILS = [
+    ("<!here> & <https://evil.example|x>", "&lt;!here&gt; &amp; &lt;https://evil.example|x&gt;"),
+    (
+        "@channel @Here @everyone",
+        f"@{chr(0x200B)}channel @{chr(0x200B)}Here @{chr(0x200B)}everyone",
+    ),
+    (
+        "*bold* _it_ ~gone~ `code`",
+        (
+            f"{chr(0x2217)}bold{chr(0x2217)} {chr(0xFF3F)}it{chr(0xFF3F)} "
+            f"{chr(0xFF5E)}gone{chr(0xFF5E)} {chr(0x2019)}code{chr(0x2019)}"
+        ),
+    ),
+    ("v1\n\n*  line two\tend", f"v1 {chr(0x2217)}  line two end"),
+    (f"a{chr(0x202E)}b{chr(0x200B)}c{chr(7)}d", "abcd"),
+]
+
+
+@pytest.mark.parametrize(("detail", "inert"), HOSTILE_DETAILS)
+def test_the_run_failed_post_keeps_untrusted_text_inert(
+    run_failed: RunFailedPost, detail: str, inert: str
+) -> None:
+    result = run_failed.run(TITLE="t", DETAIL=detail)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    (call,) = run_failed.calls()
+    assert call["payload"]["blocks"][1]["text"] == {"type": "mrkdwn", "text": inert}
+    assert call["payload"]["text"] == "t"
 
 
 def test_the_run_failed_post_trims_the_webhook(run_failed: RunFailedPost) -> None:

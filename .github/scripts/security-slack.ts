@@ -580,7 +580,12 @@ function dependabotField(dependabot: WeeklyRun["dependabot"]): string {
     return ":white_check_mark: No open pull request.";
   }
   const queue = plural(open, "open pull request", "open pull requests");
-  const age = oldestDays === null ? "" : `, the oldest ${plural(oldestDays, "day", "days")} old`;
+  let age = "";
+  if (oldestDays === 0) {
+    age = ", the oldest less than a day old";
+  } else if (oldestDays !== null) {
+    age = `, the oldest ${plural(oldestDays, "day", "days")} old`;
+  }
   const overdue = oldestDays !== null && oldestDays > DEPENDABOT_OVERDUE_DAYS;
   return `${overdue ? ":warning:" : ":inbox_tray:"} ${queue}${age}.`;
 }
