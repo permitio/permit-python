@@ -1295,7 +1295,7 @@ def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
 
 # The repository secrets the workflows may read. CONTRIBUTING.md ("Repository secrets")
 # lists them with the jobs that read them; change both together.
-REPOSITORY_SECRETS = {"PROJECT_API_KEY", "SLACK_WEBHOOK_URL"}
+REPOSITORY_SECRETS = {"PROJECT_API_KEY", "SECURITY_SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_URL"}
 # Plus the token GitHub makes for each run, which nobody stores.
 READABLE_SECRETS = REPOSITORY_SECRETS | {"GITHUB_TOKEN"}
 # A string literal of an expression (a quote inside one is doubled), or the expression's end.
@@ -1385,12 +1385,15 @@ def test_workflows_read_only_the_repository_secrets() -> None:
 
 
 def plant_github(tmp_path: Path, steps: list[dict[str, Any]] | None = None) -> Path:
-    """A `.github` with one workflow that reads both listed secrets, plus `steps` (JSON is YAML)."""
+    """A `.github` with one workflow that reads every listed secret, plus `steps` (JSON is YAML)."""
     github = tmp_path / ".github"
     (github / "workflows").mkdir(parents=True)
     job = {
         "runs-on": "ubuntu-24.04",
-        "env": {"PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}"},
+        "env": {
+            "PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}",
+            "SECURITY_WEBHOOK": "${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}",
+        },
         "steps": [
             {"run": 'echo "$WEBHOOK"', "env": {"WEBHOOK": "${{ secrets.SLACK_WEBHOOK_URL }}"}},
             *(steps or []),
