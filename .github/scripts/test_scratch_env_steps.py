@@ -400,6 +400,93 @@ def test_fetch_fails_without_a_key(fetch: StepWithCurl, body: str) -> None:
     assert fetch.exported() == {}
 
 
+# --- finding the CI project from the key ---------------------------------------
+
+FIND_STEP = "Find the CI project"
+SCOPE_URL = "https://api.permit.io/v2/api-key/scope"
+ORG_UUID = "11111111-2222-3333-4444-555555555555"
+PROJECT_UUID = "0123abcd-4567-89ab-cdef-0123456789ab"
+ENV_UUID = "fedcba98-7654-3210-fedc-ba9876543210"
+SECRET_NAME = "PERMITIO_SDK_CI_PROJECT_API_KEY"  # noqa: S105 - the secret's name, not its value
+
+
+def run_find(
+    step: StepWithCurl, body: str, status: str = "200"
+) -> subprocess.CompletedProcess[str]:
+    env = {"PROJECT_API_KEY": PROJECT_API_KEY, "SECRET": SECRET_NAME}
+    return step.run_with(env, status=status, body=body)
+
+
+@pytest.fixture(params=["pytest", "e2e-unpinned-pdp"])
+def find(request: pytest.FixtureRequest, workflow: dict[str, Any], tmp_path: Path) -> StepWithCurl:
+    return StepWithCurl(find_step(workflow, request.param, FIND_STEP), tmp_path)
+
+
+@pytest.mark.parametrize(("job", "create_name"), CREATE_STEPS)
+def test_the_project_is_found_before_the_environment_is_created(
+    workflow: dict[str, Any], job: str, create_name: str
+) -> None:
+    steps = workflow["jobs"][job]["steps"]
+    found = find_step(workflow, job, FIND_STEP)
+    create = find_step(workflow, job, create_name)
+    assert steps.index(found) < steps.index(create)
+    assert found.get("if") == create.get("if")
+    assert found["env"] == {
+        "PROJECT_API_KEY": f"${{{{ secrets.{SECRET_NAME} }}}}",
+        "SECRET": SECRET_NAME,
+    }
+    assert "PROJECT_ID" not in workflow.get("env", {})
+
+
+def test_find_masks_and_exports_the_project_of_a_project_key(find: StepWithCurl) -> None:
+    scope = {"organization_id": ORG_UUID, "project_id": PROJECT_UUID, "environment_id": None}
+    result = run_find(find, json.dumps(scope))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert find.requests() == [f"GET {SCOPE_URL}"]
+    assert result.stdout.splitlines() == [
+        f"::add-mask::{PROJECT_UUID}",
+        f"::add-mask::{PROJECT_UUID.replace('-', '')}",
+    ]
+    assert find.exported() == {"PROJECT_ID": PROJECT_UUID}
+    assert_key_only_on_stdin(find)
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        {"organization_id": ORG_UUID, "project_id": PROJECT_UUID, "environment_id": ENV_UUID},
+        {"organization_id": ORG_UUID, "project_id": None, "environment_id": None},
+        {"organization_id": ORG_UUID},
+        {"organization_id": ORG_UUID, "project_id": "not-a-uuid", "environment_id": None},
+        {"organization_id": ORG_UUID, "project_id": 7, "environment_id": None},
+        [PROJECT_UUID],
+        "not json",
+    ],
+    ids=["environment", "organization", "no-project", "bad-id", "number", "list", "not-json"],
+)
+def test_find_fails_on_a_key_that_is_not_a_projects(find: StepWithCurl, scope: object) -> None:
+    body = scope if isinstance(scope, str) else json.dumps(scope)
+    result = run_find(find, body)
+
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        f"::error title=Not a project key::{SECRET_NAME} is not a project-level key."
+    ]
+    assert find.exported() == {}
+
+
+@pytest.mark.parametrize("status", ["401", "500"])
+def test_find_fails_when_the_api_gives_no_scope(find: StepWithCurl, status: str) -> None:
+    result = run_find(find, "{}", status=status)
+
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        f"::error title=CI project not found::The API gave no scope for {SECRET_NAME}."
+    ]
+    assert find.exported() == {}
+
+
 # --- the environment-copy test's environments ----------------------------------
 
 COPY_STEP = "Environment copy test (project-level key)"
@@ -438,7 +525,7 @@ def test_the_copy_cleanup_runs_after_a_cancel_in_the_copy_steps_lane(
     assert copy["if"] == f"env.RUN_E2E == 'true' && {COPY_LANE}"
     assert cleanup["if"] == f"always() && {COPY_LANE}"
     assert cleanup["env"]["COPY_ENV_PREFIX"] == "${{ env.COPY_ENV_PREFIX }}"
-    assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PROJECT_API_KEY }}"
+    assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"
     # Last in the job, so a copy in flight when the run was cancelled has the most time
     # to land before its target is deleted.
     assert workflow["jobs"]["pytest"]["steps"][-1] == cleanup

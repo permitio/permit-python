@@ -117,7 +117,7 @@ jobs:
       # The secrets context is not available in a job-level `if:`, so the
       # webhook is read into the environment here and the steps below gate on
       # whether it is actually set.
-      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
     steps:
       # A fork, or any repository without SLACK_WEBHOOK_URL, gets a warning
       # here instead of a failed job.
@@ -176,7 +176,7 @@ jobs:
         if: steps.check.outputs.configured == 'true'
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           # A post Slack rejects fails this job; the default only logs a warning.
           errors: true

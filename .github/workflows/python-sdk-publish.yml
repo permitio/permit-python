@@ -71,7 +71,7 @@ jobs:
       contents: read
       pull-requests: write # test.yml's comment and dependency-review jobs ask for it; both skip here
     secrets:
-      PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+      PERMITIO_SDK_CI_PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
 
   # Split into build -> scan -> publish with hard `needs:` edges rather than
   # bolting a scanner step onto the front of the publish job. A step that fails
