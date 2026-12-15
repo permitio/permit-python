@@ -328,8 +328,9 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 `PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
-workflows is a Slack script that fails its job when Slack rejects it, and that the workflows
-read no secret but those listed under [Repository secrets](#repository-secrets);
+workflows but `outside-prs.yml`'s is a Slack script that fails its job when Slack rejects it,
+and that the workflows read no secret but those listed under
+[Repository secrets](#repository-secrets);
 `test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
 `test_api_coverage.py` read `schema-drift.yml` and `api-coverage.yml` with yq and check what
 their notify jobs hand to the Slack scripts (`test_api_coverage.py` also runs the spec
