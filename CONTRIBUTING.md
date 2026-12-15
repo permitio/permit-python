@@ -306,13 +306,11 @@ pytest. Such a script computes its result and hands it to the Slack script as JS
 `format_audit.py --json` for the weekly security message, and the `report=` step output of
 `check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
 messages. `scratch_envs.py sweep` hands the sweep's message its counts as step outputs.
-Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
-scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
-Two kinds of step post with bash, `jq` and `curl` instead, so that they need nothing from
-the checkout: the last step of each Slack notify job, which posts that the run failed when
-the script's post did not succeed, and `outside-prs.yml`, which posts a pull request that
-someone outside the team opened. That workflow checks out nothing, and is the same file in
-`permitio/opal` and the other SDKs.
+Shell scripts run tools and report what they found (`audit-deps.sh`, the secret
+scans, `dependabot-queue.sh`, `coverage_summary.sh`, `pr-author-permission.sh`); none of
+them words a Slack message. The one exception is the last step of each Slack notify job,
+which posts that the run failed with bash, `jq` and `curl` when the script's post did not
+succeed, so that it needs nothing from the checkout.
 
 ### The CI scripts' tests
 
@@ -328,7 +326,10 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 `PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
-workflows but `outside-prs.yml`'s is a Slack script that fails its job when Slack rejects it,
+workflows is a Slack script that fails its job when Slack rejects it, and that no other step
+reads a Slack webhook; that `outside-prs.yml` runs only the steps they list, on the event
+they name, with nothing of the pull request but its number, title and author (see
+[CI](#ci)), and they run its step that reads the author's access, with a stand-in for `gh`;
 and that the workflows read no secret but those listed under
 [Repository secrets](#repository-secrets);
 `test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
@@ -378,8 +379,9 @@ The Slack scripts are TypeScript, which Node (the version in `.nvmrc`) runs as i
 words `security.yml`'s weekly message and the post of where verified secrets are,
 `release-slack.ts` the release announcement, `schema-drift-slack.ts` and
 `api-coverage-slack.ts` the results of `schema-drift.yml` and `api-coverage.yml`, which
-they read with `check-report.ts`, and `scratch-env-sweep-slack.ts` the result of
-`scratch-env-sweep.yml`. Their tests are the `*.test.ts` files beside
+they read with `check-report.ts`, `scratch-env-sweep-slack.ts` the result of
+`scratch-env-sweep.yml`, and `outside-prs-slack.ts` a pull request that someone outside the
+team opened, in `outside-prs.yml`. Their tests are the `*.test.ts` files beside
 them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
 `.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
 `format_audit.py --json` still writes them. In the same way, `schema-drift-slack.test.ts`
@@ -410,8 +412,9 @@ from, and
 `check-slack-previews.test.ts` checks that each case posts what its sentence says.
 `run-failed-step.ts` runs that last step's bash from its workflow, with a stand-in `curl`
 that keeps the payload, so it needs bash, jq and yq v4 on `PATH`, as the GitHub runners have
-them. `run-failed-step.test.ts` runs it for each workflow, with a plain run and with tags and
-branch names that try to ping, link, format or run past Slack's limits, and checks that
+them. `run-failed-step.test.ts` runs it for each workflow, with a plain run and with tags,
+branch names and pull request numbers that try to ping, link, format or run past Slack's
+limits, and checks that
 `validatePayload` takes each payload as it is and that it words a job's result as `ended` in
 `slack.ts` does. `test_ci_checks.py` checks that every Slack
 notify job ends with that step, the same bash in each, and that each step of those jobs has
@@ -699,6 +702,19 @@ release, pinned by version and checksum, as the secret scans install gitleaks an
 with `.github/scripts/install-release-binary.sh`, or have a maintainer add the action to
 that list (Settings, Actions, General) before a pull request uses it.
 
+`.github/workflows/outside-prs.yml` posts each pull request that someone outside the team
+opens to the #github-support channel (see [Repository secrets](#repository-secrets)). It
+runs on `pull_request_target`, which GitHub blocks in public repositories unless an Actions
+event policy allows it, so it needs an organization policy that allows `pull_request_target`
+for the path `.github/workflows/outside-prs.yml`. Without one, or once the file has another
+name than the policy's, every run ends in `startup_failure` without running its job, and
+nothing on the pull request shows it. Keep the policy to that path: a policy's event rules
+are an allowlist, so one that covers every workflow and allows only `pull_request_target`
+would stop the others' `push`, `pull_request` and `schedule` runs. `pull_request_target`
+gives a fork's pull request the secret too, so the workflow checks out only the default
+branch and runs nothing from the pull request; `test_ci_checks.py` lists its steps and fails
+when one is added or changed.
+
 ### Coverage report
 
 The `Coverage report` job shows the SDK's line coverage, which is a different thing from the
@@ -796,19 +812,21 @@ repository, and no other:
   `Announce the release in Slack` job of `python-sdk-publish.yml`, post to.
 - `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
   the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
-- `GH_SUPPORT_SLACK_WEBHOOK_URL`, the organization's: the Slack incoming webhook of the
-  #github-support channel, which the `notify` job of `outside-prs.yml` posts a pull request
-  to when its author has no write access to the repository. `permitio/opal` and the other
-  SDKs have the same workflow, and the organization shares the secret with each of them.
+- `GH_SUPPORT_SLACK_WEBHOOK_URL`, which the organization shares with the repository: the
+  Slack incoming webhook of the #github-support channel, which the `Notify Slack` job of
+  `outside-prs.yml` posts to when someone outside the team opens a pull request. An author
+  with write, maintain or admin access to the repository is on the team, and a bot's pull
+  request is skipped; when GitHub does not give the author's access, `author_association`
+  decides. The workflow was copied from `permitio/opal`'s `outside-prs.yml`
+  (permitio/opal#1047), and here posts through `.github/scripts/outside-prs-slack.ts`.
   GitHub refuses secret names that start with `GITHUB_`.
 
 Without its webhook, a job on `permitio/permit-python` fails, so a weekly scan or a release
-nobody was told about shows red in Actions; on a fork, or a pull request's run, it posts
-nothing and logs a notice. The Slack scripts (`.github/scripts/slack.ts`) also fail the step
-when the secret is not a `https://hooks.slack.com/services/` URL or Slack refuses the post,
-and never print the webhook. `outside-prs.yml` is the exception: it runs for a contributor's
-pull request, so without its webhook, or when Slack refuses the post, it logs a warning and
-passes, and that pull request never shows red.
+nobody was told about shows red in Actions; on a fork, or a pull request's run,
+`outside-prs.yml`'s included, it posts nothing and logs a notice. The Slack scripts
+(`.github/scripts/slack.ts`) also fail the step when the secret is not a
+`https://hooks.slack.com/services/` URL or Slack refuses the post, and never print the
+webhook.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes

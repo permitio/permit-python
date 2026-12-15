@@ -6,7 +6,8 @@
 //   python-sdk-publish.yml;
 // - schema-drift-slack.ts: the result of schema-drift.yml;
 // - api-coverage-slack.ts: the result of api-coverage.yml;
-// - scratch-env-sweep-slack.ts: the result of scratch-env-sweep.yml.
+// - scratch-env-sweep-slack.ts: the result of scratch-env-sweep.yml;
+// - outside-prs-slack.ts: a pull request from outside the team, in outside-prs.yml.
 // slack-previews.ts runs each of them over its cases. The one post not made here is each
 // notify job's last step, in bash, which says the run failed when the script's post did not
 // succeed; run-failed-step.ts runs it for the tests and the previews. Node 24 runs those

@@ -1461,8 +1461,9 @@ jobs:
 
   # The type check and tests of the Slack scripts (.github/scripts/*.ts), which post
   # security.yml's weekly security notice, python-sdk-publish.yml's release
-  # announcement, and the results of schema-drift.yml, api-coverage.yml and
-  # scratch-env-sweep.yml. Those workflows run the scripts with Node alone; the type check's
+  # announcement, the results of schema-drift.yml, api-coverage.yml and
+  # scratch-env-sweep.yml, and outside-prs.yml's pull requests from outside the team.
+  # Those workflows run the scripts with Node alone; the type check's
   # TypeScript and Node types come from .github/scripts/pnpm-lock.yaml, installed
   # with no install scripts (.github/scripts/pnpm-workspace.yaml).
   slack-scripts-test:

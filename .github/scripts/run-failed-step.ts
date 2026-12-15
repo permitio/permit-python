@@ -30,12 +30,14 @@ const EXPRESSIONS: Readonly<Record<string, string>> = {
   "github.repository": "GITHUB_REPOSITORY",
   "github.ref_name": "GITHUB_REF_NAME",
   "github.event.release.tag_name": "RELEASE_TAG",
+  "github.event.pull_request.number": "PR_NUMBER",
   "needs.publish.result": "PUBLISH_RESULT",
   "needs.drift.result": "DRIFT_RESULT",
   "needs.coverage.result": "COVERAGE_RESULT",
   "needs.sweep.result": "SWEEP_RESULT",
   "secrets.SLACK_WEBHOOK_URL": "SLACK_WEBHOOK_URL",
   "secrets.SECURITY_SLACK_WEBHOOK_URL": "SECURITY_SLACK_WEBHOOK_URL",
+  "secrets.GH_SUPPORT_SLACK_WEBHOOK_URL": "GH_SUPPORT_SLACK_WEBHOOK_URL",
 };
 
 // What the step reads from the runner, beside its own env.
