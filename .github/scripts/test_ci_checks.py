@@ -21,7 +21,7 @@ webhook; each Slack notify job must end with the step that posts that the run fa
 they run with a stand-in for curl); outside-prs.yml, which runs on pull_request_target with a
 secret, must run only the steps they list and nothing from the pull request (they run its step
 that reads the author's access with a stand-in for gh); and the workflows, the local actions
-and dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Repository
+and dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Organization
 secrets".
 
 Run with:
