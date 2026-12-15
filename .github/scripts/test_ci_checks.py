@@ -1554,9 +1554,15 @@ def test_the_run_failed_post_fails_when_slack_refuses_it(run_failed: RunFailedPo
 
 # --- secrets in every workflow, local action and dependabot.yml ---------------
 
-# The repository secrets the workflows may read. CONTRIBUTING.md ("Repository secrets")
-# lists them with the jobs that read them; change both together.
-REPOSITORY_SECRETS = {"PROJECT_API_KEY", "SECURITY_SLACK_WEBHOOK_URL", "SLACK_WEBHOOK_URL"}
+# The secrets the workflows may read: the repository's, and GH_SUPPORT_SLACK_WEBHOOK_URL,
+# which the organization shares with it. CONTRIBUTING.md ("Repository secrets") lists them
+# with the jobs that read them; change both together.
+REPOSITORY_SECRETS = {
+    "GH_SUPPORT_SLACK_WEBHOOK_URL",
+    "PROJECT_API_KEY",
+    "SECURITY_SLACK_WEBHOOK_URL",
+    "SLACK_WEBHOOK_URL",
+}
 # Plus the token GitHub makes for each run, which nobody stores.
 READABLE_SECRETS = REPOSITORY_SECRETS | {"GITHUB_TOKEN"}
 # A string literal of an expression (a quote inside one is doubled), or the expression's end.
@@ -1654,6 +1660,7 @@ def plant_github(tmp_path: Path, steps: list[dict[str, Any]] | None = None) -> P
         "env": {
             "PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}",
             "SECURITY_WEBHOOK": "${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}",
+            "GH_SUPPORT_WEBHOOK": "${{ secrets.GH_SUPPORT_SLACK_WEBHOOK_URL }}",
         },
         "steps": [
             {"run": 'echo "$WEBHOOK"', "env": {"WEBHOOK": "${{ secrets.SLACK_WEBHOOK_URL }}"}},

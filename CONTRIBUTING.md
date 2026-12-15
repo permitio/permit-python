@@ -308,9 +308,11 @@ pytest. Such a script computes its result and hands it to the Slack script as JS
 messages. `scratch_envs.py sweep` hands the sweep's message its counts as step outputs.
 Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
 scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
-The one exception is the last step of each Slack notify job, which posts that the run
-failed with bash, `jq` and `curl` when the script's post did not succeed, so that it needs
-nothing from the checkout.
+Two kinds of step post with bash, `jq` and `curl` instead, so that they need nothing from
+the checkout: the last step of each Slack notify job, which posts that the run failed when
+the script's post did not succeed, and `outside-prs.yml`, which posts a pull request that
+someone outside the team opened. That workflow checks out nothing, and is the same file in
+`permitio/opal` and the other SDKs.
 
 ### The CI scripts' tests
 
@@ -761,7 +763,8 @@ that they pin the same gitleaks.
 
 ### Repository secrets
 
-The workflows read three repository secrets and no other:
+The workflows read three repository secrets, one secret the organization shares with the
+repository, and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
@@ -792,12 +795,19 @@ The workflows read three repository secrets and no other:
   `Announce the release in Slack` job of `python-sdk-publish.yml`, post to.
 - `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
   the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
+- `GH_SUPPORT_SLACK_WEBHOOK_URL`, the organization's: the Slack incoming webhook of the
+  #github-support channel, which the `notify` job of `outside-prs.yml` posts a pull request
+  to when its author has no write access to the repository. `permitio/opal` and the other
+  SDKs have the same workflow, and the organization shares the secret with each of them.
+  GitHub refuses secret names that start with `GITHUB_`.
 
 Without its webhook, a job on `permitio/permit-python` fails, so a weekly scan or a release
 nobody was told about shows red in Actions; on a fork, or a pull request's run, it posts
 nothing and logs a notice. The Slack scripts (`.github/scripts/slack.ts`) also fail the step
 when the secret is not a `https://hooks.slack.com/services/` URL or Slack refuses the post,
-and never print the webhook.
+and never print the webhook. `outside-prs.yml` is the exception: it runs for a contributor's
+pull request, so without its webhook, or when Slack refuses the post, it logs a warning and
+passes, and that pull request never shows red.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
