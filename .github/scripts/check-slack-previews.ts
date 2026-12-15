@@ -1,11 +1,13 @@
-// The cases that show how the two scheduled checks of the live API post to Slack:
-// schema-drift-slack.ts (Schema Drift) and api-coverage-slack.ts (API Coverage, live
-// spec). slack-previews.ts runs each message's main() over each case the way its notify
-// step runs it, and check-slack-previews.test.ts checks what each case posts.
+// The cases that show how the scheduled checks post to Slack: schema-drift-slack.ts
+// (Schema Drift), api-coverage-slack.ts (API Coverage, live spec) and
+// scratch-env-sweep-slack.ts (Scratch Environment Sweep). slack-previews.ts runs each
+// message's main() over each case the way its notify step runs it, and
+// check-slack-previews.test.ts checks what each case posts.
 //
 // A case sets the job outputs the notify step reads. Each report comes from a file in
 // testdata that check_schema_drift.py or api_coverage.py writes for the same run; their
-// tests check that they still write it.
+// tests check that they still write it. The sweep's outputs are counts, which
+// test_scratch_envs.py checks that scratch_envs.py writes.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +15,7 @@ import { join } from "node:path";
 import { main as coverageMain, SECRET_NAME as COVERAGE_SECRET } from "./api-coverage-slack.ts";
 import { runFailedStep } from "./run-failed-step.ts";
 import { main as driftMain, SECRET_NAME as DRIFT_SECRET } from "./schema-drift-slack.ts";
+import { main as sweepMain, SECRET_NAME as SWEEP_SECRET } from "./scratch-env-sweep-slack.ts";
 import type { Io } from "./slack.ts";
 
 type CaseEnv = Readonly<Record<string, string | undefined>>;
@@ -295,6 +298,114 @@ export const API_COVERAGE_PREVIEW: CheckPreviewMessage = {
         "last step posts this with bash, jq and curl.",
       env: { ...GAPS_FOUND, COVERAGE_RESULT: "cancelled" },
       main: runFailedStep("api-coverage.yml"),
+    },
+  ],
+};
+
+const NOT_ALL_DELETED = {
+  SWEEP_RESULT: "failure",
+  SWEEP_EXIT: "1",
+  FOUND: "3",
+  DELETED: "2",
+  FAILED: "1",
+  MODE: "delete",
+};
+const NO_COUNTS = { SWEEP_EXIT: "", FOUND: "", DELETED: "", FAILED: "" };
+// The sweep's one untrusted text is the branch, which the message cuts at 100 characters,
+// so the special characters come first.
+const HOSTILE_BRANCH = `${SPECIAL}\nnext line ${"a-very-long-branch-name-".repeat(9)}`;
+
+export const SCRATCH_ENV_SWEEP_PREVIEW: CheckPreviewMessage = {
+  message: "scratch-env-sweep",
+  channel: "rnd",
+  secretName: SWEEP_SECRET,
+  main: sweepMain,
+  env: {
+    GITHUB_EVENT_NAME: "schedule",
+    MAX_AGE_HOURS: "6",
+    SWEEP_RESULT: "success",
+    SWEEP_EXIT: "0",
+    FOUND: "0",
+    DELETED: "0",
+    FAILED: "0",
+    MODE: "dry-run",
+  },
+  cases: [
+    {
+      case: "found-not-deleted",
+      when:
+        "The sweep finds leftover scratch environments and only lists them, because " +
+        "deleting is off.",
+      env: { FOUND: "3" },
+    },
+    {
+      case: "deleted",
+      when: "The sweep finds leftover scratch environments and deletes every one.",
+      env: { FOUND: "4", DELETED: "4", MODE: "delete" },
+    },
+    {
+      case: "could-not-delete",
+      when:
+        "The sweep deletes the leftovers it finds, but one still exists after its delete, " +
+        "so the sweep job fails.",
+      env: NOT_ALL_DELETED,
+    },
+    {
+      case: "sweep-did-not-run",
+      when:
+        "The sweep cannot run, here because the CI project's environments could not be " +
+        "listed, so the sweep job fails with no counts.",
+      env: { SWEEP_RESULT: "failure", ...NO_COUNTS, SWEEP_EXIT: "2", MODE: "delete" },
+    },
+    {
+      case: "job-stopped",
+      when:
+        "The sweep job fails before the sweep writes its counts, for example when the " +
+        "checkout fails.",
+      env: { SWEEP_RESULT: "failure", ...NO_COUNTS, MODE: "" },
+    },
+    {
+      case: "job-cancelled",
+      when: "The sweep job is cancelled while the sweep deletes, before it writes its counts.",
+      env: { SWEEP_RESULT: "cancelled", ...NO_COUNTS, MODE: "delete" },
+    },
+    {
+      case: "nothing-found",
+      when: "A scheduled sweep finds no leftover, so nothing is posted.",
+    },
+    {
+      case: "nothing-found-manual",
+      when: "A sweep started by hand finds no leftover.",
+      env: { GITHUB_EVENT_NAME: "workflow_dispatch" },
+    },
+    {
+      case: "post-refused",
+      when:
+        "Slack refuses the sweep alert, here because the webhook was removed, so the notify " +
+        "job fails and the run shows red.",
+      env: NOT_ALL_DELETED,
+      slackAnswer: { status: 404, body: "no_service" },
+    },
+    {
+      case: "worst-case",
+      when:
+        "A test of the limits, not a real run: large counts and a long branch name that " +
+        "starts with special characters.",
+      env: {
+        ...NOT_ALL_DELETED,
+        GITHUB_REF_NAME: HOSTILE_BRANCH,
+        FOUND: "123456",
+        DELETED: "123000",
+        FAILED: "456",
+      },
+    },
+    {
+      case: "fallback",
+      when:
+        "The sweep alert did not succeed, here because the checkout failed, so the job's " +
+        "last step posts this with bash, jq and curl.",
+      env: NOT_ALL_DELETED,
+      main: runFailedStep("scratch-env-sweep.yml"),
     },
   ],
 };

@@ -33,6 +33,7 @@ const EXPRESSIONS: Readonly<Record<string, string>> = {
   "needs.publish.result": "PUBLISH_RESULT",
   "needs.drift.result": "DRIFT_RESULT",
   "needs.coverage.result": "COVERAGE_RESULT",
+  "needs.sweep.result": "SWEEP_RESULT",
   "secrets.SLACK_WEBHOOK_URL": "SLACK_WEBHOOK_URL",
   "secrets.SECURITY_SLACK_WEBHOOK_URL": "SECURITY_SLACK_WEBHOOK_URL",
 };

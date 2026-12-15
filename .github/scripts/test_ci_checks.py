@@ -827,6 +827,7 @@ RUN_AFTER_A_CANCEL = {
     "api-coverage.yml: jobs.notify",
     "python-sdk-publish.yml: jobs.notify",
     "schema-drift.yml: jobs.notify",
+    "scratch-env-sweep.yml: jobs.notify",
     "security.yml: jobs.notify",
     "test.yml: jobs.ci",
     "test.yml: jobs.pytest: Stop the PDP",
@@ -1246,9 +1247,9 @@ def test_every_slack_post_is_a_script_that_fails_its_job_when_slack_rejects_it()
                     assert "continue-on-error" not in job, where
                     scripts.append(where)
     # security.yml posts its weekly message and where verified secrets are,
-    # python-sdk-publish.yml announces each release, and schema-drift.yml and
-    # api-coverage.yml post their results.
-    assert len(scripts) >= 5, f"expected at least 5 Slack scripts in the workflows: {scripts}"
+    # python-sdk-publish.yml announces each release, and schema-drift.yml,
+    # api-coverage.yml and scratch-env-sweep.yml post their results.
+    assert len(scripts) >= 6, f"expected at least 6 Slack scripts in the workflows: {scripts}"
 
 
 # --- the post that a run failed, when its Slack script did not post ------------------
@@ -1260,6 +1261,7 @@ RUN_FAILED_WORKFLOWS = [
     "python-sdk-publish.yml",
     "schema-drift.yml",
     "api-coverage.yml",
+    "scratch-env-sweep.yml",
 ]
 RUN_FAILED = "Post that the run failed"
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/planted"

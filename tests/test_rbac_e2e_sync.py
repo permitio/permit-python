@@ -1,3 +1,4 @@
+import functools
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Final
@@ -13,6 +14,7 @@ from tests.utils import (
     handle_api_error,
     handle_cleanup_error,
     print_break,
+    read_until_gone_blocking,
     unique_key,
 )
 
@@ -82,10 +84,14 @@ def delete_quietly(delete: Callable[[str], None], key: str, description: str) ->
 
 
 def assert_gone(get: Callable[[str], Any], key: str, description: str) -> None:
-    """Assert the object this test created is really gone after teardown."""
-    with pytest.raises(PermitApiError) as exc_info:
-        get(key)
-    assert exc_info.value.status_code == 404, f"{description} '{key}' still exists after cleanup"
+    """Assert the object this test created is really gone after teardown.
+
+    A role read can trail its delete (PER-21191), so a read that still finds the object is
+    made again for a few seconds.
+    """
+    read_until_gone_blocking(
+        functools.partial(get, key), f"{description} '{key}' to be gone after cleanup"
+    )
 
 
 @pytest.mark.usefixtures("container_pdp")  # it lists role assignments with permit.pdp_api

@@ -7,7 +7,7 @@ from loguru import logger
 
 from permit import ActionBlockEditable, Permit, ResourceCreate
 from permit.exceptions import PermitApiDetailedError, PermitApiError
-from tests.utils import handle_cleanup_error, unique_key
+from tests.utils import handle_cleanup_error, read_until, unique_key
 
 pytestmark = pytest.mark.e2e
 
@@ -25,6 +25,9 @@ TEST_RESOURCE_URN = f"prn:gdrive:{TEST_PREFIX}"
 
 TPropagated = TypeVar("TPropagated")
 
+# The API serves role reads from a replica that can trail a write, so a read that checks a
+# write goes through read_until (PER-21191).
+#
 # The API indexes a resource's actions asynchronously, so for a short window
 # after the resource is created a role that references `<resource>:<action>`
 # is rejected with MISSING_PERMISSIONS even though the action does exist.
@@ -116,7 +119,11 @@ async def test_roles(permit: Permit) -> None:
         assert f"{TEST_RESOURCE_KEY}:read" in admin.permissions
 
         # the new role, and only it, shows up in the list
-        assert await list_own_role_keys(permit) == [TEST_ADMIN_ROLE_KEY]
+        await read_until(
+            lambda: list_own_role_keys(permit),
+            lambda keys: keys == [TEST_ADMIN_ROLE_KEY],
+            "the admin role alone in the list",
+        )
 
         # get non existing role -> 404
         with pytest.raises(PermitApiError) as e:
@@ -150,8 +157,10 @@ async def test_roles(permit: Permit) -> None:
         assert len(empty.permissions) == 0
 
         # both of this test's roles are now listed, and nothing else of its own
-        assert await list_own_role_keys(permit) == sorted(
-            [TEST_ADMIN_ROLE_KEY, TEST_EMPTY_ROLE_KEY]
+        await read_until(
+            lambda: list_own_role_keys(permit),
+            lambda keys: keys == sorted([TEST_ADMIN_ROLE_KEY, TEST_EMPTY_ROLE_KEY]),
+            "both roles alone in the list",
         )
 
         # assign permissions to roles
@@ -171,8 +180,12 @@ async def test_roles(permit: Permit) -> None:
             TEST_ADMIN_ROLE_KEY, [f"{TEST_RESOURCE_KEY}:create"]
         )
 
-        # get
-        admin = await permit.api.roles.get(TEST_ADMIN_ROLE_KEY)
+        # get, once the read shows the removal
+        admin = await read_until(
+            lambda: permit.api.roles.get(TEST_ADMIN_ROLE_KEY),
+            lambda role: f"{TEST_RESOURCE_KEY}:create" not in (role.permissions or []),
+            "the admin role to lose its create permission",
+        )
 
         # admin changed
         assert admin is not None
@@ -188,8 +201,12 @@ async def test_roles(permit: Permit) -> None:
             {"description": "wat"},
         )
 
-        # get
-        admin = await permit.api.roles.get(TEST_ADMIN_ROLE_KEY)
+        # get, once the read shows the update
+        admin = await read_until(
+            lambda: permit.api.roles.get(TEST_ADMIN_ROLE_KEY),
+            lambda role: role.description == "wat",
+            "the admin role's new description",
+        )
 
         # admin changed
         assert admin is not None

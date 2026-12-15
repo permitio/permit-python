@@ -10,6 +10,7 @@ import {
   type CheckPreviewCase,
   type CheckPreviewMessage,
   SCHEMA_DRIFT_PREVIEW,
+  SCRATCH_ENV_SWEEP_PREVIEW,
 } from "./check-slack-previews.ts";
 import { posted, type Recorded, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 
@@ -23,6 +24,10 @@ interface Expected {
 
 const DRIFT_ALERT = ":rotating_light: API schema drift check did not complete in ";
 const COVERAGE_ALERT = ":rotating_light: API coverage check did not complete in ";
+const SWEEP_NOT_ALL_DELETED =
+  ":rotating_light: Leftover scratch environments could not all be deleted in ";
+const SWEEP_DID_NOT_COMPLETE =
+  ":rotating_light: Scratch environment sweep did not complete in permitio/permit-python: ";
 const EXPECTED: Readonly<Record<string, Expected>> = {
   "schema-drift--drift-found": {
     exit: 0,
@@ -127,9 +132,57 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     text: ":rotating_light: API coverage alert: the API Coverage workflow failed",
     holds: "could not post its result. The coverage job was cancelled.",
   },
+  "scratch-env-sweep--found-not-deleted": {
+    exit: 0,
+    text:
+      ":information_source: 3 leftover scratch environments found in permitio/permit-python, " +
+      "none deleted.",
+    holds: "once the repository variable `SCRATCH_ENV_SWEEP` is `delete`",
+  },
+  "scratch-env-sweep--deleted": {
+    exit: 0,
+    text: ":wastebasket: 4 leftover scratch environments deleted in permitio/permit-python.",
+  },
+  "scratch-env-sweep--could-not-delete": {
+    exit: 0,
+    text: `${SWEEP_NOT_ALL_DELETED}permitio/permit-python: 3 found, 2 deleted, 1 still there.`,
+  },
+  "scratch-env-sweep--sweep-did-not-run": {
+    exit: 0,
+    text:
+      `${SWEEP_DID_NOT_COMPLETE}\`PROJECT_API_KEY\` is not set, or the CI project's ` +
+      "environments could not be listed.",
+  },
+  "scratch-env-sweep--job-stopped": {
+    exit: 0,
+    text: `${SWEEP_DID_NOT_COMPLETE}the sweep job failed before the sweep wrote its result.`,
+  },
+  "scratch-env-sweep--job-cancelled": {
+    exit: 0,
+    text:
+      `${SWEEP_DID_NOT_COMPLETE}the sweep job was cancelled before the sweep wrote its ` +
+      "result.",
+  },
+  "scratch-env-sweep--nothing-found": { exit: 0, text: null },
+  "scratch-env-sweep--nothing-found-manual": {
+    exit: 0,
+    text: ":white_check_mark: No leftover scratch environments in permitio/permit-python.",
+    holds: "holds no python-sdk-ci environment older than 6 hours",
+  },
+  "scratch-env-sweep--post-refused": { exit: 1, text: SWEEP_NOT_ALL_DELETED },
+  "scratch-env-sweep--worst-case": {
+    exit: 0,
+    text: SWEEP_NOT_ALL_DELETED,
+    holds: "123456 found, 123000 deleted, 456 still there",
+  },
+  "scratch-env-sweep--fallback": {
+    exit: 0,
+    text: ":rotating_light: Sweep alert: the Scratch Environment Sweep workflow failed",
+    holds: "could not post its result. The sweep job failed.",
+  },
 };
 
-const MESSAGES = [SCHEMA_DRIFT_PREVIEW, API_COVERAGE_PREVIEW];
+const MESSAGES = [SCHEMA_DRIFT_PREVIEW, API_COVERAGE_PREVIEW, SCRATCH_ENV_SWEEP_PREVIEW];
 
 /** The step's environment for the case: the runner's, the webhook, the message's, the case's. */
 function stepEnv(message: CheckPreviewMessage, entry: CheckPreviewCase): Record<string, string> {
@@ -157,7 +210,7 @@ async function runCase(
   return { status: await (entry.main ?? message.main)(io), recorded };
 }
 
-describe("the schema drift and API coverage previews", () => {
+describe("the schema drift, API coverage and scratch environment sweep previews", () => {
   for (const message of MESSAGES) {
     for (const entry of message.cases) {
       const name = `${message.message}--${entry.case}`;
