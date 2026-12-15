@@ -5653,7 +5653,7 @@ class ProxyConfigUpdate(BaseModel):
         title='Mapping Rules',
     )
     auth_mechanism: Optional[AuthMechanism] = Field(
-        default='Bearer',
+        default=None,
         description='Proxy config auth mechanism will define the authentication mechanism that will be used to authenticate the request.\n\nBearer injects the secret into the Authorization header as a Bearer token,\n\nBasic injects the secret into the Authorization header as a Basic user:password,\n\nHeaders injects plain headers into the request.',
     )
 
