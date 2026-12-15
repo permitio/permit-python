@@ -9,13 +9,22 @@ import { fillExpressions, runFailedStep } from "./run-failed-step.ts";
 import { ended, JOB_RESULTS, type SlackPayload, TRUNCATED, validatePayload } from "./slack.ts";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 
+const RND = "PERMITIO_RND_SLACK_WEBHOOK_URL";
 const WORKFLOWS = [
-  { file: "security.yml", secret: "SECURITY_SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "python-sdk-publish.yml", secret: "SLACK_WEBHOOK_URL", shows: "RELEASE_TAG" },
-  { file: "schema-drift.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "api-coverage.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "scratch-env-sweep.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "outside-prs.yml", secret: "GH_SUPPORT_SLACK_WEBHOOK_URL", shows: "PR_NUMBER" },
+  {
+    file: "security.yml",
+    secret: "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
+    shows: "GITHUB_REF_NAME",
+  },
+  { file: "python-sdk-publish.yml", secret: RND, shows: "RELEASE_TAG" },
+  { file: "schema-drift.yml", secret: RND, shows: "GITHUB_REF_NAME" },
+  { file: "api-coverage.yml", secret: RND, shows: "GITHUB_REF_NAME" },
+  { file: "scratch-env-sweep.yml", secret: RND, shows: "GITHUB_REF_NAME" },
+  {
+    file: "outside-prs.yml",
+    secret: "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
+    shows: "PR_NUMBER",
+  },
 ] as const;
 
 const BASE_ENV = {
@@ -126,13 +135,13 @@ describe("the post that the run failed", () => {
     assert.equal(status, 0);
     assert.deepEqual(payloads, []);
     assert.deepEqual(lines, [
-      "::notice title=Slack not configured::GH_SUPPORT_SLACK_WEBHOOK_URL is not set, so " +
-        "Slack was not told that this run failed.",
+      "::notice title=Slack not configured::PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL is not " +
+        "set, so Slack was not told that this run failed.",
     ]);
   });
 
   it("throws when Slack refuses the post, which the stand-in curl cannot show", async () => {
-    const { io } = recordingIo({ ...BASE_ENV, SLACK_WEBHOOK_URL: WEBHOOK }, [
+    const { io } = recordingIo({ ...BASE_ENV, PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK }, [
       new Response("invalid_blocks", { status: 400 }),
     ]);
 
@@ -147,7 +156,7 @@ describe("the post that the run failed", () => {
 });
 
 describe("how the post that the run failed says a job ended", () => {
-  const job = { file: "python-sdk-publish.yml", env: { SLACK_WEBHOOK_URL: WEBHOOK } };
+  const job = { file: "python-sdk-publish.yml", env: { PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK } };
 
   for (const result of JOB_RESULTS) {
     it(`says a job that ended ${result} ${ended(result)}, as the Slack scripts do`, async () => {
@@ -172,7 +181,7 @@ describe("how the post that the run failed says a job ended", () => {
   });
 
   it("adds no job to the weekly scan's post, which sets no RESULT_OF", async () => {
-    const env = { SECURITY_SLACK_WEBHOOK_URL: WEBHOOK };
+    const env = { PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: WEBHOOK };
     const { payloads } = await runStep("security.yml", env);
 
     assert.ok(payloads[0] !== undefined);

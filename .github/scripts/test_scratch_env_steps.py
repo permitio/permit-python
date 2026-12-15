@@ -370,7 +370,7 @@ def test_the_delete_step_runs_whatever_happened_and_outlasts_the_script(
     delete_step: dict[str, Any],
 ) -> None:
     assert delete_step["if"] == "always()"
-    assert delete_step["env"]["PROJECT_API_KEY"] == "${{ secrets.PROJECT_API_KEY }}"
+    assert delete_step["env"]["PROJECT_API_KEY"] == "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"
     assert delete_step["env"]["ENV_ID"] == "${{ env.ENV_ID }}"
     assert delete_step["env"]["ENV_KEY"] == "${{ env.ENV_KEY }}"
     # The step's timeout would stop the script before it reports a leak.
@@ -574,21 +574,21 @@ def test_the_copy_cleanup_runs_after_a_cancel(
 ) -> None:
     copy = find_step(workflow, "pytest", COPY_STEP)
     cleanup = find_step(workflow, "pytest", COPY_CLEANUP_STEP)
-    # Whatever happened before. No RUN_E2E, as for every cleanup step: on a Dependabot
-    # pull request the copy step never starts and records no prefix.
-    assert copy["if"] == "env.RUN_E2E == 'true'"
+    # Whatever happened before. No RUN_E2E or event, as for every cleanup step: on a pull
+    # request or in a release the copy step never starts and records no prefix.
+    assert copy["if"] == "env.RUN_E2E == 'true' && github.event_name == 'push'"
     assert cleanup["if"] == "always()"
     assert cleanup["continue-on-error"] is True
     assert cleanup["timeout-minutes"] * 60 > len(COPY_ENVS) * ENVIRONMENT_SECONDS + 60
     assert cleanup["env"]["COPY_ENV_PREFIX"] == "${{ env.COPY_ENV_PREFIX }}"
-    assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PROJECT_API_KEY }}"
+    assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"
     # Last in the job, so a copy in flight when the run was cancelled has the most time
     # to land before its target is deleted.
     assert workflow["jobs"]["pytest"]["steps"][-1] == cleanup
 
 
 def test_with_no_prefix_the_copy_cleanup_runs_nothing(copy_cleanup: CopyCleanup) -> None:
-    # The copy step never started: a Dependabot pull request, or an earlier step failed.
+    # The copy step never started: a pull request, a release, or an earlier step failed.
     result = copy_cleanup.run(prefix="")
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -788,7 +788,7 @@ def test_the_post_step_runs_the_slack_script_on_the_sweep_jobs_result_and_counts
     assert post["env"] == {
         "SWEEP_RESULT": "${{ needs.sweep.result }}",
         **{name: f"${{{{ needs.sweep.outputs.{output} }}}}" for name, output in outputs.items()},
-        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+        "PERMITIO_RND_SLACK_WEBHOOK_URL": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}",
     }
     # The script reads MAX_AGE_HOURS from the workflow's env, as the sweep step does.
     assert "MAX_AGE_HOURS" in sweep_workflow["env"]
@@ -840,10 +840,20 @@ def test_curl_commands_finds_continued_lines_and_skips_comments() -> None:
 
 # The variables the workflows hold secrets in. A process's command line is readable by
 # every other process on the runner, and shows in error messages and traces.
-SECRET_VARIABLE = re.compile(
-    r"\$\{?(PROJECT_API_KEY|ENV_API_KEY|PDP_API_KEY|ORG_PDP_API_KEY|PROJECT_PDP_API_KEY"
-    r"|SLACK_WEBHOOK_URL|SECURITY_SLACK_WEBHOOK_URL|GITHUB_TOKEN|GH_TOKEN)\b"
-)
+SECRET_VARIABLES = [
+    "PROJECT_API_KEY",
+    "PERMITIO_SDK_CI_PROJECT_API_KEY",
+    "ENV_API_KEY",
+    "PDP_API_KEY",
+    "ORG_PDP_API_KEY",
+    "PROJECT_PDP_API_KEY",
+    "PERMITIO_RND_SLACK_WEBHOOK_URL",
+    "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
+    "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+]
+SECRET_VARIABLE = re.compile(rf"\$\{{?({'|'.join(SECRET_VARIABLES)})\b")
 DOCKER = re.compile(r"(?<![\w-])docker(?![\w-])")
 SCRATCH_ENVS = re.compile(r"scratch_envs\.py")
 
@@ -880,8 +890,10 @@ def test_no_curl_docker_or_scratch_envs_command_line_holds_a_secret() -> None:
     [
         'curl -H "Authorization: Bearer ${PROJECT_API_KEY}" https://a',
         'docker run -e PDP_API_KEY="$ENV_API_KEY" image',
-        "curl --max-time 5 https://hooks.example/$SLACK_WEBHOOK_URL",
-        'curl --max-time 5 "${SECURITY_SLACK_WEBHOOK_URL}"',
+        "curl --max-time 5 https://hooks.example/$PERMITIO_RND_SLACK_WEBHOOK_URL",
+        'curl --max-time 5 "${PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL}"',
+        'curl --max-time 5 -d x "$PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL"',
+        'curl -H "Authorization: Bearer ${PERMITIO_SDK_CI_PROJECT_API_KEY}" https://a',
     ],
 )
 def test_the_secret_check_finds_a_secret_on_a_command_line(command: str) -> None:

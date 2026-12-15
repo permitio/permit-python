@@ -150,8 +150,8 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
   "scratch-env-sweep--sweep-did-not-run": {
     exit: 0,
     text:
-      `${SWEEP_DID_NOT_COMPLETE}\`PROJECT_API_KEY\` is not set, or the CI project's ` +
-      "environments could not be listed.",
+      `${SWEEP_DID_NOT_COMPLETE}\`PERMITIO_SDK_CI_PROJECT_API_KEY\` is not set, or the CI ` +
+      "project's environments could not be listed.",
   },
   "scratch-env-sweep--job-stopped": {
     exit: 0,

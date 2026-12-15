@@ -11,14 +11,15 @@ on:
     branches:
       - main
   # The release workflow (python-sdk-publish.yml) runs every job here before it
-  # builds, with PROJECT_API_KEY passed to it by name. There github.event_name is
+  # builds, with PERMITIO_SDK_CI_PROJECT_API_KEY passed to it by name: a called
+  # workflow gets only the secrets passed to it. There github.event_name is
   # `release`: the jobs that serve a pull request (docs, comment, dependency
   # review), the dependency audit, which the release's own Security Gate
   # replaces, and the advisory e2e-unpinned-pdp and coverage-report skip, and CI
   # lets them.
   workflow_call:
     secrets:
-      PROJECT_API_KEY:
+      PERMITIO_SDK_CI_PROJECT_API_KEY:
         required: true
 
 # A push to a PR cancels the PR's older runs, so a PR only runs its head commit.
@@ -101,7 +102,7 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           # Keeps this job's key apart from the e2e-unpinned-pdp legs' keys.
           ENV_SUFFIX: pytest
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${ENV_SUFFIX}"
@@ -140,7 +141,7 @@ jobs:
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           # The header comes from stdin, and the answer goes to a file (mktemp makes it
@@ -273,18 +274,19 @@ jobs:
       # copy_async() and get_copy_result() take a project-level key, and the scratch
       # environment's key is environment-level, so tests/test_environment_copy_e2e.py runs
       # here, in a pytest process of its own, with the CI project's key (PER-20664). Only
-      # that process gets the key: tests/endpoints/test_envs.py would use it too, and it makes and
-      # deletes environments with fixed keys in the CI project, which concurrent runs
-      # share. The test names its two environments <COPY_ENV_PREFIX>-source and -target,
-      # and deletes both when it ends, whether it passes or fails. A cancelled run (a newer
-      # push to the pull request) or the job's timeout kills pytest before that teardown
-      # runs, so the prefix goes to $GITHUB_ENV first, and the last step of the job deletes
-      # both by key. It needs no PDP. --no-skips: the test skips when the key is not
-      # project-level, and then it tested nothing.
+      # on a push to main: every package in uv.lock runs in that process, and on a pull
+      # request that could be a dependency nobody has reviewed yet. Only that process gets
+      # the key: tests/endpoints/test_envs.py would use it too, and it makes and deletes
+      # environments with fixed keys in the CI project, which concurrent runs share. The
+      # test names its two environments <COPY_ENV_PREFIX>-source and -target, and deletes
+      # both when it ends, whether it passes or fails. A cancelled run or the job's timeout
+      # kills pytest before that teardown runs, so the prefix goes to $GITHUB_ENV first,
+      # and the last step of the job deletes both by key. It needs no PDP. --no-skips: the
+      # test skips when the key is not project-level, and then it tested nothing.
       - name: Environment copy test (project-level key)
-        if: env.RUN_E2E == 'true'
+        if: env.RUN_E2E == 'true' && github.event_name == 'push'
         env:
-          PROJECT_PDP_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_PDP_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl
           COPY_ENV_PREFIX: ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}-copy
@@ -423,7 +425,7 @@ jobs:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: >-
           python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}"
           --id "${ENV_ID}" --key "${ENV_KEY}" --summary "${GITHUB_STEP_SUMMARY}"
@@ -441,7 +443,7 @@ jobs:
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           COPY_ENV_PREFIX: ${{ env.COPY_ENV_PREFIX }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -uo pipefail
           if [ -z "${COPY_ENV_PREFIX:-}" ]; then
@@ -526,7 +528,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           ENV_SUFFIX: ${{ matrix.env-suffix }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${ENV_SUFFIX}"
@@ -564,7 +566,7 @@ jobs:
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           # The header comes from stdin, and the answer goes to a file (mktemp makes it
@@ -755,7 +757,7 @@ jobs:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: >-
           python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}"
           --id "${ENV_ID}" --key "${ENV_KEY}" --summary "${GITHUB_STEP_SUMMARY}"

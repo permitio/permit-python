@@ -37,7 +37,7 @@ function example(name: "pass" | "fail" | "did-not-run"): string {
 const SCHEDULED = {
   ...RUNNER_ENV,
   GITHUB_EVENT_NAME: "schedule",
-  SLACK_WEBHOOK_URL: WEBHOOK,
+  PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK,
   DRIFT_RESULT: "success",
   DRIFT_REPORT: example("pass"),
 };
@@ -292,7 +292,7 @@ describe("main", () => {
     const { io, recorded } = recordingIo({
       ...SCHEDULED,
       DRIFT_RESULT: "failure",
-      SLACK_WEBHOOK_URL: "https://example.test/hook",
+      PERMITIO_RND_SLACK_WEBHOOK_URL: "https://example.test/hook",
     });
     assert.equal(await main(io), 1);
     assert.deepEqual(recorded.calls, []);

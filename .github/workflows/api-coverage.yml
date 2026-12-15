@@ -138,7 +138,7 @@ jobs:
   # - a pass for a manual run that passed, so the Slack path can be tried on demand;
   # - an alert for anything else, with the offline tests, the spec download (and the
   #   HTTP status it got), the report and the upload each marked as it went.
-  # A post Slack refuses fails this job, and so does a missing SLACK_WEBHOOK_URL on
+  # A post Slack refuses fails this job, and so does a missing PERMITIO_RND_SLACK_WEBHOOK_URL on
   # permitio/permit-python; a fork without it posts nothing and logs a notice. Each
   # step's `if:` starts with always(), so that a step runs after a cancel or a failed
   # step before it; when the post fails, the last step says the run failed.
@@ -174,7 +174,7 @@ jobs:
           FETCH_OUTCOME: ${{ needs.coverage.outputs.fetch }}
           FETCH_STATUS: ${{ needs.coverage.outputs.fetch_status }}
           UPLOAD_OUTCOME: ${{ needs.coverage.outputs.upload }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PERMITIO_RND_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/api-coverage-slack.ts
 
       # The post above did not succeed: the checkout or Node failed, the script could not
@@ -185,8 +185,8 @@ jobs:
         if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
-          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
-          SECRET_NAME: SLACK_WEBHOOK_URL
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: PERMITIO_RND_SLACK_WEBHOOK_URL
           TITLE: ":rotating_light: API coverage alert: the API Coverage workflow failed"
           DETAIL: >-
             The API Coverage run of ${{ github.repository }} (${{ github.ref_name }})

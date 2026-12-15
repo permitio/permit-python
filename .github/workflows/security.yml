@@ -14,8 +14,8 @@ on:
   workflow_dispatch: {}
 
 # Read-only. No job writes to the repository; Slack is reached through its own
-# webhook secret, SECURITY_SLACK_WEBHOOK_URL. The gitleaks job alone also writes code
-# scanning alerts, and the notify job reads the open pull requests to count
+# webhook secret, PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL. The gitleaks job alone also
+# writes code scanning alerts, and the notify job reads the open pull requests to count
 # Dependabot's.
 permissions:
   contents: read
@@ -169,7 +169,8 @@ jobs:
         env:
           SLACK_NOTICE: verified-secrets
           LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: >-
+            ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/security-slack.ts
 
   # 3.x gets security fixes from release/3.x for 12 months after 4.0.0
@@ -318,8 +319,8 @@ jobs:
         run: .github/scripts/dependabot-queue.sh
 
       # A post Slack rejects fails the job, and so does a missing
-      # SECURITY_SLACK_WEBHOOK_URL on permitio/permit-python. A fork without it posts
-      # nothing and logs a notice.
+      # PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL on permitio/permit-python. A fork without
+      # it posts nothing and logs a notice.
       - name: Post the results to Slack
         id: post
         if: ${{ always() }}
@@ -337,7 +338,8 @@ jobs:
           RELEASE_3X_RESULT: ${{ needs.release-3x.result }}
           DEPENDABOT_OPEN: ${{ steps.queue.outputs.open }}
           DEPENDABOT_OLDEST_DAYS: ${{ steps.queue.outputs.oldest_days }}
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: >-
+            ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/security-slack.ts
 
       # The post above did not succeed: the checkout or Node failed, the script could not
@@ -354,8 +356,8 @@ jobs:
         if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
-          WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
-          SECRET_NAME: SECURITY_SLACK_WEBHOOK_URL
+          WEBHOOK: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL
           TITLE: ":rotating_light: Security alert: the weekly security scan failed"
           DETAIL: >-
             The weekly security scan of ${{ github.repository }} (${{ github.ref_name }})

@@ -1360,7 +1360,7 @@ def test_the_post_step_runs_the_slack_script_on_the_coverage_job(
         "FETCH_OUTCOME": "${{ needs.coverage.outputs.fetch }}",
         "FETCH_STATUS": "${{ needs.coverage.outputs.fetch_status }}",
         "UPLOAD_OUTCOME": "${{ needs.coverage.outputs.upload }}",
-        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+        "PERMITIO_RND_SLACK_WEBHOOK_URL": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}",
     }
     (node,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/setup-node@")]
     assert node["with"]["node-version-file"] == ".nvmrc"

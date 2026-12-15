@@ -107,7 +107,7 @@ jobs:
   # - an alert for anything else: drift found, a comparison that did not run (the
   #   schema download answered 500, the generator failed) and why, or a job that
   #   stopped or was cancelled before the comparison wrote a result.
-  # A post Slack refuses fails this job, and so does a missing SLACK_WEBHOOK_URL on
+  # A post Slack refuses fails this job, and so does a missing PERMITIO_RND_SLACK_WEBHOOK_URL on
   # permitio/permit-python; a fork without it posts nothing and logs a notice. Each
   # step's `if:` starts with always(), so that a step runs after a cancel or a failed
   # step before it; when the post fails, the last step says the run failed.
@@ -139,7 +139,7 @@ jobs:
         env:
           DRIFT_RESULT: ${{ needs.drift.result }}
           DRIFT_REPORT: ${{ needs.drift.outputs.report }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PERMITIO_RND_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/schema-drift-slack.ts
 
       # The post above did not succeed: the checkout or Node failed, the script could not
@@ -150,8 +150,8 @@ jobs:
         if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
-          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
-          SECRET_NAME: SLACK_WEBHOOK_URL
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: PERMITIO_RND_SLACK_WEBHOOK_URL
           TITLE: ":rotating_light: Schema drift alert: the Schema Drift workflow failed"
           DETAIL: >-
             The Schema Drift run of ${{ github.repository }} (${{ github.ref_name }})

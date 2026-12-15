@@ -28,7 +28,7 @@ const ENV = {
   ...PASSED,
   GITHUB_REF_NAME: "v4.1.0",
   GITHUB_EVENT_NAME: "release",
-  SLACK_WEBHOOK_URL: WEBHOOK,
+  PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK,
   RELEASE_TAG: "v4.1.0",
   RELEASE_NAME: "permit 4.1.0",
   RELEASE_URL,
@@ -231,10 +231,11 @@ describe("buildFailurePayload", () => {
 });
 
 describe("main", () => {
-  it("posts the announcement to SLACK_WEBHOOK_URL", async () => {
+  it("posts the announcement to PERMITIO_RND_SLACK_WEBHOOK_URL", async () => {
     const { io, recorded } = recordingIo({
       ...ENV,
-      SECURITY_SLACK_WEBHOOK_URL: "https://hooks.slack.com/services/T000/B000/security",
+      PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL:
+        "https://hooks.slack.com/services/T000/B000/security",
     });
     assert.equal(await main(io), 0);
     assert.equal(recorded.calls.length, 1);
@@ -290,12 +291,12 @@ describe("main", () => {
   });
 
   it("fails without a webhook on a release of the upstream repository", async () => {
-    const { io, recorded } = recordingIo({ ...ENV, SLACK_WEBHOOK_URL: "" });
+    const { io, recorded } = recordingIo({ ...ENV, PERMITIO_RND_SLACK_WEBHOOK_URL: "" });
     assert.equal(await main(io), 1);
     assert.equal(recorded.calls.length, 0);
     assert.match(
       recorded.lines[0] ?? "",
-      /^::error title=Slack not configured::SLACK_WEBHOOK_URL is not set/,
+      /^::error title=Slack not configured::PERMITIO_RND_SLACK_WEBHOOK_URL is not set/,
     );
   });
 
@@ -304,13 +305,13 @@ describe("main", () => {
       ...ENV,
       GITHUB_REPOSITORY: "someone/permit-python",
       RELEASE_URL: "https://github.com/someone/permit-python/releases/tag/v4.1.0",
-      SLACK_WEBHOOK_URL: "",
+      PERMITIO_RND_SLACK_WEBHOOK_URL: "",
     });
     assert.equal(await main(io), 0);
     assert.equal(recorded.calls.length, 0);
     assert.match(
       recorded.lines[0] ?? "",
-      /^::notice title=Slack not configured::SLACK_WEBHOOK_URL is not set/,
+      /^::notice title=Slack not configured::PERMITIO_RND_SLACK_WEBHOOK_URL is not set/,
     );
   });
 

@@ -180,7 +180,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "security-weekly",
     channel: "security",
-    secretName: "SECURITY_SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
     main: securityMain,
     env: {
       GITHUB_EVENT_NAME: "schedule",
@@ -420,7 +420,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "security-verified-secrets",
     channel: "security",
-    secretName: "SECURITY_SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
     main: securityMain,
     env: { GITHUB_EVENT_NAME: "schedule", SLACK_NOTICE: "verified-secrets" },
     cases: [
@@ -466,7 +466,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "release",
     channel: "rnd",
-    secretName: "SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_RND_SLACK_WEBHOOK_URL",
     main: releaseMain,
     env: {
       GITHUB_EVENT_NAME: "release",
@@ -616,7 +616,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "outside-prs",
     channel: "github-support",
-    secretName: "GH_SUPPORT_SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
     main: outsidePrsMain,
     env: {
       GITHUB_EVENT_NAME: "pull_request_target",

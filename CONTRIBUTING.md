@@ -331,7 +331,7 @@ reads a Slack webhook; that `outside-prs.yml` runs only the steps they list, on 
 they name, with nothing of the pull request but its number, title and author (see
 [CI](#ci)), and they run its step that reads the author's access, with a stand-in for `gh`;
 and that the workflows read no secret but those listed under
-[Repository secrets](#repository-secrets);
+[Organization secrets](#organization-secrets);
 `test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
 `test_api_coverage.py` read `schema-drift.yml` and `api-coverage.yml` with yq and check what
 their notify jobs hand to the Slack scripts (`test_api_coverage.py` also runs the spec
@@ -459,12 +459,12 @@ passed or not (see [Leftover scratch environments](#leftover-scratch-environment
   serve, raise the SDK's error for its 404. The module runs only against the cloud PDP and
   skips anywhere else, so this job fails if any of its tests is skipped.
 
-A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
-no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
-opened, while Dependabot is the one that last updated it, the `pytest` job skips its e2e
-steps, runs the suite with `-m "not e2e"` and says so in its job summary, and both `e2e`
-legs are skipped. The e2e tests run on `main` once the pull request merges. A push by anyone
-else to that pull request runs them as usual.
+A run GitHub starts for Dependabot gets Dependabot secrets, not the organization's, so it
+has no `PERMITIO_SDK_CI_PROJECT_API_KEY` and cannot create a scratch environment. On a pull
+request Dependabot opened, while Dependabot is the one that last updated it, the `pytest`
+job skips its e2e steps, runs the suite with `-m "not e2e"` and says so in its job summary,
+and both `e2e` legs are skipped. The e2e tests run on `main` once the pull request merges.
+A push by anyone else to that pull request runs them as usual.
 
 The jobs set:
 
@@ -490,10 +490,13 @@ The jobs set:
 `tests/test_environment_copy_e2e.py`, the e2e test of `environments.copy_async()` and
 `get_copy_result()`, needs a project-level key, which the scratch environment's key is not.
 So the jobs above leave it out (`--ignore`), and the `Environment copy test (project-level
-key)` step of `pytest` runs it on its own, with
-`PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
-that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
-fixed keys in the CI project, which concurrent runs share. The test makes two environments
+key)` step of `pytest` runs it on its own, with `PROJECT_PDP_API_KEY` set to
+`PERMITIO_SDK_CI_PROJECT_API_KEY`, the CI project's key. That step runs on pushes to `main`
+only, so a pull request or a release does not run the test: every package installed from
+`uv.lock` runs in its pytest process, beside the key, and on a pull request that may be a
+dependency nobody has reviewed yet. No other test gets that key:
+`tests/endpoints/test_envs.py` would use it to make and delete environments with fixed keys
+in the CI project, which concurrent runs share. The test makes two environments
 and deletes both when it ends, passed or failed. In CI their keys are
 `<COPY_ENV_PREFIX>-source` and `<COPY_ENV_PREFIX>-target`, where the step sets
 `COPY_ENV_PREFIX` to `python-sdk-ci-<run id>-<attempt>-copy` and records it in
@@ -546,7 +549,7 @@ reports the environment deleted only once a GET by its id and one by its key bot
 404, and deletes it again while either still finds it. When it cannot, the step logs a
 `Scratch env leaked` warning that says what the API answered, adds it to the job summary,
 and fails; the job goes on (`continue-on-error`), since a leak says nothing about the SDK.
-The script gets `PROJECT_API_KEY` in its environment, never on its command line, and runs
+The script gets the key in its environment as `PROJECT_API_KEY`, never on its command line, and runs
 as `python3 -I`, so no `PYTHON*` variable a test step wrote to `$GITHUB_ENV` reaches it.
 
 A run killed before its last step, a lost runner, or a delete that fails still leaves an
@@ -570,9 +573,9 @@ The sweep deletes nothing until asked. To delete:
 Each run's job summary lists the leftovers it found, with their id, creation time and age,
 and what became of each, and counts the younger CI environments it kept. It exits 1 when a
 leftover it tried to delete still exists, and 2 when it did not run: the listing failed, or
-`PROJECT_API_KEY` is not set. Its `Notify Slack` job posts to the channel the
-`SLACK_WEBHOOK_URL` secret points to, on a scheduled run that found a leftover or did not
-pass, a cancelled one included, and on every manual run.
+`PERMITIO_SDK_CI_PROJECT_API_KEY` is not set. Its `Notify Slack` job posts to the channel
+the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to, on a scheduled run that found a
+leftover or did not pass, a cancelled one included, and on every manual run.
 `.github/scripts/scratch-env-sweep-slack.ts` words the message from the sweep job's result
 and counts, and says which of these happened:
 
@@ -657,8 +660,8 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
 [Secret scanning](#secret-scanning)) and posts the results to the Slack channel
-`SECURITY_SLACK_WEBHOOK_URL` points to. `.github/scripts/security-slack.ts` words the
-message:
+`PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL` points to. `.github/scripts/security-slack.ts`
+words the message:
 
 - An alert, with a header and `:rotating_light:`, for a HIGH or CRITICAL advisory, a
   verified secret, or any part of the run that failed, was cancelled or did not run: the
@@ -703,7 +706,7 @@ with `.github/scripts/install-release-binary.sh`, or have a maintainer add the a
 that list (Settings, Actions, General) before a pull request uses it.
 
 `.github/workflows/outside-prs.yml` posts each pull request that someone outside the team
-opens to the #github-support channel (see [Repository secrets](#repository-secrets)). It
+opens to the #github-support channel (see [Organization secrets](#organization-secrets)). It
 runs on `pull_request_target`, which GitHub blocks in public repositories unless an Actions
 event policy allows it, so it needs an organization policy that allows `pull_request_target`
 for the path `.github/workflows/outside-prs.yml`. Without one, or once the file has another
@@ -778,20 +781,23 @@ does not update those pins: to move one, change the version and the checksum, ta
 release's `checksums.txt`, in every workflow that installs it. `test_secret_scans.py` checks
 that they pin the same gitleaks.
 
-### Repository secrets
+### Organization secrets
 
-The workflows read three repository secrets, one secret the organization shares with the
-repository, and no other:
+The workflows read four secrets, all of them the organization's, and no other. Each name
+starts with `PERMITIO_` because GitHub refuses secret names that start with `GITHUB_`, and
+so that none collides with a repository secret: a repository secret with the same name as
+an organization secret wins.
 
-- `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
-  and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
-  scratch environment with it, read that environment's API key, and delete the environment
-  when they end. The `pytest` job also gives it to
-  `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
-  key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
-  get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
-  tests (see [End-to-end tests](#end-to-end-tests)). `scratch-env-sweep.yml` lists the
-  scratch environments those jobs left behind with it, and deletes them once asked (see
+- `PERMITIO_SDK_CI_PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in
+  `test.yml`). The `pytest` and `e2e` jobs of `test.yml`, on pull requests, on `main` and in
+  each release, create their scratch environment with it, read that environment's API key,
+  and delete the environment when they end. On a push to `main`, the `pytest` job also
+  gives it to `tests/test_environment_copy_e2e.py`, and to no other test, as that test's
+  project-level key, and deletes that test's environments with it. The runs GitHub starts
+  for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
+  skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
+  `scratch-env-sweep.yml` lists the scratch environments those jobs left behind with it,
+  and deletes them once asked (see
   [Leftover scratch environments](#leftover-scratch-environments)).
 
   The key is project-level (the environment-copy step fails unless it is). It can create,
@@ -801,25 +807,27 @@ repository, and no other:
   environment-copy step is the exception: `copy_async()` and `get_copy_result()` accept
   only a project-level or organization-level key, so the step runs a pytest process with
   the key in its environment, and every package installed from `uv.lock` can run code in
-  that process. A compromised dependency that reaches `main`, for example through a
-  Dependabot update, would get the key on the next run there. A Dependabot pull request's
-  own run has no `PROJECT_API_KEY`. The alternative is a throwaway project with nothing
-  else in it, and a second secret holding that project's key for this one step, so that a
-  leaked key reaches only that project. The repository keeps the one key for now
-  (PER-20664). If it leaks, revoke it in the CI project and store a new one.
-- `SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which the `Notify
-  Slack` jobs of `schema-drift.yml`, `api-coverage.yml` and `scratch-env-sweep.yml`, and the
-  `Announce the release in Slack` job of `python-sdk-publish.yml`, post to.
-- `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
-  the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
-- `GH_SUPPORT_SLACK_WEBHOOK_URL`, which the organization shares with the repository: the
-  Slack incoming webhook of the #github-support channel, which the `Notify Slack` job of
-  `outside-prs.yml` posts to when someone outside the team opens a pull request. An author
-  with write, maintain or admin access to the repository is on the team, and a bot's pull
-  request is skipped; when GitHub does not give the author's access, `author_association`
-  decides. The workflow was copied from `permitio/opal`'s `outside-prs.yml`
-  (permitio/opal#1047), and here posts through `.github/scripts/outside-prs-slack.ts`.
-  GitHub refuses secret names that start with `GITHUB_`.
+  that process. So the step runs on pushes to `main` only, after review, and never on a
+  pull request. A compromised dependency that reaches `main`, for example through a
+  Dependabot update, would still get the key on the next run there. The alternative is a
+  throwaway project with nothing else in it, and a second secret holding that project's
+  key for this one step, so that a leaked key reaches only that project. The repository
+  keeps the one key for now (PER-20664). If it leaks, revoke it in the CI project and store
+  a new one.
+- `PERMITIO_RND_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which
+  the `Notify Slack` jobs of `schema-drift.yml`, `api-coverage.yml` and
+  `scratch-env-sweep.yml`, and the `Announce the release in Slack` job of
+  `python-sdk-publish.yml`, post to.
+- `PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security
+  channel, which the `Notify Slack` and `TruffleHog (verified secrets)` jobs of
+  `security.yml` post to.
+- `PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the
+  #github-support channel, which the `Notify Slack` job of `outside-prs.yml` posts to when
+  someone outside the team opens a pull request. An author with write, maintain or admin
+  access to the repository is on the team, and a bot's pull request is skipped; when GitHub
+  does not give the author's access, `author_association` decides. The workflow was copied
+  from `permitio/opal`'s `outside-prs.yml` (permitio/opal#1047), and here posts through
+  `.github/scripts/outside-prs-slack.ts`.
 
 Without its webhook, a job on `permitio/permit-python` fails, so a weekly scan or a release
 nobody was told about shows red in Actions; on a fork, or a pull request's run,
@@ -829,15 +837,18 @@ nobody was told about shows red in Actions; on a fork, or a pull request's run,
 webhook.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
-reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
-to PyPI with no secret. Keep no other secret in the repository: delete any
-secret that no workflow reads, and revoke the credential behind it where it was issued.
+reads `PERMITIO_SDK_CI_PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)),
+and publishes to PyPI with no secret. `release/3.x` keeps its own workflows, which read the
+repository's secrets under their former names (`PROJECT_API_KEY`, `SLACK_WEBHOOK_URL` and
+`SECURITY_SLACK_WEBHOOK_URL`). Keep no other secret in the repository: delete any secret that
+no workflow on any branch reads, and revoke the credential behind it where it was issued.
 
 `test_ci_checks.py` reads every workflow, every local action and `.github/dependabot.yml`.
 It fails when they read a secret this list leaves out, when nothing reads a secret the list
 names, or when they read secrets without naming one: `toJSON(secrets)`, a computed
-`secrets[...]` index, or `secrets: inherit`. To add a secret, add it to this list and to
-`REPOSITORY_SECRETS` in that test in the same change.
+`secrets[...]` index, or `secrets: inherit`, and it fails on a read of a former repository
+secret name. To add a secret, add it to this list and to `ORGANIZATION_SECRETS` in that test
+in the same change.
 
 ## Regenerating the sync stubs
 
@@ -932,7 +943,8 @@ workflow itself.
 
 The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
 the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
-the `SLACK_WEBHOOK_URL` secret points to, with `.github/scripts/schema-drift-slack.ts`. It
+the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to, with
+`.github/scripts/schema-drift-slack.ts`. It
 runs after the drift job whatever its result, a cancelled run included, posts an alert for
 every scheduled run that did not pass, and posts the result of every manual run, so Run
 workflow tries the Slack path on demand. A post that Slack rejects, or a missing secret on
@@ -1256,7 +1268,8 @@ pass:
   `workflow_call`, as `CI` runs them on a pull request: the `pytest` job with its e2e
   tests, the offline tests on every supported Python, the secret scan, the CI script tests
   and the rest. It takes about ten minutes, and its e2e jobs create and delete scratch
-  environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
+  environments in the CI project with `PERMITIO_SDK_CI_PROJECT_API_KEY`. Its `CI` job must
+  pass. In a
   release, `test.yml` skips the dependency audit and its pull request comment (the
   Security Gate below replaces them), dependency review, the docs build (`docs-deploy.yml`
   builds the site on release), and `e2e-unpinned-pdp` and the coverage report, which are
@@ -1291,17 +1304,17 @@ Then three jobs, each of which runs only if the one before it passed:
    `Release tags` ruleset (Settings, Rules) lets only the organization's and the
    repository's admins create, move or delete tags matching `v[0-9]*` or `[0-9]*`.
 
-Releases read one secret, `PROJECT_API_KEY`, which the release passes by name to the
-**Tests** run (see [Repository secrets](#repository-secrets)). The publish job has no token
-to fall back on: if PyPI does not accept the job as a trusted publisher, the upload fails
-and nothing is published. To
+Releases read one secret, `PERMITIO_SDK_CI_PROJECT_API_KEY`, which the release passes by
+name to the **Tests** run (see [Organization secrets](#organization-secrets)). The publish
+job has no token to fall back on: if PyPI does not accept the job as a trusted publisher,
+the upload fails and nothing is published. To
 recover, fix the trusted publisher on pypi.org and re-run the failed job within 7 days,
 while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a PyPI API
 token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
 publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
 **Announce the release in Slack** runs once every other job has ended, whatever their
-results, and posts to the channel `SLACK_WEBHOOK_URL` points to
+results, and posts to the channel `PERMITIO_RND_SLACK_WEBHOOK_URL` points to
 (`.github/scripts/release-slack.ts`). When **Publish to PyPI** passed, it posts the version,
 the release's name and link, the PyPI link, and whether it is the Latest release from `main`
 or a security release from a maintenance branch. When any job failed or was cancelled, it

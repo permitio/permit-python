@@ -854,7 +854,7 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
 
 POST_LOCATIONS = "Post where the verified secrets are to Slack"
 POST_RESULTS = "Post the results to Slack"
-SECURITY_WEBHOOK = "${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}"
+SECURITY_WEBHOOK = "${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}"
 SECURITY_SLACK = "node .github/scripts/security-slack.ts"
 
 
@@ -873,7 +873,7 @@ def test_where_the_verified_secrets_are_goes_to_the_security_webhook(
     assert post["env"] == {
         "SLACK_NOTICE": "verified-secrets",
         "LOCATIONS_FILE": "${{ runner.temp }}/trufflehog-locations.txt",
-        "SECURITY_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
+        "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
     }
 
 
@@ -1027,7 +1027,7 @@ def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
         "RELEASE_3X_RESULT": "${{ needs.release-3x.result }}",
         "DEPENDABOT_OPEN": f"${{{{ steps.{queue['id']}.outputs.open }}}}",
         "DEPENDABOT_OLDEST_DAYS": f"${{{{ steps.{queue['id']}.outputs.oldest_days }}}}",
-        "SECURITY_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
+        "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
     }
 
 

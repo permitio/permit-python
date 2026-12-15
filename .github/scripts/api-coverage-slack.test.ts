@@ -23,7 +23,7 @@ function example(name: "pass" | "fail" | "did-not-run"): string {
 const SCHEDULED: Readonly<Record<string, string>> = {
   ...RUNNER_ENV,
   GITHUB_EVENT_NAME: "schedule",
-  SLACK_WEBHOOK_URL: WEBHOOK,
+  PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK,
   COVERAGE_RESULT: "success",
   COVERAGE_REPORT: example("pass"),
   TESTS_OUTCOME: "success",

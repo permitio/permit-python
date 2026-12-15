@@ -565,7 +565,7 @@ def workflow() -> dict[str, Any]:
 COPY_TEST = "tests/test_environment_copy_e2e.py"
 COPY_STEP = "Environment copy test (project-level key)"
 # The expression a step reads the CI project's key with, not a key.
-PROJECT_KEY_EXPRESSION = "${{ secrets.PROJECT_API_KEY }}"
+PROJECT_KEY_EXPRESSION = "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"
 
 
 def steps_running(workflow: dict[str, Any], job: str, text: str) -> list[dict[str, Any]]:
@@ -600,7 +600,10 @@ def test_only_one_step_runs_the_environment_copy_test_and_only_it_has_the_projec
     # suite with the scratch environment's key leaves the module out, so none skips it.
     steps = workflow["jobs"]["pytest"]["steps"]
     (copy,) = [s for s in steps if s.get("name") == COPY_STEP]
-    assert copy["if"] == "env.RUN_E2E == 'true'"
+    # Every package in uv.lock runs beside the key, so the step runs on a push to main
+    # only: never on a pull request, whose lock may hold a dependency nobody reviewed.
+    assert copy["if"] == "env.RUN_E2E == 'true' && github.event_name == 'push'"
+    assert workflow["on"]["push"] == {"branches": ["main"]}
     # A failure here fails the job: the test is not advisory.
     assert "continue-on-error" not in copy
     assert copy["env"]["PROJECT_PDP_API_KEY"] == PROJECT_KEY_EXPRESSION

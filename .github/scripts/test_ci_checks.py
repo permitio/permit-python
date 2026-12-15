@@ -5,7 +5,7 @@ may skip the audit action's gate step or the steps and jobs that run the action,
 test.yml's audit job in a release, and no workflow but the release workflow may read
 RELEASE_SKIP_AUDIT_GATE. The release must build only after its branch check
 (test_check_release_branch.py runs it) and after test.yml, to which it grants every
-permission test.yml's jobs ask for and passes PROJECT_API_KEY by name.
+permission test.yml's jobs ask for and passes PERMITIO_SDK_CI_PROJECT_API_KEY by name.
 
 The CI job, the job-list check and the local actions' shellcheck are bash in a workflow
 `run:` block, and so is the dependency-audit action's gate step. These tests read each
@@ -922,9 +922,9 @@ def test_workflow_hardening_runs_a_pinned_zizmor(workflow: dict[str, Any]) -> No
 
 # --- Dependabot pull requests ---------------------------------------------------
 
-# A run GitHub starts for Dependabot gets Dependabot's secrets, so PROJECT_API_KEY is
-# empty there. github.actor alone is whoever acted last, so the pull request's author
-# must be Dependabot too.
+# A run GitHub starts for Dependabot gets Dependabot's secrets, so PROJECT_API_KEY
+# (PERMITIO_SDK_CI_PROJECT_API_KEY) is empty there. github.actor alone is whoever acted
+# last, so the pull request's author must be Dependabot too.
 DEPENDABOT_PR = (
     "github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'"
 )
@@ -1062,8 +1062,12 @@ def test_the_release_builds_only_after_the_branch_check_and_the_tests(
     assert not {"if", "continue-on-error"} & (jobs["branch-check"].keys() | jobs["test"].keys())
     assert jobs["test"]["uses"] == "./.github/workflows/test.yml"
     # By name: `secrets: inherit` would hand test.yml every secret the release can read.
-    assert jobs["test"]["secrets"] == {"PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}"}
-    assert workflow["on"]["workflow_call"] == {"secrets": {"PROJECT_API_KEY": {"required": True}}}
+    key = "PERMITIO_SDK_CI_PROJECT_API_KEY"
+    assert jobs["test"]["secrets"] == {key: f"${{{{ secrets.{key} }}}}"}
+    assert workflow["on"]["workflow_call"] == {"secrets": {key: {"required": True}}}
+    # A called workflow gets only the secrets passed to it, so test.yml reads no other.
+    read = {name for _, name in secret_reads(workflow["jobs"], "")} - {"GITHUB_TOKEN"}
+    assert read == {key}
 
 
 def test_a_second_release_waits_rather_than_cancelling_the_first(publish: dict[str, Any]) -> None:
@@ -1707,7 +1711,7 @@ def test_outside_prs_uses_nothing_of_the_event_but_the_number_title_and_author(
             "github.event.pull_request.user.login",
             "github.repository",
             "github.token",
-            "secrets.GH_SUPPORT_SLACK_WEBHOOK_URL",
+            "secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
             "steps.access.outputs.permission",
         ]
     )
@@ -1777,7 +1781,9 @@ def test_outside_prs_runs_these_steps_and_no_others_with_a_token_that_reads(
                 "PR_AUTHOR": expression("github.event.pull_request.user.login"),
                 "PR_AUTHOR_ASSOCIATION": expression("github.event.pull_request.author_association"),
                 "PR_AUTHOR_PERMISSION": expression("steps.access.outputs.permission"),
-                "GH_SUPPORT_SLACK_WEBHOOK_URL": expression("secrets.GH_SUPPORT_SLACK_WEBHOOK_URL"),
+                "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL": expression(
+                    "secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL"
+                ),
             },
             "run": OUTSIDE_PRS_SCRIPT,
         },
@@ -1786,8 +1792,8 @@ def test_outside_prs_runs_these_steps_and_no_others_with_a_token_that_reads(
             "if": expression("always() && steps.post.outcome != 'success'"),
             "shell": "bash",
             "env": {
-                "WEBHOOK": expression("secrets.GH_SUPPORT_SLACK_WEBHOOK_URL"),
-                "SECRET_NAME": "GH_SUPPORT_SLACK_WEBHOOK_URL",
+                "WEBHOOK": expression("secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL"),
+                "SECRET_NAME": "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
                 "TITLE": ":x: Outside PR alert: the Outside PRs to Slack workflow failed",
                 "DETAIL": (
                     f"Pull request #{expression('github.event.pull_request.number')} of "
@@ -1866,17 +1872,24 @@ def test_a_refused_read_fails_the_step_and_gives_no_access(
 
 # --- secrets in every workflow, local action and dependabot.yml ---------------
 
-# The secrets the workflows may read: the repository's, and GH_SUPPORT_SLACK_WEBHOOK_URL,
-# which the organization shares with it. CONTRIBUTING.md ("Repository secrets") lists them
-# with the jobs that read them; change both together.
-REPOSITORY_SECRETS = {
-    "GH_SUPPORT_SLACK_WEBHOOK_URL",
-    "PROJECT_API_KEY",
-    "SECURITY_SLACK_WEBHOOK_URL",
-    "SLACK_WEBHOOK_URL",
+# The secrets the workflows may read, all of them the organization's. CONTRIBUTING.md
+# ("Organization secrets") lists them with the jobs that read them; change both together.
+ORGANIZATION_SECRETS = {
+    "PERMITIO_RND_SLACK_WEBHOOK_URL",
+    "PERMITIO_SDK_CI_PROJECT_API_KEY",
+    "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
+    "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
 }
+# The names of the repository's own secrets, which the workflows read before. release/3.x
+# still reads them; the workflows here must not.
+REPOSITORY_SECRET_NAMES = [
+    "PROJECT_API_KEY",
+    "SLACK_WEBHOOK_URL",
+    "SECURITY_SLACK_WEBHOOK_URL",
+    "GH_SUPPORT_SLACK_WEBHOOK_URL",
+]
 # Plus the token GitHub makes for each run, which nobody stores.
-READABLE_SECRETS = REPOSITORY_SECRETS | {"GITHUB_TOKEN"}
+READABLE_SECRETS = ORGANIZATION_SECRETS | {"GITHUB_TOKEN"}
 # A string literal of an expression (a quote inside one is doubled), or the expression's end.
 LITERAL_OR_END = re.compile(r"'(?:[^']|'')*'|\}\}")
 # `secrets` as a context, not a property (`inputs.secrets`) or part of a longer name.
@@ -1950,16 +1963,18 @@ def secret_problems(github: Path) -> list[str]:
         if name is None:
             problems.append(f"{where} reads secrets without naming one; use secrets.NAME")
         elif name not in READABLE_SECRETS:
-            problems.append(f"{where} reads secrets.{name}, which REPOSITORY_SECRETS does not list")
+            problems.append(
+                f"{where} reads secrets.{name}, which ORGANIZATION_SECRETS does not list"
+            )
     read_names = {name for _, name in reads}
     problems.extend(
-        f"nothing reads {name}; take it out of REPOSITORY_SECRETS and CONTRIBUTING.md"
-        for name in sorted(REPOSITORY_SECRETS - read_names)
+        f"nothing reads {name}; take it out of ORGANIZATION_SECRETS and CONTRIBUTING.md"
+        for name in sorted(ORGANIZATION_SECRETS - read_names)
     )
     return problems
 
 
-def test_workflows_read_only_the_repository_secrets() -> None:
+def test_workflows_read_only_the_organization_secrets() -> None:
     assert secret_problems(REPO_ROOT / ".github") == []
 
 
@@ -1970,12 +1985,15 @@ def plant_github(tmp_path: Path, steps: list[dict[str, Any]] | None = None) -> P
     job = {
         "runs-on": "ubuntu-24.04",
         "env": {
-            "PROJECT_API_KEY": "${{ secrets.PROJECT_API_KEY }}",
-            "SECURITY_WEBHOOK": "${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}",
-            "GH_SUPPORT_WEBHOOK": "${{ secrets.GH_SUPPORT_SLACK_WEBHOOK_URL }}",
+            "PROJECT_API_KEY": "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}",
+            "SECURITY_WEBHOOK": "${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}",
+            "SUPPORT_WEBHOOK": "${{ secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL }}",
         },
         "steps": [
-            {"run": 'echo "$WEBHOOK"', "env": {"WEBHOOK": "${{ secrets.SLACK_WEBHOOK_URL }}"}},
+            {
+                "run": 'echo "$WEBHOOK"',
+                "env": {"WEBHOOK": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}"},
+            },
             *(steps or []),
         ],
     }
@@ -1995,7 +2013,7 @@ def test_secret_check_passes_on_a_workflow_that_reads_the_listed_secrets(tmp_pat
         {"run": "echo", "env": {"VALUE": "${{ inputs.secrets }}"}},
         {"run": "echo", "env": {"VALUE": "${{ steps.read.outputs.secrets-file }}"}},
         {"run": "echo", "env": {"TOKEN": "${{ secrets.GITHUB_TOKEN }}"}},
-        {"run": "echo", "env": {"HOOK": "${{ Secrets . slack_webhook_url }}"}},
+        {"run": "echo", "env": {"HOOK": "${{ Secrets . permitio_rnd_slack_webhook_url }}"}},
     ],
     ids=[
         "word in a script",
@@ -2005,7 +2023,7 @@ def test_secret_check_passes_on_a_workflow_that_reads_the_listed_secrets(tmp_pat
         "listed name in another case",
     ],
 )
-def test_secret_check_passes_on_what_reads_no_repository_secret(
+def test_secret_check_passes_on_what_reads_no_other_secret(
     tmp_path: Path, step: dict[str, Any]
 ) -> None:
     assert secret_problems(plant_github(tmp_path, [step])) == []
@@ -2024,6 +2042,13 @@ def test_secret_check_passes_on_what_reads_no_repository_secret(
         (
             {"run": "echo", "env": {"TOKEN": "${{ secrets['DEPLOY_TOKEN'] }}"}},
             "jobs.test.steps[1].env.TOKEN reads secrets.DEPLOY_TOKEN, which",
+        ),
+        *(
+            (
+                {"run": "echo", "env": {"OLD": f"${{{{ secrets.{name} }}}}"}},
+                f"jobs.test.steps[1].env.OLD reads secrets.{name}, which",
+            )
+            for name in REPOSITORY_SECRET_NAMES
         ),
         (
             {"run": "echo", "env": {"TOKEN": "${{ SECRETS.pypi_token }}"}},
@@ -2053,6 +2078,7 @@ def test_secret_check_passes_on_what_reads_no_repository_secret(
     ids=[
         "unlisted name",
         "unlisted index",
+        *(f"repository's {name}" for name in REPOSITORY_SECRET_NAMES),
         "context in capitals",
         "spaced index",
         "expression on two lines",
@@ -2116,9 +2142,8 @@ def test_secret_check_fails_when_a_listed_secret_is_no_longer_read(tmp_path: Pat
     workflow = read_workflow(github / "workflows" / "planted.yml")
     del workflow["jobs"]["test"]["steps"][0]["env"]
     (github / "workflows" / "planted.yml").write_text(json.dumps(workflow), encoding="utf-8")
-    assert secret_problems(github) == [
-        "nothing reads SLACK_WEBHOOK_URL; take it out of REPOSITORY_SECRETS and CONTRIBUTING.md"
-    ]
+    problem = "nothing reads PERMITIO_RND_SLACK_WEBHOOK_URL; take it out of ORGANIZATION_SECRETS"
+    assert secret_problems(github) == [f"{problem} and CONTRIBUTING.md"]
 
 
 def test_secret_check_fails_when_it_reads_no_secret(tmp_path: Path) -> None:

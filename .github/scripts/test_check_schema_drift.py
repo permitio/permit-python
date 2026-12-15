@@ -815,7 +815,7 @@ def test_the_post_step_runs_the_slack_script_on_the_drift_job_result(
     assert post["env"] == {
         "DRIFT_RESULT": "${{ needs.drift.result }}",
         "DRIFT_REPORT": "${{ needs.drift.outputs.report }}",
-        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+        "PERMITIO_RND_SLACK_WEBHOOK_URL": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}",
     }
     # Node comes from .nvmrc, as in security.yml; the script needs no package.
     (node,) = [step for step in steps if str(step.get("uses", "")).startswith(SETUP_NODE)]

@@ -23,9 +23,9 @@
 //
 // Input, through the environment:
 // - SLACK_NOTICE: weekly or verified-secrets.
-// - SECURITY_SLACK_WEBHOOK_URL: the incoming webhook, https://hooks.slack.com/services/...
-//   When it is not set, slack.ts's runStep fails the step on a run of the upstream
-//   repository, and skips the post with a notice on a fork's.
+// - PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: the incoming webhook,
+//   https://hooks.slack.com/services/... When it is not set, slack.ts's runStep fails the
+//   step on a run of the upstream repository, and skips the post with a notice on a fork's.
 // - GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA, GITHUB_REF_NAME and
 //   GITHUB_EVENT_NAME come from the runner.
 // - weekly: AUDIT_SUMMARY, the file `format_audit.py --json` wrote from the audit job's
@@ -42,8 +42,8 @@
 // - verified-secrets: LOCATIONS_FILE, which trufflehog-verified.sh writes.
 //
 // Exit codes: 0 posted, nothing to post, or no webhook on a fork (a notice); 1 Slack did
-// not take the message, SECURITY_SLACK_WEBHOOK_URL is not a Slack webhook, or it is not
-// set on the upstream repository; 2 an input is missing or invalid. On 1 or 2, for the
+// not take the message, PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL is not a Slack webhook,
+// or it is not set on the upstream repository; 2 an input is missing or invalid. On 1 or 2, for the
 // weekly message the notify job's last step posts that the run failed, without this
 // script; for where the verified secrets are, the weekly message says that post failed.
 
@@ -74,7 +74,7 @@ import {
   type SlackPayload,
 } from "./slack.ts";
 
-export const SECRET_NAME = "SECURITY_SLACK_WEBHOOK_URL";
+export const SECRET_NAME = "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL";
 const MAX_PACKAGE_LINES = 10;
 const MAX_LIST_LINES = 10;
 // A Dependabot pull request older than this many days is overdue.
@@ -852,8 +852,8 @@ async function build(env: Env): Promise<Message | { readonly nothing: string }> 
       what: `the weekly security ${message.level}`,
       secretName: SECRET_NAME,
       notConfigured:
-        `${SECRET_NAME} is not set on this repository, so the weekly security scan's ` +
-        "results were not posted. Add the secret to post them.",
+        `${SECRET_NAME} is not set for this repository, so the weekly security scan's ` +
+        "results were not posted. Share the organization secret with the repository to post them.",
     };
   }
   const locations = await readLocations(required(env, "LOCATIONS_FILE"));

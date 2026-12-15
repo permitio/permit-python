@@ -76,7 +76,7 @@ jobs:
       contents: read
       pull-requests: write # test.yml's comment and dependency-review jobs ask for it; both skip here
     secrets:
-      PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+      PERMITIO_SDK_CI_PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
 
   # Split into build -> scan -> publish with hard `needs:` edges rather than
   # bolting a scanner step onto the front of the publish job. A step that fails
@@ -375,9 +375,10 @@ jobs:
   #
   # always(): it runs after any job before it failed or was cancelled, the run cancelled
   # included, and each step's `if:` starts with always() as well, so that a step runs
-  # after a cancel or a failed step before it. No job needs it, so nothing it does can stop or fail the publish; a post
-  # Slack refuses, or a missing SLACK_WEBHOOK_URL on permitio/permit-python, fails this
-  # job alone. Like the rest of this file, it runs as it is at the tagged commit.
+  # after a cancel or a failed step before it. No job needs it, so nothing it does can
+  # stop or fail the publish; a post Slack refuses, or a missing
+  # PERMITIO_RND_SLACK_WEBHOOK_URL on permitio/permit-python, fails this job alone. Like
+  # the rest of this file, it runs as it is at the tagged commit.
   notify:
     name: Announce the release in Slack
     runs-on: ubuntu-24.04
@@ -427,7 +428,7 @@ jobs:
           RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
           RELEASE_BRANCH: ${{ needs.branch-check.outputs.branch }}
           LATEST_TAG: ${{ steps.latest.outputs.tag }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PERMITIO_RND_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/release-slack.ts
 
       # The post above did not succeed: the checkout or Node failed, the script could not
@@ -438,8 +439,8 @@ jobs:
         if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
-          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
-          SECRET_NAME: SLACK_WEBHOOK_URL
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: PERMITIO_RND_SLACK_WEBHOOK_URL
           TITLE: ":x: Release alert: the release workflow failed"
           DETAIL: >-
             The release workflow for ${{ github.event.release.tag_name }} could not post its
