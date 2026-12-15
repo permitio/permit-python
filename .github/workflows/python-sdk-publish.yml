@@ -484,7 +484,8 @@ jobs:
           # character is an emoji, which counts as two.
           jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
             def inert:
-              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              gsub("[\t\n\r\u000b\u000c\u0085\u2028\u2029]+"; " ")
+              | gsub("[[:cntrl:]]|\\p{Cf}"; "")
               | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
               | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
               | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)

@@ -1498,6 +1498,8 @@ HOSTILE_DETAILS = [
     ),
     ("v1\n\n*  line two\tend", f"v1 {chr(0x2217)}  line two end"),
     (f"a{chr(0x202E)}b{chr(0x200B)}c{chr(7)}d", "abcd"),
+    # Unicode's other line breaks: NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR.
+    (f"a{chr(0x85)}b{chr(0x2028)}c{chr(0x2029)}{chr(0x2028)}d", "a b c d"),
 ]
 
 
