@@ -282,8 +282,8 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
 workflows fails its job when Slack rejects it, and that the workflows read no secret but
-those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
-workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
+those listed under [Organization secrets](#organization-secrets); `test_check_docs_build.py` reads
+both workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
 step, read with yq, and `test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
 `test_check_release_branch.py` runs the branch check, and the steps of `python-sdk-publish.yml`
@@ -340,12 +340,12 @@ passed or not:
   serve, raise the SDK's error for its 404. The module runs only against the cloud PDP and
   skips anywhere else, so this job fails if any of its tests is skipped.
 
-A run GitHub starts for Dependabot gets Dependabot secrets, not the repository's, so it has
-no `PROJECT_API_KEY` and cannot create a scratch environment. On a pull request Dependabot
-opened, while Dependabot is the one that last updated it, the `pytest` jobs skip their e2e
-steps, run the suite with `-m "not e2e"` and say so in their job summary, and both `e2e`
-legs are skipped. The e2e tests run on `main` once the pull request merges. A push by anyone
-else to that pull request runs them as usual.
+A run GitHub starts for Dependabot gets Dependabot secrets, not the organization's, so it has
+no `PERMITIO_SDK_CI_PROJECT_API_KEY` and cannot create a scratch environment. On a pull
+request Dependabot opened, while Dependabot is the one that last updated it, the `pytest`
+jobs skip their e2e steps, run the suite with `-m "not e2e"` and say so in their job
+summary, and both `e2e` legs are skipped. The e2e tests run on `main` once the pull
+request merges. A push by anyone else to that pull request runs them as usual.
 
 The jobs set:
 
@@ -372,10 +372,10 @@ The jobs set:
 `get_copy_result()`, needs a project-level key, which the scratch environment's key is not.
 So the jobs above leave it out (`--ignore`), and the `Environment copy test (project-level
 key)` step of `pytest (Pydantic pydantic>=2.0.0)` runs it on its own, with
-`PROJECT_PDP_API_KEY` set to `PROJECT_API_KEY`, the CI project's key. No other test gets
-that key: `tests/endpoints/test_envs.py` would use it to make and delete environments with
-fixed keys in the CI project, which concurrent runs share. The test makes two environments
-and deletes both when it ends, passed or failed. In CI their keys are
+`PROJECT_PDP_API_KEY` set to `PERMITIO_SDK_CI_PROJECT_API_KEY`, the CI project's key. No
+other test gets that key: `tests/endpoints/test_envs.py` would use it to make and delete
+environments with fixed keys in the CI project, which concurrent runs share. The test makes
+two environments and deletes both when it ends, passed or failed. In CI their keys are
 `<COPY_ENV_PREFIX>-source` and `<COPY_ENV_PREFIX>-target`, where the step sets
 `COPY_ENV_PREFIX` to `python-sdk-ci-<run id>-<attempt>-copy` and records it in
 `$GITHUB_ENV` before the test starts; without it, each key is unique. A cancelled run (a
@@ -563,48 +563,54 @@ does not update those pins: to move one, change the version and the checksum, ta
 release's `checksums.txt`, in every workflow that installs it. `test_secret_scans.py` checks
 that they pin the same gitleaks.
 
-### Repository secrets
+### Organization secrets
 
-The workflows read three repository secrets and no other:
+The workflows read three organization secrets and no other. Each name starts with
+`PERMITIO_` so that none collides with a repository secret: a repository secret with the
+same name as an organization secret wins.
 
-- `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
-  and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
-  scratch environment with it, read that environment's API key, and delete the environment
-  when they end. The pydantic 2 `pytest` job also gives it to
-  `tests/test_environment_copy_e2e.py`, and to no other test, as that test's project-level
-  key, and deletes that test's environments with it. The runs GitHub starts for Dependabot
-  get Dependabot secrets only, so on Dependabot's pull requests those jobs skip their e2e
-  tests (see [End-to-end tests](#end-to-end-tests)).
+- `PERMITIO_SDK_CI_PROJECT_API_KEY`: a project-level API key of the CI project. The `pytest`
+  and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, first ask
+  the API which project the key belongs to (`GET /v2/api-key/scope`, the `Find the CI
+  project` step), which fails unless the key is project-level and masks the project's id.
+  Then they create their scratch environment in that project, read that environment's API
+  key, and delete the environment when they end. The pydantic 2 `pytest` job also gives the
+  key to `tests/test_environment_copy_e2e.py`, and to no other test, as that test's
+  project-level key, and deletes that test's environments with it. The runs GitHub starts
+  for Dependabot get Dependabot secrets only, so on Dependabot's pull requests those jobs
+  skip their e2e tests (see [End-to-end tests](#end-to-end-tests)).
 
-  The key is project-level (the environment-copy step fails unless it is). It can create,
-  change and delete every environment of the CI project, read each one's API key, and
-  change their policies and data. Most steps that read it run only `curl`. The
-  environment-copy step is the exception: `copy_async()` and `get_copy_result()` accept
-  only a project-level or organization-level key, so the step runs a pytest process with
-  the key in its environment, and every package installed from `uv.lock` can run code in
-  that process. A compromised dependency that reaches `main`, for example through a
-  Dependabot update, would get the key on the next run there. A Dependabot pull request's
-  own run has no `PROJECT_API_KEY`. The alternative is a throwaway project with nothing
+  The key is project-level (`Find the CI project` fails unless it is). It can create, change
+  and delete every environment of the CI project, read each one's API key, and change their
+  policies and data. Most steps that read it run only `curl`. The environment-copy step is
+  the exception: `copy_async()` and `get_copy_result()` accept only a project-level or
+  organization-level key, so the step runs a pytest process with the key in its environment,
+  and every package installed from `uv.lock` can run code in that process. A compromised
+  dependency that reaches `main`, for example through a Dependabot update, would get the key
+  on the next run there. A Dependabot pull request's own run has no
+  `PERMITIO_SDK_CI_PROJECT_API_KEY`. The alternative is a throwaway project with nothing
   else in it, and a second secret holding that project's key for this one step, so that a
   leaked key reaches only that project. The repository keeps the one key for now
-  (PER-20664). If it leaks, revoke it in the CI project and store a new one.
-- `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which the
-  `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
-- `SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which the `Notify Slack`
-  jobs of `schema-drift.yml` and `api-coverage.yml` post to.
+  (PER-20664). If it leaks, revoke it in the CI project and store a new one. -
+  `PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security
+  channel, which the `Notify Slack` and `TruffleHog (verified secrets)` jobs of
+  `security.yml` post to. - `PERMITIO_RND_SLACK_WEBHOOK_URL`: the Slack incoming webhook of
+  the R&D channel, which the `Notify Slack` jobs of `schema-drift.yml` and
+  `api-coverage.yml` post to.
 
 Without its webhook, a job posts nothing and logs a warning.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
-reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
-to PyPI with no secret. Keep no other secret in the repository: delete any
-secret that no workflow reads, and revoke the credential behind it where it was issued.
+reads `PERMITIO_SDK_CI_PROJECT_API_KEY` only to run `test.yml` (see
+[Releasing](#releasing)), and publishes to PyPI with no secret. Keep no other secret in the
+repository: delete any secret that no workflow reads, and revoke the credential behind it
+where it was issued.
 
 `test_ci_checks.py` reads every workflow, every local action and `.github/dependabot.yml`.
 It fails when they read a secret this list leaves out, when nothing reads a secret the list
 names, or when they read secrets without naming one: `toJSON(secrets)`, a computed
 `secrets[...]` index, or `secrets: inherit`. To add a secret, add it to this list and to
-`REPOSITORY_SECRETS` in that test in the same change.
+`ORGANIZATION_SECRETS` in that test in the same change.
 
 ## Regenerating the sync stubs
 
@@ -730,9 +736,9 @@ workflow itself.
 
 The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
 the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
-the `SLACK_WEBHOOK_URL` secret points to. It posts every scheduled run that did not pass and
-every manual run, so Run workflow tries the Slack path on demand. A post that Slack rejects
-fails `Notify Slack`, instead of passing with a warning.
+the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to. It posts every scheduled run that did
+not pass and every manual run, so Run workflow tries the Slack path on demand. A post that
+Slack rejects fails `Notify Slack`, instead of passing with a warning.
 
 The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
 days later. The Slack message says which of two things happened:
@@ -1037,7 +1043,8 @@ pass:
   `workflow_call`, as `CI` runs them on a pull request: the `pytest` jobs with their e2e
   tests, the offline tests on every supported Python, the secret scan, the CI script tests
   and the rest. It takes about ten minutes, and its e2e jobs create and delete scratch
-  environments in the CI project with `PROJECT_API_KEY`. Its `CI` job must pass. In a
+  environments in the CI project with `PERMITIO_SDK_CI_PROJECT_API_KEY`. Its `CI` job must
+  pass. In a
   release, `test.yml` skips the dependency audit and its pull request comment (the
   Security Gate below replaces them), dependency review, the docs build (`docs-deploy.yml`
   builds the site on release), and `e2e-unpinned-pdp` and the coverage report, which are
@@ -1072,14 +1079,14 @@ Then three jobs, each of which runs only if the one before it passed:
    `Release tags` ruleset (Settings, Rules) lets only the organization's and the
    repository's admins create, move or delete tags matching `v[0-9]*` or `[0-9]*`.
 
-Releases read one secret, `PROJECT_API_KEY`, which the release passes by name to the
-**Tests** run (see [Repository secrets](#repository-secrets)). The publish job has no token
-to fall back on: if PyPI does not accept the job as a trusted publisher, the upload fails
-and nothing is published. To
-recover, fix the trusted publisher on pypi.org and re-run the failed job within 7 days,
-while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a PyPI API
-token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
-publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
+Releases read one secret, `PERMITIO_SDK_CI_PROJECT_API_KEY`, which the release passes by name
+to the **Tests** run (see [Organization secrets](#organization-secrets)). The publish job
+has no token to fall back on: if PyPI does not accept the job as a trusted publisher, the
+upload fails and nothing is published. To recover, fix the trusted publisher on pypi.org and
+re-run the failed job within 7 days, while GitHub still keeps the built files. Releases up
+to 3.0.1 uploaded with a PyPI API token stored as the `PYPI_TOKEN` secret. Once a release
+has reached PyPI through trusted publishing, delete that secret and revoke the token on
+pypi.org: nothing reads it.
 
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
 **Tests** are `test.yml`'s, with their own caches and timeouts.

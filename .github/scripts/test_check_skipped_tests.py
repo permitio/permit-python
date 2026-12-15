@@ -565,7 +565,7 @@ def workflow() -> dict[str, Any]:
 COPY_TEST = "tests/test_environment_copy_e2e.py"
 COPY_STEP = "Environment copy test (project-level key)"
 # The expression a step reads the CI project's key with, not a key.
-PROJECT_KEY_EXPRESSION = "${{ secrets.PROJECT_API_KEY }}"
+PROJECT_KEY_EXPRESSION = "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"
 
 
 def steps_running(workflow: dict[str, Any], job: str, text: str) -> list[dict[str, Any]]:

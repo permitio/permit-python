@@ -11,14 +11,15 @@ on:
     branches:
       - main
   # The release workflow (python-sdk-publish.yml) runs every job here before it
-  # builds, with PROJECT_API_KEY passed to it by name. There github.event_name is
+  # builds, with PERMITIO_SDK_CI_PROJECT_API_KEY passed to it by name: a called
+  # workflow gets only the secrets passed to it. There github.event_name is
   # `release`: the jobs that serve a pull request (docs, comment, dependency
   # review), the dependency audit, which the release's own Security Gate
   # replaces, and the advisory e2e-unpinned-pdp and coverage-report skip, and CI
   # lets them.
   workflow_call:
     secrets:
-      PROJECT_API_KEY:
+      PERMITIO_SDK_CI_PROJECT_API_KEY:
         required: true
 
 # A push to a PR cancels the PR's older runs, so a PR only runs its head commit.
@@ -39,7 +40,6 @@ permissions:
 env:
   # The Python the dependency audit and its scripts' tests run on.
   PYTHON_VERSION: "3.14"
-  PROJECT_ID: 7f55831d77c642739bc17733ab0af138 #github actions project id (under 'Permit.io Tests' workspace)
   ENV_NAME: python-sdk-ci
   # The PDP the `pytest` jobs run against, pinned by version and by the digest
   # of that version's multi-arch image index, so a new PDP release cannot fail
@@ -76,12 +76,12 @@ jobs:
             pydantic-major: '2'
     name: pytest (Pydantic ${{ matrix.pydantic-version }})
     # A run GitHub starts for Dependabot gets Dependabot's secrets, not the
-    # repository's, so PROJECT_API_KEY is empty and no scratch environment can be
-    # made. On a Dependabot pull request the e2e steps skip, and a step runs the
-    # offline tests and says so in the job summary; the e2e tests run on main once
-    # it merges. The condition names Dependabot twice: github.actor alone is
-    # whoever acted last, and a pull request someone else opened must still run
-    # its e2e tests.
+    # organization's, so PERMITIO_SDK_CI_PROJECT_API_KEY is empty and no scratch
+    # environment can be made. On a Dependabot pull request the e2e steps skip, and
+    # a step runs the offline tests and says so in the job summary; the e2e tests
+    # run on main once it merges. The condition names Dependabot twice:
+    # github.actor alone is whoever acted last, and a pull request someone else
+    # opened must still run its e2e tests.
     env:
       RUN_E2E: ${{ !(github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]') }}
     steps:
@@ -104,6 +104,37 @@ jobs:
           # majors, so they need separate cache entries.
           cache-suffix: ${{ matrix.dependency-group }}
 
+      # The project PERMITIO_SDK_CI_PROJECT_API_KEY belongs to, from the key's scope
+      # (GET /v2/api-key/scope). An environment's or an organization's key fails the
+      # step. Both forms of the project's id are masked, and the id goes to
+      # $GITHUB_ENV as PROJECT_ID for the steps below.
+      - name: Find the CI project
+        if: env.RUN_E2E == 'true'
+        timeout-minutes: 2
+        env:
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
+          SECRET: PERMITIO_SDK_CI_PROJECT_API_KEY
+        run: |
+          set -euo pipefail
+          # The header comes from stdin, as in the step that creates the environment.
+          if ! scope=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --fail --max-time 30 --retry 2 \
+              "https://api.permit.io/v2/api-key/scope" \
+              -H @-); then
+            echo "::error title=CI project not found::The API gave no scope for ${SECRET}."
+            exit 1
+          fi
+          project=$(jq -r 'if .environment_id == null and (.project_id | type) == "string"
+            then .project_id else "" end' <<<"${scope}" 2>/dev/null || true)
+          uuid='^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$'
+          if [[ ! ${project} =~ ${uuid} ]]; then
+            echo "::error title=Not a project key::${SECRET} is not a project-level key."
+            exit 1
+          fi
+          echo "::add-mask::${project}"
+          echo "::add-mask::${project//-/}"
+          echo "PROJECT_ID=${project}" >> "$GITHUB_ENV"
+
       # Values reach the shell through env: rather than ${{ }} interpolation
       # into the script body. zizmor flags the interpolated form as
       # template-injection; env-passing is the canonical fix.
@@ -118,7 +149,7 @@ jobs:
           # still be in deletion, and reusing its key races with that delete.
           RUN_ATTEMPT: ${{ github.run_attempt }}
           PYDANTIC_SUFFIX: ${{ matrix.pydantic-version == 'pydantic<2.0.0' && 'v1' || 'v2' }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${PYDANTIC_SUFFIX}"
@@ -146,7 +177,7 @@ jobs:
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           # The header comes from stdin, as in the step that creates the environment.
@@ -166,7 +197,7 @@ jobs:
 
       # Started here, NOT as a `services:` container. A service container is
       # created before the first step runs, so the only key available to it is
-      # the long-lived PROJECT_API_KEY -- while the tests authenticate with the
+      # the long-lived CI project key -- while the tests authenticate with the
       # per-run scratch environment key minted above. The PDP then rejects
       # every decision request with a 403 whose body is plain text, which the
       # SDK surfaces as "cannot connect to the PDP container". That mismatch is
@@ -273,8 +304,8 @@ jobs:
           set -euo pipefail
           {
             echo "**e2e tests skipped:** a Dependabot pull request gets Dependabot's"
-            echo "secrets, so PROJECT_API_KEY is empty. The offline tests ran; the e2e"
-            echo "tests run on main once this merges."
+            echo "secrets, so PERMITIO_SDK_CI_PROJECT_API_KEY is empty. The offline tests"
+            echo "ran; the e2e tests run on main once this merges."
           } >> "$GITHUB_STEP_SUMMARY"
           uv run --no-sync coverage run -m pytest -s --cache-clear -m "not e2e" \
             --junitxml="${RUNNER_TEMP}/junit.xml" tests/
@@ -302,7 +333,7 @@ jobs:
       - name: Environment copy test (project-level key)
         if: env.RUN_E2E == 'true' && matrix.dependency-group == 'pydantic-v2'
         env:
-          PROJECT_PDP_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_PDP_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
           PERMIT_API_COVERAGE_RECORD: >-
             ${{ runner.temp }}/api-coverage/e2e-environment-copy.jsonl
           COPY_ENV_PREFIX: ${{ env.ENV_NAME }}-${{ github.run_id }}-${{ github.run_attempt }}-copy
@@ -428,7 +459,7 @@ jobs:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -uo pipefail
           # Best effort: a failed cleanup must not fail the job, but a leak gets a
@@ -471,7 +502,7 @@ jobs:
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           COPY_ENV_PREFIX: ${{ env.COPY_ENV_PREFIX }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -uo pipefail
           if [ -z "${COPY_ENV_PREFIX:-}" ]; then
@@ -510,7 +541,7 @@ jobs:
   #   a PDP container (see that module).
   # Each leg makes its own scratch environment, keyed by run, attempt and leg,
   # so it never shares one with a `pytest` lane, the other leg or a re-run.
-  # Skipped on a Dependabot pull request, which has no PROJECT_API_KEY (see
+  # Skipped on a Dependabot pull request, which has no PERMITIO_SDK_CI_PROJECT_API_KEY (see
   # RUN_E2E in `pytest`). zizmor's bot-conditions audit flags github.actor, as
   # Dependabot can be the last actor on a pull request someone else opened; the
   # condition also needs the pull request's author to be Dependabot, which no one
@@ -559,6 +590,36 @@ jobs:
           # group and Python, so the same packages.
           cache-suffix: pydantic-v2
 
+      # The project PERMITIO_SDK_CI_PROJECT_API_KEY belongs to, from the key's scope
+      # (GET /v2/api-key/scope). An environment's or an organization's key fails the
+      # step. Both forms of the project's id are masked, and the id goes to
+      # $GITHUB_ENV as PROJECT_ID for the steps below.
+      - name: Find the CI project
+        timeout-minutes: 2
+        env:
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
+          SECRET: PERMITIO_SDK_CI_PROJECT_API_KEY
+        run: |
+          set -euo pipefail
+          # The header comes from stdin, as in the step that creates the environment.
+          if ! scope=$(printf 'Authorization: Bearer %s\n' "${PROJECT_API_KEY}" |
+            curl -sS --fail --max-time 30 --retry 2 \
+              "https://api.permit.io/v2/api-key/scope" \
+              -H @-); then
+            echo "::error title=CI project not found::The API gave no scope for ${SECRET}."
+            exit 1
+          fi
+          project=$(jq -r 'if .environment_id == null and (.project_id | type) == "string"
+            then .project_id else "" end' <<<"${scope}" 2>/dev/null || true)
+          uuid='^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$'
+          if [[ ! ${project} =~ ${uuid} ]]; then
+            echo "::error title=Not a project key::${SECRET} is not a project-level key."
+            exit 1
+          fi
+          echo "::add-mask::${project}"
+          echo "::add-mask::${project//-/}"
+          echo "PROJECT_ID=${project}" >> "$GITHUB_ENV"
+
       # As in `pytest`, values reach the shell through env:, never ${{ }}.
       - name: Create the scratch environment
         env:
@@ -567,7 +628,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           ENV_SUFFIX: ${{ matrix.env-suffix }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           ENV_KEY="${ENV_NAME}-${RUN_ID}-${RUN_ATTEMPT}-${ENV_SUFFIX}"
@@ -594,7 +655,7 @@ jobs:
         env:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -euo pipefail
           # The header comes from stdin, as in the step that creates the environment.
@@ -774,7 +835,7 @@ jobs:
           PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
           set -uo pipefail
           # Best effort: a failed cleanup must not fail the job, but a leak gets a

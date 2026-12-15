@@ -154,7 +154,7 @@ jobs:
         if: ${{ failure() }}
         env:
           LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
           # The branch too: main runs this workflow as well, and posts to the same channel.
           REPO: ${{ github.repository }} (${{ github.ref_name }})
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -192,7 +192,7 @@ jobs:
       # The secrets context is not available in a job-level `if:`, so the
       # webhook is read into the environment here and the steps below gate on
       # whether it is actually set.
-      SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+      SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
     steps:
       # A fork, or any repository without SECURITY_SLACK_WEBHOOK_URL, gets a warning
       # here instead of a failed job, so a missing webhook reads as
@@ -303,7 +303,7 @@ jobs:
         if: steps.check.outputs.configured == 'true'
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
-          webhook: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          webhook: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook
           # A post Slack rejects fails this job; the default only logs a warning.
           errors: true
