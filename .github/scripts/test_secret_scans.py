@@ -870,7 +870,7 @@ class SlackPost:
             "PATH": f"{self.bin_dir}{os.pathsep}{os.environ['PATH']}",
             "RUNNER_TEMP": str(self.tmp_path),
             "LOCATIONS_FILE": str(self.locations),
-            "SLACK_WEBHOOK_URL": webhook,
+            "SECURITY_SLACK_WEBHOOK_URL": webhook,
             "REPO": "permitio/permit-python",
             "RUN_URL": "https://run",
             "CURL_ARGS": str(self.args),

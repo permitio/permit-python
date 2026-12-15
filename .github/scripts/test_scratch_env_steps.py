@@ -541,7 +541,7 @@ def test_curl_commands_finds_continued_lines_and_skips_comments() -> None:
 # every other process on the runner, and shows in error messages and traces.
 SECRET_VARIABLE = re.compile(
     r"\$\{?(PROJECT_API_KEY|ENV_API_KEY|PDP_API_KEY|ORG_PDP_API_KEY|PROJECT_PDP_API_KEY"
-    r"|SLACK_WEBHOOK_URL|GITHUB_TOKEN|GH_TOKEN)\b"
+    r"|SLACK_WEBHOOK_URL|SECURITY_SLACK_WEBHOOK_URL|GITHUB_TOKEN|GH_TOKEN)\b"
 )
 DOCKER = re.compile(r"(?<![\w-])docker(?![\w-])")
 

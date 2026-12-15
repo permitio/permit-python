@@ -478,9 +478,10 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 `.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
-[Secret scanning](#secret-scanning)) and posts the results to Slack. Each Slack message
-names the branch it scanned. The schedule runs on `main` only; `main`'s copy starts this
-branch's copy every week (see [Releasing a 3.x security fix](#releasing-a-3x-security-fix)).
+[Secret scanning](#secret-scanning)) and posts the results to the security channel in Slack.
+Each Slack message names the branch it scanned. The schedule runs on `main` only; `main`'s
+copy starts this branch's copy every week (see
+[Releasing a 3.x security fix](#releasing-a-3x-security-fix)).
 It gates no pull request. Neither do the schema drift check (`schema-drift.yml`) and the
 weekly API coverage run (`api-coverage.yml`). The `RELEASE_SKIP_AUDIT_GATE` variable (see
 [Releasing](#releasing)) skips only the release workflow's Security Gate: nothing skips the
@@ -564,7 +565,7 @@ that they pin the same gitleaks.
 
 ### Repository secrets
 
-The workflows read two repository secrets and no other:
+The workflows read three repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
@@ -587,9 +588,12 @@ The workflows read two repository secrets and no other:
   else in it, and a second secret holding that project's key for this one step, so that a
   leaked key reaches only that project. The repository keeps the one key for now
   (PER-20664). If it leaks, revoke it in the CI project and store a new one.
-- `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
-  `security.yml`, `schema-drift.yml` and `api-coverage.yml`, and the `TruffleHog (verified
-  secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
+- `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which the
+  `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
+- `SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which the `Notify Slack`
+  jobs of `schema-drift.yml` and `api-coverage.yml` post to.
+
+Without its webhook, a job posts nothing and logs a warning.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
