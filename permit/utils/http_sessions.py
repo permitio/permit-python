@@ -10,10 +10,11 @@ import threading
 import weakref
 from collections.abc import AsyncGenerator
 from http import HTTPStatus
-from typing import NamedTuple, Self
+from typing import Any, NamedTuple, Self
 
 import aiohttp
 from aiohttp.connector import Connection
+from aiohttp.tracing import Trace
 
 
 def require_verifying_client_context(context: object) -> None:
@@ -94,6 +95,46 @@ class _Response(aiohttp.ClientResponse):
                 # aiohttp closes the connection, rather than pool it, once it is released.
                 protocol.force_close()
         return self
+
+
+class _Connector(aiohttp.TCPConnector):
+    """A connector that aborts, as it closes, the connections aiohttp is still closing.
+
+    aiohttp closes a connection by itself, apart from ``close()``, when the connection has
+    been idle longer than the keep-alive timeout, or when its answer said
+    ``Connection: close``. Over TLS, that close waits for the server to answer it, and
+    ``close()`` waits only for the connections still in the pool. When the event loop stops
+    before the server answers, the socket is never closed, and Python reports it with a
+    ResourceWarning when it collects it (PER-21273). Each of those connections has been
+    answered in full, so aborting it loses nothing, and closes its socket at once.
+    """
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__(**options)
+        self._transports: weakref.WeakSet[asyncio.Transport] = weakref.WeakSet()
+        self._transports_loop: asyncio.AbstractEventLoop | None = None
+
+    async def connect(
+        self,
+        req: aiohttp.ClientRequest,
+        traces: list[Trace],
+        timeout: aiohttp.ClientTimeout,  # noqa: ASYNC109 - aiohttp's signature, overridden
+    ) -> Connection:
+        connection = await super().connect(req, traces, timeout)
+        if connection.transport is not None:
+            self._transports.add(connection.transport)
+            self._transports_loop = asyncio.get_running_loop()
+        return connection
+
+    async def close(self, *, abort_ssl: bool = False) -> None:
+        await super().close(abort_ssl=abort_ssl)
+        # On another loop, the connections' loop is closed, and nothing can close them.
+        if self._transports_loop is not asyncio.get_running_loop():
+            return
+        for transport in list(self._transports):
+            if transport.is_closing():
+                transport.abort()
+        self._transports.clear()
 
 
 class _LoopSession(NamedTuple):
@@ -187,7 +228,7 @@ class LoopSessions:
                 # No limit on concurrent connections, as when every request had a session of
                 # its own; idle connections are kept open for the next request, for
                 # _KEEPALIVE_TIMEOUT_SECONDS. ssl=True is aiohttp's default.
-                connector=aiohttp.TCPConnector(
+                connector=_Connector(
                     limit=0,
                     keepalive_timeout=_KEEPALIVE_TIMEOUT_SECONDS,
                     ssl=True if self._ssl_context is None else self._ssl_context,
