@@ -283,11 +283,13 @@ def delete_quietly_blocking(delete: Callable[[], None], description: str) -> Non
 async def delete_and_check_gone(
     delete: Callable[[], Awaitable[None]], get: Callable[[], Awaitable[object]], description: str
 ) -> None:
-    """Delete one object at teardown, as ``delete_quietly``, then check ``get`` answers 404."""
+    """Delete one object at teardown, as ``delete_quietly``, then wait for ``get`` to answer 404.
+
+    ``read_until_gone`` reads it again while it is still found: a role read can trail its
+    delete.
+    """
     await delete_quietly(delete, description)
-    with pytest.raises(PermitApiError) as exc_info:
-        await get()
-    assert exc_info.value.status_code == 404, f"{description} still exists after cleanup"
+    await read_until_gone(get, f"{description} to be gone after cleanup")
 
 
 async def create(
@@ -349,6 +351,102 @@ async def poll_for(
         await asyncio.sleep(interval)
         answer = await fetch()
     return answer
+
+
+# --- reads that follow a write ------------------------------------------------
+#
+# The API commits a write before it answers, but serves some GETs from a read replica,
+# which can trail it by milliseconds (PER-21191): today the role reads,
+# GET /v2/schema/{project}/{environment}/roles and .../roles/{role}. Such a read right
+# after a write can answer 404, or the object as it was before the write. These read it
+# again for a few seconds. They retry only a 404 or an answer that does not match yet:
+# any other error is raised at once, so a real bug still fails the test.
+
+REPLICA_LAG_SECONDS: Final[float] = 10.0
+_FIRST_RETRY_DELAY: Final[float] = 0.05
+_LONGEST_RETRY_DELAY: Final[float] = 1.0
+
+
+class _ReadRetry:
+    """When to read again: after 0.05 s, doubling up to 1 s, until ``timeout`` seconds pass."""
+
+    def __init__(self, waiting_for: str, timeout: float) -> None:
+        self._waiting_for = waiting_for
+        self._timeout = timeout
+        self._deadline = time.monotonic() + timeout
+        self._delay = _FIRST_RETRY_DELAY
+
+    def next_delay(self, last: str) -> float:
+        """How long to wait before the next read; fails the test once the time is up."""
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail(
+                f"Waited {self._timeout:g} s for {self._waiting_for}; the last read gave {last}"
+            )
+        delay = min(self._delay, remaining)
+        self._delay = min(self._delay * 2, _LONGEST_RETRY_DELAY)
+        return delay
+
+
+async def read_until(
+    read: Callable[[], Awaitable[T]],
+    matches: Callable[[T], bool],
+    waiting_for: str,
+    *,
+    timeout: float = REPLICA_LAG_SECONDS,  # noqa: ASYNC109 - a deadline past which the test fails
+) -> T:
+    """Read until ``matches`` holds for what ``read`` returns, and return that answer.
+
+    A 404, or an answer ``matches`` rejects, is read again. Any other error is raised at
+    once. Past ``timeout`` seconds the test fails, naming ``waiting_for`` (what the test
+    waited for, such as "role 'admin' renamed") and the last answer or 404.
+    """
+    retry = _ReadRetry(waiting_for, timeout)
+    while True:
+        try:
+            answer = await read()
+        except PermitApiError as error:
+            if error.status_code != 404:
+                raise
+            last = f"a {error.status_code}: {error}"
+        else:
+            if matches(answer):
+                return answer
+            last = repr(answer)
+        await asyncio.sleep(retry.next_delay(last))
+
+
+async def read_until_gone(
+    read: Callable[[], Awaitable[object]],
+    waiting_for: str,
+    *,
+    timeout: float = REPLICA_LAG_SECONDS,  # noqa: ASYNC109 - a deadline past which the test fails
+) -> None:
+    """Read until ``read`` answers 404, as ``read_until`` reads until an answer matches."""
+    retry = _ReadRetry(waiting_for, timeout)
+    while True:
+        try:
+            answer = await read()
+        except PermitApiError as error:
+            if error.status_code != 404:
+                raise
+            return
+        await asyncio.sleep(retry.next_delay(repr(answer)))
+
+
+def read_until_gone_blocking(
+    read: Callable[[], object], waiting_for: str, *, timeout: float = REPLICA_LAG_SECONDS
+) -> None:
+    """``read_until_gone`` for a read through the blocking client."""
+    retry = _ReadRetry(waiting_for, timeout)
+    while True:
+        try:
+            answer = read()
+        except PermitApiError as error:
+            if error.status_code != 404:
+                raise
+            return
+        time.sleep(retry.next_delay(repr(answer)))
 
 
 def print_break() -> None:
