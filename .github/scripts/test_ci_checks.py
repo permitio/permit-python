@@ -1530,7 +1530,7 @@ def test_the_run_failed_post_keeps_the_webhook_off_curls_command_line(
 
     assert result.returncode == 0, result.stdout + result.stderr
     (call,) = run_failed.calls()
-    assert [arg for arg in call["args"] if "hooks.slack.com" in arg] == []
+    assert not any(SLACK_HOOK in arg for arg in call["args"])
     assert call["config"] == HOOK_CONFIG
 
 
