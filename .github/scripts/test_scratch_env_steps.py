@@ -13,8 +13,9 @@ delete steps run scratch_envs.py, which test_scratch_envs.py tests against a sta
 API; here, the arguments a step gives it are read with the script's own parser. The
 `pytest` job also deletes, in its last step, the two environments the
 environment-copy test makes, which a cancel can leave behind. The sweep tests read
-scratch-env-sweep.yml: when it deletes, which keys and project it works on, and what it
-posts to Slack. The last tests check that every curl in every workflow has a time limit
+scratch-env-sweep.yml: when it deletes, which keys and project it works on, and when its
+notify job runs scratch-env-sweep-slack.ts and what it hands it (the script's tests check
+what it posts). The last tests check that every curl in every workflow has a time limit
 and that no curl, docker or scratch_envs.py command line carries a secret.
 
 Run with:
@@ -749,92 +750,53 @@ def test_the_sweep_step_fails_with_the_scripts_exit_and_records_it(
     assert sweep.outputs()["exit"] == str(exit_code)
 
 
+def test_the_sweep_job_hands_the_scripts_counts_to_its_outputs(
+    sweep_workflow: dict[str, Any],
+) -> None:
+    step = find_step(sweep_workflow, "sweep", "Sweep")
+    assert step["id"] == "sweep"
+    assert sweep_workflow["jobs"]["sweep"]["outputs"] == {
+        name: f"${{{{ steps.sweep.outputs.{name} }}}}"
+        for name in ("exit", "found", "deleted", "failed", "mode")
+    }
+
+
 def test_the_sweep_posts_to_slack_when_a_person_should_look(
     sweep_workflow: dict[str, Any],
 ) -> None:
+    # On a scheduled run that found a leftover, which a leak left, or did not pass, and on
+    # every manual run. always() rather than !cancelled(), so that a cancelled sweep, the
+    # run cancelled included, still posts that it did not complete.
     notify = sweep_workflow["jobs"]["notify"]
     assert notify["needs"] == ["sweep"]
     assert " ".join(notify["if"].split()) == (
-        "!cancelled() && ( github.event_name == 'workflow_dispatch' || "
+        "${{ always() && (github.event_name == 'workflow_dispatch' || "
         "(github.event_name == 'schedule' && "
-        "(needs.sweep.result != 'success' || needs.sweep.outputs.found != '0')) )"
+        "(needs.sweep.result != 'success' || needs.sweep.outputs.found != '0'))) }}"
     )
 
 
-def render(sweep_workflow: dict[str, Any], tmp_path: Path, needs: dict[str, str]) -> list[str]:
-    """Runs the Slack render step with the sweep job's result and outputs; returns the text."""
-    step = Step(find_step(sweep_workflow, "notify", "Render Slack message"), tmp_path)
-    env = {name: f"<{name}>" for name in ("RUN_URL", "GUIDE_URL", "REPO")}
-    env |= {"SWEEP_EXIT": "", "FOUND": "", "DELETED": "", "FAILED": "", "MODE": ""}
-    env |= {"MAX_AGE_HOURS": "6", **needs}
-    result = step.run_with(env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    lines = step.output.read_text(encoding="utf-8").splitlines()
-    delimiter = lines[0].removeprefix("text<<")
-    assert lines[-1] == delimiter
-    return lines[1:-1]
-
-
-@pytest.mark.parametrize(
-    ("needs", "heading", "detail"),
-    [
-        (
-            {"SWEEP_RESULT": "failure"},
-            ":warning: *<REPO> - scratch environment sweep did not complete*",
-            "job result: failure",
-        ),
-        (
-            {"SWEEP_RESULT": "failure", "SWEEP_EXIT": "2"},
-            ":warning: *<REPO> - scratch environment sweep did not complete*",
-            "Read the log",
-        ),
-        (
-            {"SWEEP_RESULT": "failure", "SWEEP_EXIT": "1", "FOUND": "3", "DELETED": "2"}
-            | {"FAILED": "1", "MODE": "delete"},
-            ":x: *<REPO> - leftover scratch environments could not all be deleted*",
-            ">3 found, 2 deleted, 1 still there.",
-        ),
-        (
-            {"SWEEP_RESULT": "success", "SWEEP_EXIT": "0", "FOUND": "0", "MODE": "dry-run"},
-            ":white_check_mark: *<REPO> - no leftover scratch environments*",
-            "older than 6 hours",
-        ),
-        (
-            {"SWEEP_RESULT": "success", "SWEEP_EXIT": "0", "FOUND": "4", "DELETED": "4"}
-            | {"FAILED": "0", "MODE": "delete"},
-            ":wastebasket: *<REPO> - 4 leftover scratch environment(s) deleted*",
-            "The job summary lists them",
-        ),
-        (
-            {"SWEEP_RESULT": "success", "SWEEP_EXIT": "0", "FOUND": "15", "DELETED": "0"}
-            | {"FAILED": "0", "MODE": "dry-run"},
-            ":warning: *<REPO> - 15 leftover scratch environment(s) found, none deleted*",
-            "SCRATCH_ENV_SWEEP is delete",
-        ),
-    ],
-    ids=["no result", "did not run", "leak", "none", "deleted", "dry run"],
-)
-def test_the_slack_text_says_what_the_sweep_did(
+def test_the_post_step_runs_the_slack_script_on_the_sweep_jobs_result_and_counts(
     sweep_workflow: dict[str, Any],
-    tmp_path: Path,
-    needs: dict[str, str],
-    heading: str,
-    detail: str,
 ) -> None:
-    text = render(sweep_workflow, tmp_path, needs)
-
-    assert text[0] == heading
-    assert detail in "\n".join(text)
-    assert text[-2:] == [">What to do: <GUIDE_URL>", "><RUN_URL>"]
-
-
-def test_the_slack_text_links_a_section_contributing_has(sweep_workflow: dict[str, Any]) -> None:
-    step = find_step(sweep_workflow, "notify", "Render Slack message")
-    anchor = step["env"]["GUIDE_URL"].split("#", 1)[1]
-    headings = re.findall(
-        r"^#+ (.+)$", (REPO_ROOT / "CONTRIBUTING.md").read_text("utf-8"), re.MULTILINE
-    )
-    assert anchor in {re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-") for h in headings}
+    # scratch-env-sweep-slack.test.ts tests what the script posts for each.
+    steps = sweep_workflow["jobs"]["notify"]["steps"]
+    (post,) = [step for step in steps if step.get("id") == "post"]
+    assert post["run"] == "node .github/scripts/scratch-env-sweep-slack.ts"
+    outputs = {"SWEEP_EXIT": "exit", "FOUND": "found", "DELETED": "deleted"}
+    outputs |= {"FAILED": "failed", "MODE": "mode"}
+    assert post["env"] == {
+        "SWEEP_RESULT": "${{ needs.sweep.result }}",
+        **{name: f"${{{{ needs.sweep.outputs.{output} }}}}" for name, output in outputs.items()},
+        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+    }
+    # The script reads MAX_AGE_HOURS from the workflow's env, as the sweep step does.
+    assert "MAX_AGE_HOURS" in sweep_workflow["env"]
+    (node,) = [
+        step for step in steps if str(step.get("uses", "")).startswith("actions/setup-node@")
+    ]
+    assert node["with"]["node-version-file"] == ".nvmrc"
+    assert steps.index(node) < steps.index(post)
 
 
 # --- every curl in every workflow has a time limit ------------------------------

@@ -15,7 +15,11 @@ import { mkdtemp, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { API_COVERAGE_PREVIEW, SCHEMA_DRIFT_PREVIEW } from "./check-slack-previews.ts";
+import {
+  API_COVERAGE_PREVIEW,
+  SCHEMA_DRIFT_PREVIEW,
+  SCRATCH_ENV_SWEEP_PREVIEW,
+} from "./check-slack-previews.ts";
 import { main as releaseMain } from "./release-slack.ts";
 import { runFailedStep } from "./run-failed-step.ts";
 import { type AuditSummary, main as securityMain, type Severity } from "./security-slack.ts";
@@ -607,6 +611,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   },
   SCHEMA_DRIFT_PREVIEW,
   API_COVERAGE_PREVIEW,
+  SCRATCH_ENV_SWEEP_PREVIEW,
 ];
 
 // ---------------------------------------------------------------------------

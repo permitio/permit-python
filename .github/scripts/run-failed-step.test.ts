@@ -14,6 +14,7 @@ const WORKFLOWS = [
   { file: "python-sdk-publish.yml", secret: "SLACK_WEBHOOK_URL", shows: "RELEASE_TAG" },
   { file: "schema-drift.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
   { file: "api-coverage.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
+  { file: "scratch-env-sweep.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
 ] as const;
 
 const BASE_ENV = {
@@ -23,6 +24,7 @@ const BASE_ENV = {
   PUBLISH_RESULT: "failure",
   DRIFT_RESULT: "failure",
   COVERAGE_RESULT: "failure",
+  SWEEP_RESULT: "failure",
 };
 
 const RUN_LINK = "<https://github.com/permitio/permit-python/actions/runs/42|View the run>";
