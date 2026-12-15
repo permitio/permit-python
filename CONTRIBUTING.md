@@ -305,7 +305,8 @@ stays where the work needs Python: the SDK itself, `packaging`'s version rules, 
 pytest. Such a script computes its result and hands it to the Slack script as JSON:
 `format_audit.py --json` for the weekly security message, and the `report=` step output of
 `check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
-messages. Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
+messages. `scratch_envs.py sweep` hands the sweep's message its counts as step outputs.
+Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
 scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
 The one exception is the last step of each Slack notify job, which posts that the run
 failed with bash, `jq` and `curl` when the script's post did not succeed, so that it needs
@@ -346,9 +347,9 @@ records in a planted project, and reads `test.yml` with yq.
 sweeps the ones left behind (see
 [Leftover scratch environments](#leftover-scratch-environments)), against a stand-in for the
 Permit API that it serves on localhost. `test_scratch_env_steps.py` runs the steps of
-`test.yml` that create, read and delete a scratch environment, and the steps of
-`scratch-env-sweep.yml`, read with yq, with stand-ins for curl and python3, so it needs
-bash, jq, yq and openssl.
+`test.yml` that create, read and delete a scratch environment, and the sweep step of
+`scratch-env-sweep.yml`, read with yq, with stand-ins for curl and python3, and checks what
+the sweep's notify job hands to its Slack script, so it needs bash, jq and yq.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
 `uv` replaced by a stand-in that writes fixed trees, and checks that no planted
 `trivy.yaml`, `.trivyignore` or `TRIVY_*` variable hides a HIGH advisory from the gate. It
@@ -372,16 +373,17 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
 The Slack scripts are TypeScript, which Node (the version in `.nvmrc`) runs as it is:
 `slack.ts` posts for the others and checks the webhook is a Slack one, `security-slack.ts`
 words `security.yml`'s weekly message and the post of where verified secrets are,
-`release-slack.ts` the release announcement, and `schema-drift-slack.ts` and
+`release-slack.ts` the release announcement, `schema-drift-slack.ts` and
 `api-coverage-slack.ts` the results of `schema-drift.yml` and `api-coverage.yml`, which
-they read with `check-report.ts`. Their tests are the `*.test.ts` files beside
+they read with `check-report.ts`, and `scratch-env-sweep-slack.ts` the result of
+`scratch-env-sweep.yml`. Their tests are the `*.test.ts` files beside
 them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
 `.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
 `format_audit.py --json` still writes them. In the same way, `schema-drift-slack.test.ts`
 and `api-coverage-slack.test.ts` read the results in
 `.github/scripts/testdata/schema-drift-slack` and `.github/scripts/testdata/api-coverage-slack`,
 and `test_check_schema_drift.py` and `test_api_coverage.py` check that the Python scripts
-still write them.
+still write them; `test_scratch_envs.py` checks the counts `scratch_envs.py` writes.
 
 Before each post, `validatePayload` in `slack.ts` checks the message against Slack's Block
 Kit rules: the block types and keys, the number of blocks, fields and elements, and that
@@ -399,8 +401,9 @@ message, to see it rendered. `slack-format.test.ts` checks that each message pas
 `validatePayload` with no text cut, says a job's result in words ("the audit job failed",
 not "ended failure"), and matches its file, so after a deliberate change to a message, run
 the script and review the diff. A new Slack script needs one entry in the
-script's `MESSAGES` list. The cases of the schema drift and API coverage messages live in
-`check-slack-previews.ts`, which `MESSAGES` takes them from, and
+script's `MESSAGES` list. The cases of the schema drift, API coverage and scratch
+environment sweep messages live in `check-slack-previews.ts`, which `MESSAGES` takes them
+from, and
 `check-slack-previews.test.ts` checks that each case posts what its sentence says.
 `run-failed-step.ts` runs that last step's bash from its workflow, with a stand-in `curl`
 that keeps the payload, so it needs bash, jq and yq v4 on `PATH`, as the GitHub runners have
@@ -563,17 +566,26 @@ and what became of each, and counts the younger CI environments it kept. It exit
 leftover it tried to delete still exists, and 2 when it did not run: the listing failed, or
 `PROJECT_API_KEY` is not set. Its `Notify Slack` job posts to the channel the
 `SLACK_WEBHOOK_URL` secret points to, on a scheduled run that found a leftover or did not
-pass, and on every manual run. The message says which of these happened:
+pass, a cancelled one included, and on every manual run.
+`.github/scripts/scratch-env-sweep-slack.ts` words the message from the sweep job's result
+and counts, and says which of these happened:
 
-- **found, none deleted**: the run only listed them. The key of each names the run that left
-  it (`python-sdk-ci-<run id>-<attempt>-...`); its delete step's warning says why. Then
-  delete them with a manual run with `delete` ticked.
-- **deleted**: the run deleted them. Look at the runs that left them, as above.
-- **could not all be deleted**: the job summary says what the API answered for each one
-  still there. Run the workflow again, or delete them by hand in the CI project.
-- **did not complete**: there is no result, which is not a clean one. Read the log and run
-  the workflow again.
-- **no leftover**: only a manual run posts it.
+- **found, none deleted**, a notice (`:information_source:`): the run only listed them. The
+  key of each names the run that left it (`python-sdk-ci-<run id>-<attempt>-...`); its
+  delete step's warning says why. Then delete them with a manual run with `delete` ticked.
+- **deleted** (`:wastebasket:`): the run deleted them. Look at the runs that left them, as
+  above.
+- **could not all be deleted**, an alert (`:rotating_light:`) with the counts found, deleted
+  and still there: the job summary says what the API answered for each one still there.
+  Run the workflow again, or delete them by hand in the CI project.
+- **did not complete**, an alert: the sweep job failed or was cancelled before the sweep
+  wrote its counts, or the sweep could not run. There is no result, which is not a clean
+  one. Read the log and run the workflow again.
+- **no leftover** (`:white_check_mark:`): only a manual run posts it.
+
+A post Slack refuses, or a missing secret on `permitio/permit-python`, fails `Notify Slack`.
+Its steps run whatever happened before them, and when its post does not succeed, its last
+step posts that the run failed, with the run's link, using nothing from the checkout.
 
 ### Moving the PDP pin
 
@@ -776,8 +788,8 @@ The workflows read three repository secrets and no other:
   leaked key reaches only that project. The repository keeps the one key for now
   (PER-20664). If it leaks, revoke it in the CI project and store a new one.
 - `SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which the `Notify
-  Slack` jobs of `schema-drift.yml` and `api-coverage.yml`, and the `Announce the release in
-  Slack` job of `python-sdk-publish.yml`, post to.
+  Slack` jobs of `schema-drift.yml`, `api-coverage.yml` and `scratch-env-sweep.yml`, and the
+  `Announce the release in Slack` job of `python-sdk-publish.yml`, post to.
 - `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
   the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
 
