@@ -49,18 +49,23 @@ const RUNNER_VARIABLES = [
   "GITHUB_EVENT_NAME",
 ] as const;
 
-// Keeps the file --data-binary names, and the URL, the last argument, in CAPTURE_DIR.
+// Keeps its arguments, the file --data-binary names and the --config it reads, which
+// gives the URL, in CAPTURE_DIR.
 const FAKE_CURL = `#!/usr/bin/env bash
 set -euo pipefail
+printf '%s\\0' "$@" >"\${CAPTURE_DIR}/argv"
 previous=""
 for arg in "$@"; do
-  if [[ \${previous} == --data-binary ]]; then
-    cp "\${arg#@}" "\${CAPTURE_DIR}/payload.json"
-  fi
+  case \${previous} in
+    --data-binary) cp "\${arg#@}" "\${CAPTURE_DIR}/payload.json" ;;
+    --config) cat "\${arg}" >"\${CAPTURE_DIR}/config" ;;
+  esac
   previous=\${arg}
 done
-printf '%s' "\${previous}" >"\${CAPTURE_DIR}/url"
 `;
+// The one line of the config the step gives curl: its URL, which the step's check leaves
+// no quote or backslash.
+const URL_CONFIG = /^url = "([^"\\]+)"\n$/;
 
 interface Step {
   readonly run: string;
@@ -126,6 +131,28 @@ async function readIfThere(path: string): Promise<string | null> {
 }
 
 /**
+ * The URL the step gave the stand-in curl in its config. Throws when there is none, or
+ * when the URL is on curl's command line too, which every process on the runner can read.
+ */
+async function curlUrl(dir: string, workflowFile: string): Promise<string> {
+  const config = (await readIfThere(join(dir, "config"))) ?? "";
+  const url = URL_CONFIG.exec(config)?.[1];
+  if (url === undefined) {
+    throw new Error(
+      `${workflowFile}'s "${RUN_FAILED_STEP}" gave curl no --config with its URL: ` +
+        `${JSON.stringify(config)}.`,
+    );
+  }
+  const argv = (await readFile(join(dir, "argv"), "utf8")).split("\0");
+  if (argv.some((arg) => arg.includes(url))) {
+    throw new Error(
+      `${workflowFile}'s "${RUN_FAILED_STEP}" puts the webhook on curl's command line.`,
+    );
+  }
+  return url;
+}
+
+/**
  * A main(io) that runs `workflowFile`'s "Post that the run failed" step. It logs each line
  * the step prints, posts what the step's curl was given through `io.fetch`, and returns
  * the step's exit code. The stand-in curl takes every post, so a Slack that refuses one
@@ -166,7 +193,7 @@ export function runFailedStep(workflowFile: string): (io: Io) => Promise<number>
       }
       const body = await readIfThere(join(dir, "payload.json"));
       if (body !== null) {
-        const url = new URL(await readFile(join(dir, "url"), "utf8"));
+        const url = new URL(await curlUrl(dir, workflowFile));
         const answer = await io.fetch(url, { method: "POST", body });
         if (!answer.ok) {
           throw new Error(

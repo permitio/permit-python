@@ -1286,8 +1286,9 @@ RUN_FAILED_WORKFLOWS = [
 RUN_FAILED = "Post that the run failed"
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/planted"
 UPSTREAM = "permitio/permit-python"
-# Records its arguments and the file --data-binary names in CURL_LOG, prints FAKE_STDERR
-# to stderr and exits FAKE_EXIT: the network, which these tests do not reach.
+# Records its arguments, the file --data-binary names and the text of the --config it
+# reads in CURL_LOG, prints FAKE_STDERR to stderr and exits FAKE_EXIT: the network, which
+# these tests do not reach.
 FAKE_CURL = """\
 import json
 import os
@@ -1297,11 +1298,17 @@ args = sys.argv[1:]
 data = args[args.index("--data-binary") + 1]
 with open(data.removeprefix("@"), encoding="utf-8") as payload:
     body = json.load(payload)
+config = None
+if "--config" in args:
+    with open(args[args.index("--config") + 1], encoding="utf-8") as file:
+        config = file.read()
 with open(os.environ["CURL_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": args, "payload": body}) + "\\n")
+    log.write(json.dumps({"args": args, "payload": body, "config": config}) + "\\n")
 sys.stderr.write(os.environ.get("FAKE_STDERR", ""))
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
+# The curl config that gives the post its URL.
+HOOK_CONFIG = f'url = "{SLACK_HOOK}"\n'
 
 
 def run_failed_step(workflow_file: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1445,8 +1452,11 @@ def test_the_run_failed_post_sends_the_title_detail_and_run_link(
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "Posted that the run failed to Slack.\n"
     (call,) = run_failed.calls()
-    assert call["args"][-1] == SLACK_HOOK
+    assert call["config"] == HOOK_CONFIG
     assert {"--fail", "--max-time", "--retry"} <= set(call["args"])
+    # Not --output /dev/null: curl 8.5.0 exits 23 when it retries into it.
+    assert "--output" not in call["args"]
+    assert "-o" not in call["args"]
     assert call["args"][call["args"].index("--proto") + 1] == "=https"
     assert call["payload"] == {
         "text": ":x: Something failed",
@@ -1507,7 +1517,19 @@ def test_the_run_failed_post_trims_the_webhook(run_failed: RunFailedPost) -> Non
     result = run_failed.run(TITLE="t", WEBHOOK=f"  {SLACK_HOOK}\n")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert [call["args"][-1] for call in run_failed.calls()] == [SLACK_HOOK]
+    assert [call["config"] for call in run_failed.calls()] == [HOOK_CONFIG]
+
+
+def test_the_run_failed_post_keeps_the_webhook_off_curls_command_line(
+    run_failed: RunFailedPost,
+) -> None:
+    # Every process on the runner can read another's command line.
+    result = run_failed.run(TITLE="t")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    (call,) = run_failed.calls()
+    assert [arg for arg in call["args"] if "hooks.slack.com" in arg] == []
+    assert call["config"] == HOOK_CONFIG
 
 
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch", "release"])

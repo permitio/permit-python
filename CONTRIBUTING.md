@@ -412,14 +412,15 @@ environment sweep messages live in `check-slack-previews.ts`, which `MESSAGES` t
 from, and
 `check-slack-previews.test.ts` checks that each case posts what its sentence says.
 `run-failed-step.ts` runs that last step's bash from its workflow, with a stand-in `curl`
-that keeps the payload, so it needs bash, jq and yq v4 on `PATH`, as the GitHub runners have
-them. `run-failed-step.test.ts` runs it for each workflow, with a plain run and with tags,
-branch names and pull request numbers that try to ping, link, format or run past Slack's
-limits, and checks that
+that keeps the payload and the `--config` that gives it the webhook, so it needs bash, jq and
+yq v4 on `PATH`, as the GitHub runners have them. It fails when the webhook is on `curl`'s
+command line, which every process on the runner can read. `run-failed-step.test.ts` runs it
+for each workflow, with a plain run and with tags, branch names and pull request numbers
+that try to ping, link, format or run past Slack's limits, and checks that
 `validatePayload` takes each payload as it is and that it words a job's result as `ended` in
-`slack.ts` does. `test_ci_checks.py` checks that every Slack
-notify job ends with that step, the same bash in each, and that each step of those jobs has
-an `if:` that starts with `always()`.
+`slack.ts` does. `test_ci_checks.py` checks that every Slack notify job ends with that step,
+the same bash in each, and that each step of those jobs has an `if:` that starts with
+`always()`.
 
 The `Slack Script Tests` job type-checks the
 scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
