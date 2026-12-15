@@ -1,12 +1,13 @@
 name: Scratch Environment Sweep
 
 # The e2e jobs of test.yml each create a scratch environment in the CI project and
-# delete it in their last step. A run that is killed before that step, or whose delete
-# fails, leaves the environment behind, with its API keys. This workflow lists the CI
-# project's environments whose key has the form test.yml gives its scratch environments
-# (python-sdk-ci-<run id>-...) and that are older than MAX_AGE_HOURS, and deletes them
-# (.github/scripts/scratch_envs.py). It touches no other environment: another
-# repository's CI shares the project.
+# delete it in their last step. The CI project is the one PERMITIO_SDK_CI_PROJECT_API_KEY
+# belongs to, which the script asks the API for; a key of any other kind fails the sweep.
+# A run that is killed before that step, or whose delete fails, leaves the environment
+# behind, with its API keys. This workflow lists the CI project's environments whose key
+# has the form test.yml gives its scratch environments (python-sdk-ci-<run id>-...) and
+# that are older than MAX_AGE_HOURS, and deletes them (.github/scripts/scratch_envs.py).
+# It touches no other environment: another repository's CI shares the project.
 #
 # MAX_AGE_HOURS is 6. The jobs that create these environments stop after 30 minutes,
 # and GitHub stops any job on its hosted runners after 6 hours, so no run can still be
@@ -39,8 +40,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # test.yml's PROJECT_ID: the CI project (test_scratch_env_steps.py keeps them equal).
-  PROJECT_ID: 7f55831d77c642739bc17733ab0af138
   MAX_AGE_HOURS: "6"
 
 jobs:
@@ -68,11 +67,11 @@ jobs:
       - name: Sweep
         id: sweep
         env:
-          PROJECT_API_KEY: ${{ secrets.PROJECT_API_KEY }}
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
           DELETE: ${{ (github.event_name == 'workflow_dispatch' && inputs.delete) || (github.event_name == 'schedule' && vars.SCRATCH_ENV_SWEEP == 'delete') }}
         run: |
           set -uo pipefail
-          args=(sweep --project "${PROJECT_ID}" --older-than-hours "${MAX_AGE_HOURS}")
+          args=(sweep --older-than-hours "${MAX_AGE_HOURS}")
           args+=(--summary "${GITHUB_STEP_SUMMARY}" --github-output "${GITHUB_OUTPUT}")
           if [ "${DELETE}" = true ]; then
             args+=(--delete)
@@ -96,7 +95,7 @@ jobs:
   #   not complete: the job failed or was cancelled before the sweep wrote its counts, or
   #   the sweep could not list the environments;
   # - on a manual run, that it found none.
-  # A post Slack refuses fails this job, and so does a missing SLACK_WEBHOOK_URL on
+  # A post Slack refuses fails this job, and so does a missing PERMITIO_RND_SLACK_WEBHOOK_URL on
   # permitio/permit-python; a fork without it posts nothing and logs a notice. Each
   # step's `if:` starts with always(), so that a step runs after a cancel or a failed
   # step before it; when the post fails, the last step says the run failed.
@@ -136,7 +135,7 @@ jobs:
           DELETED: ${{ needs.sweep.outputs.deleted }}
           FAILED: ${{ needs.sweep.outputs.failed }}
           MODE: ${{ needs.sweep.outputs.mode }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          PERMITIO_RND_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/scratch-env-sweep-slack.ts
 
       # The post above did not succeed: the checkout or Node failed, the script could not
@@ -147,8 +146,8 @@ jobs:
         if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
-          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
-          SECRET_NAME: SLACK_WEBHOOK_URL
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: PERMITIO_RND_SLACK_WEBHOOK_URL
           TITLE: ":rotating_light: Sweep alert: the Scratch Environment Sweep workflow failed"
           DETAIL: >-
             The Scratch Environment Sweep run of ${{ github.repository }}
@@ -192,7 +191,8 @@ jobs:
           # character is an emoji, which counts as two.
           jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
             def inert:
-              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              gsub("[\t\n\r\u000b\u000c\u0085\u2028\u2029]+"; " ")
+              | gsub("[[:cntrl:]]|\\p{Cf}"; "")
               | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
               | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
               | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
@@ -210,9 +210,12 @@ jobs:
               unfurl_links: false,
               unfurl_media: false
             }' >"${payload}"
+          # The webhook reaches curl in a config it reads from a pipe, not on its command
+          # line, which every process on the runner can read. The check above leaves it no
+          # quote or backslash, which the config would read as its own syntax.
           if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
             --header 'Content-Type: application/json' --data-binary "@${payload}" \
-            "${webhook}" >/dev/null; then
+            --config <(printf 'url = "%s"\n' "${webhook}") >/dev/null; then
             echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
             exit 1
           fi

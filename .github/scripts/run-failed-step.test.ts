@@ -1,7 +1,7 @@
 // Runs each Slack notify job's last step, "Post that the run failed", from its workflow
 // (run-failed-step.ts), and checks that validatePayload takes what it posts as it is: for
-// a plain run, and for a tag, a branch and a detail that try to ping, link, format or run
-// past Slack's limits.
+// a plain run, and for a tag, a branch, a pull request number and a detail that try to ping,
+// link, format or run past Slack's limits.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -9,18 +9,29 @@ import { fillExpressions, runFailedStep } from "./run-failed-step.ts";
 import { ended, JOB_RESULTS, type SlackPayload, TRUNCATED, validatePayload } from "./slack.ts";
 import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 
+const RND = "PERMITIO_RND_SLACK_WEBHOOK_URL";
 const WORKFLOWS = [
-  { file: "security.yml", secret: "SECURITY_SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "python-sdk-publish.yml", secret: "SLACK_WEBHOOK_URL", shows: "RELEASE_TAG" },
-  { file: "schema-drift.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "api-coverage.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
-  { file: "scratch-env-sweep.yml", secret: "SLACK_WEBHOOK_URL", shows: "GITHUB_REF_NAME" },
+  {
+    file: "security.yml",
+    secret: "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
+    shows: "GITHUB_REF_NAME",
+  },
+  { file: "python-sdk-publish.yml", secret: RND, shows: "RELEASE_TAG" },
+  { file: "schema-drift.yml", secret: RND, shows: "GITHUB_REF_NAME" },
+  { file: "api-coverage.yml", secret: RND, shows: "GITHUB_REF_NAME" },
+  { file: "scratch-env-sweep.yml", secret: RND, shows: "GITHUB_REF_NAME" },
+  {
+    file: "outside-prs.yml",
+    secret: "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
+    shows: "PR_NUMBER",
+  },
 ] as const;
 
 const BASE_ENV = {
   ...RUNNER_ENV,
   GITHUB_EVENT_NAME: "schedule",
   RELEASE_TAG: "v4.1.0",
+  PR_NUMBER: "193",
   PUBLISH_RESULT: "failure",
   DRIFT_RESULT: "failure",
   COVERAGE_RESULT: "failure",
@@ -85,8 +96,13 @@ describe("the post that the run failed", () => {
     });
 
     for (const { name, value } of HOSTILE) {
-      it(`${file}: keeps a tag or branch of ${name} inert and within Slack's limits`, async () => {
-        const env = { [secret]: WEBHOOK, GITHUB_REF_NAME: value, RELEASE_TAG: value };
+      it(`${file}: keeps a ${shows} of ${name} inert and within Slack's limits`, async () => {
+        const env = {
+          [secret]: WEBHOOK,
+          GITHUB_REF_NAME: value,
+          RELEASE_TAG: value,
+          PR_NUMBER: value,
+        };
         const { status, payloads, lines } = await runStep(file, env);
 
         assert.equal(status, 0, lines.join("\n"));
@@ -112,8 +128,20 @@ describe("the post that the run failed", () => {
     });
   }
 
+  it("outside-prs.yml: passes without its webhook on a contributor's pull request", async () => {
+    const env = { GITHUB_EVENT_NAME: "pull_request_target" };
+    const { status, payloads, lines } = await runStep("outside-prs.yml", env);
+
+    assert.equal(status, 0);
+    assert.deepEqual(payloads, []);
+    assert.deepEqual(lines, [
+      "::notice title=Slack not configured::PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL is not " +
+        "set, so Slack was not told that this run failed.",
+    ]);
+  });
+
   it("throws when Slack refuses the post, which the stand-in curl cannot show", async () => {
-    const { io } = recordingIo({ ...BASE_ENV, SLACK_WEBHOOK_URL: WEBHOOK }, [
+    const { io } = recordingIo({ ...BASE_ENV, PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK }, [
       new Response("invalid_blocks", { status: 400 }),
     ]);
 
@@ -128,7 +156,7 @@ describe("the post that the run failed", () => {
 });
 
 describe("how the post that the run failed says a job ended", () => {
-  const job = { file: "python-sdk-publish.yml", env: { SLACK_WEBHOOK_URL: WEBHOOK } };
+  const job = { file: "python-sdk-publish.yml", env: { PERMITIO_RND_SLACK_WEBHOOK_URL: WEBHOOK } };
 
   for (const result of JOB_RESULTS) {
     it(`says a job that ended ${result} ${ended(result)}, as the Slack scripts do`, async () => {
@@ -153,7 +181,7 @@ describe("how the post that the run failed says a job ended", () => {
   });
 
   it("adds no job to the weekly scan's post, which sets no RESULT_OF", async () => {
-    const env = { SECURITY_SLACK_WEBHOOK_URL: WEBHOOK };
+    const env = { PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: WEBHOOK };
     const { payloads } = await runStep("security.yml", env);
 
     assert.ok(payloads[0] !== undefined);

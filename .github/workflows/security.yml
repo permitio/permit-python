@@ -14,8 +14,8 @@ on:
   workflow_dispatch: {}
 
 # Read-only. No job writes to the repository; Slack is reached through its own
-# webhook secret, SECURITY_SLACK_WEBHOOK_URL. The gitleaks job alone also writes code
-# scanning alerts, and the notify job reads the open pull requests to count
+# webhook secret, PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL. The gitleaks job alone also
+# writes code scanning alerts, and the notify job reads the open pull requests to count
 # Dependabot's.
 permissions:
   contents: read
@@ -169,7 +169,8 @@ jobs:
         env:
           SLACK_NOTICE: verified-secrets
           LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: >-
+            ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/security-slack.ts
 
   # 3.x gets security fixes from release/3.x for 12 months after 4.0.0
@@ -318,8 +319,8 @@ jobs:
         run: .github/scripts/dependabot-queue.sh
 
       # A post Slack rejects fails the job, and so does a missing
-      # SECURITY_SLACK_WEBHOOK_URL on permitio/permit-python. A fork without it posts
-      # nothing and logs a notice.
+      # PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL on permitio/permit-python. A fork without
+      # it posts nothing and logs a notice.
       - name: Post the results to Slack
         id: post
         if: ${{ always() }}
@@ -337,7 +338,8 @@ jobs:
           RELEASE_3X_RESULT: ${{ needs.release-3x.result }}
           DEPENDABOT_OPEN: ${{ steps.queue.outputs.open }}
           DEPENDABOT_OLDEST_DAYS: ${{ steps.queue.outputs.oldest_days }}
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
+          PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL: >-
+            ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
         run: node .github/scripts/security-slack.ts
 
       # The post above did not succeed: the checkout or Node failed, the script could not
@@ -354,8 +356,8 @@ jobs:
         if: ${{ always() && steps.post.outcome != 'success' }}
         shell: bash
         env:
-          WEBHOOK: ${{ secrets.SECURITY_SLACK_WEBHOOK_URL }}
-          SECRET_NAME: SECURITY_SLACK_WEBHOOK_URL
+          WEBHOOK: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL
           TITLE: ":rotating_light: Security alert: the weekly security scan failed"
           DETAIL: >-
             The weekly security scan of ${{ github.repository }} (${{ github.ref_name }})
@@ -397,7 +399,8 @@ jobs:
           # character is an emoji, which counts as two.
           jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
             def inert:
-              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              gsub("[\t\n\r\u000b\u000c\u0085\u2028\u2029]+"; " ")
+              | gsub("[[:cntrl:]]|\\p{Cf}"; "")
               | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
               | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
               | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
@@ -415,9 +418,12 @@ jobs:
               unfurl_links: false,
               unfurl_media: false
             }' >"${payload}"
+          # The webhook reaches curl in a config it reads from a pipe, not on its command
+          # line, which every process on the runner can read. The check above leaves it no
+          # quote or backslash, which the config would read as its own syntax.
           if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
             --header 'Content-Type: application/json' --data-binary "@${payload}" \
-            "${webhook}" >/dev/null; then
+            --config <(printf 'url = "%s"\n' "${webhook}") >/dev/null; then
             echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
             exit 1
           fi

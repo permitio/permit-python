@@ -60,6 +60,6 @@
     "body": "channel_is_archived"
   },
   "log": [
-    "::error title=Slack post failed::Slack answered 410 (channel_is_archived). Check the SLACK_WEBHOOK_URL secret."
+    "::error title=Slack post failed::Slack answered 410 (channel_is_archived). Check the PERMITIO_RND_SLACK_WEBHOOK_URL secret."
   ]
 }

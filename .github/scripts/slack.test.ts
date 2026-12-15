@@ -56,6 +56,12 @@ describe("escapeMrkdwn", () => {
     assert.equal(escapeMrkdwn("a\nb\r\n\tc\u2028d\u202Ee\u200Bf"), "a b c def");
   });
 
+  it("turns each of Unicode's other line breaks into a space", () => {
+    // NEL, which \p{Cc} alone would drop, and LINE and PARAGRAPH SEPARATOR, which it keeps.
+    assert.equal(escapeMrkdwn("a\u0085b\u2028c\u2029\u2028d\ve\ff"), "a b c d e f");
+    assert.equal(codeSpan("a\u2029b\u0085c"), "`a b c`");
+  });
+
   it("cuts the text before escaping it", () => {
     assert.equal(escapeMrkdwn("&&&&", 2), "&amp;&amp;…");
   });

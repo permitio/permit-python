@@ -16,7 +16,7 @@
 - [ ] A new method has its wire test in its API's offline module; if its operation was in the
       API coverage allowlist, that entry is removed ("API coverage report").
 - [ ] A new job in `test.yml` is in the `needs` of `CI`, with `EXPECTED_JOBS` to match, or in
-      `ADVISORY_JOBS`; a new secret is in CONTRIBUTING.md's list and `REPOSITORY_SECRETS`
+      `ADVISORY_JOBS`; a new secret is in CONTRIBUTING.md's list and `ORGANIZATION_SECRETS`
       ("CI").
 - [ ] User-visible changes are in the docstrings, the README or `MIGRATION.md`.
 - [ ] Nothing here names an internal host, a private repository, a customer or a secret: this

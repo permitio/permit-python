@@ -755,7 +755,7 @@ def test_the_release_is_announced_after_pypi_has_it_with_the_branch_it_is_from(
         "RELEASE_PRERELEASE": "${{ github.event.release.prerelease }}",
         "RELEASE_BRANCH": "${{ needs.branch-check.outputs.branch }}",
         "LATEST_TAG": f"${{{{ steps.{latest['id']}.outputs.tag }}}}",
-        "SLACK_WEBHOOK_URL": "${{ secrets.SLACK_WEBHOOK_URL }}",
+        "PERMITIO_RND_SLACK_WEBHOOK_URL": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}",
     }
 
 

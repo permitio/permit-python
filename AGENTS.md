@@ -48,5 +48,5 @@ tests". The `e2e` tests need a Permit environment and a PDP: "End-to-end tests".
   change (CONTRIBUTING.md, "API coverage report").
 - **CI.** A new job in `.github/workflows/test.yml` goes into the `needs` of the `CI` job, with
   `EXPECTED_JOBS` raised to match (or to `ADVISORY_JOBS` for an advisory job); a new secret
-  goes into CONTRIBUTING.md's list and `REPOSITORY_SECRETS` (CONTRIBUTING.md, "CI").
+  goes into CONTRIBUTING.md's list and `ORGANIZATION_SECRETS` (CONTRIBUTING.md, "CI").
 - Docs describe what the code does now, in plain, factual words.

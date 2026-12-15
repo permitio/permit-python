@@ -20,6 +20,7 @@ import {
   SCHEMA_DRIFT_PREVIEW,
   SCRATCH_ENV_SWEEP_PREVIEW,
 } from "./check-slack-previews.ts";
+import { main as outsidePrsMain } from "./outside-prs-slack.ts";
 import { main as releaseMain } from "./release-slack.ts";
 import { runFailedStep } from "./run-failed-step.ts";
 import { type AuditSummary, main as securityMain, type Severity } from "./security-slack.ts";
@@ -30,8 +31,8 @@ const TESTDATA = join(import.meta.dirname, "testdata");
 export const PREVIEWS_DIR = join(TESTDATA, "slack-previews");
 const BLOCK_KIT_BUILDER = "https://app.slack.com/block-kit-builder#";
 
-/** The channels the webhooks post to: R&D (SLACK_WEBHOOK_URL) and security. */
-export type Channel = "rnd" | "security";
+/** The channels the webhooks post to: R&D, security and #github-support. */
+export type Channel = "rnd" | "security" | "github-support";
 
 type CaseEnv = Readonly<Record<string, string | undefined>>;
 
@@ -179,7 +180,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "security-weekly",
     channel: "security",
-    secretName: "SECURITY_SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
     main: securityMain,
     env: {
       GITHUB_EVENT_NAME: "schedule",
@@ -419,7 +420,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "security-verified-secrets",
     channel: "security",
-    secretName: "SECURITY_SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
     main: securityMain,
     env: { GITHUB_EVENT_NAME: "schedule", SLACK_NOTICE: "verified-secrets" },
     cases: [
@@ -465,7 +466,7 @@ export const MESSAGES: readonly PreviewMessage[] = [
   {
     message: "release",
     channel: "rnd",
-    secretName: "SLACK_WEBHOOK_URL",
+    secretName: "PERMITIO_RND_SLACK_WEBHOOK_URL",
     main: releaseMain,
     env: {
       GITHUB_EVENT_NAME: "release",
@@ -612,6 +613,67 @@ export const MESSAGES: readonly PreviewMessage[] = [
   SCHEMA_DRIFT_PREVIEW,
   API_COVERAGE_PREVIEW,
   SCRATCH_ENV_SWEEP_PREVIEW,
+  {
+    message: "outside-prs",
+    channel: "github-support",
+    secretName: "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
+    main: outsidePrsMain,
+    env: {
+      GITHUB_EVENT_NAME: "pull_request_target",
+      PR_NUMBER: "193",
+      PR_TITLE: "fix: keep the tenant in a bulk check",
+      PR_AUTHOR: "octocat",
+      PR_AUTHOR_ASSOCIATION: "FIRST_TIME_CONTRIBUTOR",
+      PR_AUTHOR_PERMISSION: "read",
+    },
+    cases: [
+      { case: "posted", when: "Someone outside the team opens a pull request." },
+      {
+        case: "from-the-team",
+        when: "Someone with write, maintain or admin access opens it, so nothing is posted.",
+        env: { PR_AUTHOR_ASSOCIATION: "MEMBER", PR_AUTHOR_PERMISSION: "write" },
+      },
+      {
+        case: "access-not-read",
+        when:
+          "GitHub does not give the author's access, and author_association does not put the " +
+          "author on the team.",
+        env: { PR_AUTHOR_PERMISSION: "" },
+      },
+      {
+        case: "access-not-read-member",
+        when:
+          "GitHub does not give the author's access, and author_association says the author is " +
+          "a member, so nothing is posted.",
+        env: { PR_AUTHOR_ASSOCIATION: "MEMBER", PR_AUTHOR_PERMISSION: "" },
+      },
+      {
+        case: "post-refused",
+        when:
+          "Slack refuses the message, here because the webhook was removed, so the notify job " +
+          "fails.",
+        slackAnswer: { status: 404, body: "no_service" },
+      },
+      {
+        case: "worst-case",
+        when:
+          "A test of the limits, not a real run: the longest title GitHub takes, with special " +
+          "characters, from the longest login.",
+        env: {
+          PR_NUMBER: "1234567",
+          PR_TITLE: `${SPECIAL} ${"&".repeat(256)}`.slice(0, 256),
+          PR_AUTHOR: "a-login-of-39-characters-".padEnd(39, "x"),
+        },
+      },
+      {
+        case: "fallback",
+        when:
+          "The post above did not succeed, here because the checkout failed, so the job's last " +
+          "step posts this with bash, jq and curl. The author can be on the team.",
+        main: runFailedStep("outside-prs.yml"),
+      },
+    ],
+  },
 ];
 
 // ---------------------------------------------------------------------------
