@@ -1,0 +1,44 @@
+{
+  "message": "schema-drift",
+  "case": "drift-found",
+  "channel": "rnd",
+  "when": "The comparison finds a difference between permit/api/models.py and the API schema that the allowlist does not cover, or a stale allowlist entry.",
+  "payload": {
+    "text": ":rotating_light: API schema drift found in permitio/permit-python: 1 new failing difference, 1 stale allowlist entry, 1 new informational.",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: API schema drift found: permitio/permit-python",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": ":x: *permit/api/models.py differs from the API schema*: 1 new failing difference, 1 stale allowlist entry, 1 new informational. The job summary lists them."
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "The SDK maintainers own this run and fix it before the next scheduled run: <https://github.com/permitio/permit-python/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails|When the schema drift job fails>."
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

@@ -39,7 +39,10 @@ Contract (the workflow depends on it):
   allowlist is invalid, a report could not be written, or any other error stopped it.
   A run that did not compare is never reported as clean.
 * The markdown report goes to --summary (default stdout), diagnostics to stderr, and
-  --github-output receives `failing=`, `informational=` and `stale=` counts.
+  --github-output receives `report=`, the result as one line of JSON, which
+  schema-drift.yml hands to .github/scripts/schema-drift-slack.ts: `result` (pass,
+  fail or did-not-run) and `exit_code`, then the `failing`, `informational`, `stale`
+  and `allowlisted` counts, or the `reason` the check did not run.
 
 Stdlib only: this runs on a bare actions/setup-python. Generating needs `uvx` on PATH.
 """
@@ -701,20 +704,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--summary", help="write the markdown report here instead of stdout")
     parser.add_argument(
-        "--github-output", help="append failing=, informational= and stale= counts here"
+        "--github-output", help="append report=, the result as one line of JSON, here"
     )
     args = parser.parse_args(argv)
     try:
         return _check_and_report(args)
     except DriftError as exc:
         print(f"schema drift check could not run: {exc}", file=sys.stderr)
-        return _did_not_run(str(exc), args.summary)
+        return _did_not_run(str(exc), args)
     # Any other error, such as a file that is not UTF-8 or a report that cannot be
     # written, is also a run that did not complete, not drift: exit 1 would read as
     # drift with nothing listed.
     except Exception as exc:  # noqa: BLE001 - mapped to exit 2 with its traceback on stderr
         traceback.print_exc()
-        return _did_not_run(f"{type(exc).__name__}: {exc}", args.summary)
+        return _did_not_run(f"{type(exc).__name__}: {exc}", args)
 
 
 def _check_and_report(args: argparse.Namespace) -> int:
@@ -723,14 +726,11 @@ def _check_and_report(args: argparse.Namespace) -> int:
     else:
         compared_with = f"models generated from `{_cell(args.spec)}` by {GENERATOR_PACKAGE}"
     result = run(args)
-    # The counts go out before the report, so a counts file that cannot be written
-    # leaves no clean report behind.
+    # The JSON goes out before the markdown report, so an output file that cannot be
+    # written leaves no clean report behind. When the markdown cannot be written, the
+    # did-not-run line written after this one is the step's output.
     if args.github_output:
-        with Path(args.github_output).open("a", encoding="utf-8") as handle:
-            handle.write(
-                f"failing={len(result.failing)}\ninformational={len(result.informational)}\n"
-                f"stale={len(result.stale)}\n"
-            )
+        _write_output(args.github_output, as_json(result))
     _emit(render(result, compared_with), args.summary)
     for difference in result.failing:
         print(
@@ -742,12 +742,41 @@ def _check_and_report(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
-def _did_not_run(reason: str, summary: str | None) -> int:
-    """Write the did-not-run report and return exit 2, even when the report cannot be written."""
+def as_json(result: Result) -> dict[str, object]:
+    """The result of a comparison that ran, as the `report=` output carries it."""
+    return {
+        "result": "pass" if result.exit_code == 0 else "fail",
+        "exit_code": result.exit_code,
+        "failing": len(result.failing),
+        "informational": len(result.informational),
+        "stale": len(result.stale),
+        "allowlisted": len(result.allowlisted),
+    }
+
+
+def _write_output(github_output: str, document: dict[str, object]) -> None:
+    """Append `report=` and the document as one line of JSON to a GITHUB_OUTPUT file.
+
+    json.dumps escapes every line break and control character, so the value cannot end
+    early or add an output of its own.
+    """
+    with Path(github_output).open("a", encoding="utf-8") as handle:
+        handle.write(f"report={json.dumps(document, sort_keys=True)}\n")
+
+
+def _did_not_run(reason: str, args: argparse.Namespace) -> int:
+    """Write the did-not-run reports and return exit 2, even when they cannot be written."""
     try:
-        _emit(_did_not_run_report(reason), summary)
+        _emit(_did_not_run_report(reason), args.summary)
     except OSError as exc:
         print(f"could not write the did-not-run report: {exc}", file=sys.stderr)
+    if args.github_output:
+        try:
+            _write_output(
+                args.github_output, {"result": "did-not-run", "exit_code": 2, "reason": reason}
+            )
+        except OSError as exc:
+            print(f"could not write the did-not-run output: {exc}", file=sys.stderr)
     return 2
 
 

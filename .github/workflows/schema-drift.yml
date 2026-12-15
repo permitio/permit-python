@@ -10,10 +10,13 @@ name: Schema Drift
 # longer matches fails the job until it is removed. The comment at the top of
 # scripts/generate_models.sh says how to run the check locally.
 #
-# A scheduled run that finds new drift, or that cannot run, posts the counts and
-# a link to Slack, and so does every manual run; the differences themselves are
-# in the job summary. The SDK maintainers own a red scheduled run and fix it
-# before the next one (CONTRIBUTING.md, "When the schema drift job fails").
+# A scheduled run that finds new drift, or that cannot run, posts an alert with
+# the counts, or with why it did not run, and a link to Slack; a manual run posts
+# its result whatever it is. .github/scripts/schema-drift-slack.ts words the
+# message from the result check_schema_drift.py writes as JSON; the differences
+# themselves are in the job summary. The SDK maintainers own a red scheduled run
+# and fix it before the next one (CONTRIBUTING.md, "When the schema drift job
+# fails").
 #
 # NOT a required status check, on purpose. The pull_request trigger below is
 # path-filtered, and GitHub leaves a required check that never runs pending
@@ -47,11 +50,10 @@ jobs:
     # The script gives the schema download three 60s attempts and the generator
     # 10 minutes; this also bounds the setup steps.
     timeout-minutes: 20
+    # The comparison's result as one line of JSON, for the notify job. Empty when
+    # the job stopped before the check wrote it.
     outputs:
-      exit: ${{ steps.check.outputs.exit }}
-      failing: ${{ steps.check.outputs.failing }}
-      informational: ${{ steps.check.outputs.informational }}
-      stale: ${{ steps.check.outputs.stale }}
+      report: ${{ steps.check.outputs.report }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,7 +77,8 @@ jobs:
           require-checksums: true
 
       # Exit 1 is new drift or a stale allowlist entry; exit 2 means the
-      # comparison did not run. Both fail the job; the summary says which.
+      # comparison did not run. Both fail the job; the summary says which, and the
+      # `report` output says it for Slack, with the reason for exit 2.
       - name: Compare models with the API schema
         id: check
         run: |
@@ -88,7 +91,6 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
           check_exit=$?
           set -e
-          echo "exit=${check_exit}" >> "$GITHUB_OUTPUT"
           if [ "${check_exit}" -eq 1 ]; then
             echo "::error title=API schema drift::permit/api/models.py differs from the API schema in a way the allowlist does not cover. See the job summary."
           elif [ "${check_exit}" -ne 0 ]; then
@@ -97,89 +99,124 @@ jobs:
           exit "${check_exit}"
 
   # A scheduled run has no PR to report on, so Slack is the only channel that
-  # reaches a person; it posts only when the run did not pass. A manual run
-  # always posts, pass or fail, so the Slack path can be tried on demand. The
-  # message carries counts and links; the differences themselves are in the
-  # job summary. It tells drift found (the check ran and failed) apart from a
-  # run that did not complete (no result); test_check_schema_drift.py runs the
-  # render step for each.
+  # reaches a person. This job runs after the drift job whatever its result, the
+  # run cancelled included, and .github/scripts/schema-drift-slack.ts decides what
+  # to post:
+  # - nothing for a scheduled run whose comparison ran and passed;
+  # - a pass for a manual run that passed, so the Slack path can be tried on demand;
+  # - an alert for anything else: drift found, a comparison that did not run (the
+  #   schema download answered 500, the generator failed) and why, or a job that
+  #   stopped or was cancelled before the comparison wrote a result.
+  # A post Slack refuses fails this job, and so does a missing SLACK_WEBHOOK_URL on
+  # permitio/permit-python; a fork without it posts nothing and logs a notice. Each
+  # step's `if:` starts with always(), so that a step runs after a cancel or a failed
+  # step before it; when the post fails, the last step says the run failed.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
+    # About 10 seconds.
     timeout-minutes: 5
     needs: [drift]
-    if: |
-      !cancelled() && (
-        github.event_name == 'workflow_dispatch' ||
-        (github.event_name == 'schedule' && needs.drift.result != 'success')
-      )
-    env:
-      # The secrets context is not available in a job-level `if:`, so the
-      # webhook is read into the environment here and the steps below gate on
-      # whether it is actually set.
-      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     steps:
-      # A fork, or any repository without SLACK_WEBHOOK_URL, gets a warning
-      # here instead of a failed job.
-      - name: Check Slack webhook is configured
-        id: check
-        run: |
-          set -uo pipefail
-          if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
-            echo "::warning title=Slack not configured::SLACK_WEBHOOK_URL is not set on this repository, so the schema drift result was not posted. Add the secret to enable notifications."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Render Slack message
-        id: slack
-        if: steps.check.outputs.configured == 'true'
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          GUIDE_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails
-          REPO: ${{ github.repository }}
-          DRIFT_RESULT: ${{ needs.drift.result }}
-          CHECK_EXIT: ${{ needs.drift.outputs.exit }}
-          FAILING: ${{ needs.drift.outputs.failing }}
-          INFORMATIONAL: ${{ needs.drift.outputs.informational }}
-          STALE: ${{ needs.drift.outputs.stale }}
-        # Passed needs both a successful job and exit 0: a job that failed or
-        # was cancelled after the check wrote its exit code has no clean result.
-        # Drift found needs exit 1 and the counts the script writes before it
-        # exits 1; exit 1 without them is a crash, not a comparison.
-        run: |
-          set -uo pipefail
-          # A random delimiter: text that holds a fixed one would end the value
-          # early and write the lines after it as outputs of their own.
-          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
-          {
-            echo "text<<${delimiter}"
-            if [ "${DRIFT_RESULT:-}" = "success" ] && [ "${CHECK_EXIT:-}" = "0" ]; then
-              echo ":white_check_mark: *${REPO} - API schema drift check passed*"
-              echo ">permit/api/models.py matches the API schema apart from allowlisted differences. ${INFORMATIONAL:-0} new informational."
-            else
-              if [ "${CHECK_EXIT:-}" = "1" ] && [ -n "${FAILING:-}" ]; then
-                echo ":x: *${REPO} - API schema drift found*"
-                echo ">permit/api/models.py differs from the API schema: ${FAILING:-0} new failing difference(s), ${STALE:-0} stale allowlist entry(ies), ${INFORMATIONAL:-0} new informational. The job summary lists them."
-              else
-                echo ":warning: *${REPO} - API schema drift check did not complete*"
-                echo ">The comparison did not run (job result: ${DRIFT_RESULT:-unknown}), so there is no result, which is not a clean one. Read the log and run the workflow again."
-              fi
-              echo ">The SDK maintainers own this run and fix it before the next scheduled run: ${GUIDE_URL}"
-            fi
-            echo ">${RUN_URL}"
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Post to Slack
-        if: steps.check.outputs.configured == 'true'
-        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+      - name: Checkout
+        if: ${{ always() }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          # A post Slack rejects fails this job; the default only logs a warning.
-          errors: true
-          # toJSON quotes and escapes the rendered text for the payload.
-          payload: |
-            text: ${{ toJSON(steps.slack.outputs.text) }}
+          persist-credentials: false
+
+      # Node runs the script as it is; it needs no package (.github/scripts/slack.ts).
+      - name: Set up Node
+        if: ${{ always() }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Post the result to Slack
+        id: post
+        if: ${{ always() }}
+        env:
+          DRIFT_RESULT: ${{ needs.drift.result }}
+          DRIFT_REPORT: ${{ needs.drift.outputs.report }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: node .github/scripts/schema-drift-slack.ts
+
+      # The post above did not succeed: the checkout or Node failed, the script could not
+      # build or post the message, or the run was cancelled. This posts that the run failed, with
+      # its link, from this step alone. Its bash is the same as the last step of
+      # security.yml's notify job; see there.
+      - name: Post that the run failed
+        if: ${{ always() && steps.post.outcome != 'success' }}
+        shell: bash
+        env:
+          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SECRET_NAME: SLACK_WEBHOOK_URL
+          TITLE: ":rotating_light: Schema drift alert: the Schema Drift workflow failed"
+          DETAIL: >-
+            The Schema Drift run of ${{ github.repository }} (${{ github.ref_name }})
+            could not post its result.
+          RESULT_OF: The drift job
+          RESULT: ${{ needs.drift.result }}
+        run: |
+          set -euo pipefail
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          webhook=""
+          read -r webhook <<<"${WEBHOOK}" || true
+          not_set="${SECRET_NAME} is not set, so Slack was not told that this run failed."
+          if [[ -z ${webhook} ]]; then
+            if [[ ${GITHUB_REPOSITORY} == "permitio/permit-python" && ${GITHUB_EVENT_NAME} != pull_request* ]]; then
+              echo "::error title=Slack not configured::${not_set}"
+              exit 1
+            fi
+            echo "::notice title=Slack not configured::${not_set}"
+            exit 0
+          fi
+          if [[ ! ${webhook} =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]]; then
+            echo "::error title=Slack post failed::${SECRET_NAME} is not an https://hooks.slack.com/services/ URL."
+            exit 1
+          fi
+          payload="${RUNNER_TEMP}/slack-run-failed.json"
+          detail=${DETAIL}
+          # RESULT_OF names a job whose result, RESULT, the message gives in words.
+          if [[ -n ${RESULT_OF:-} ]]; then
+            case ${RESULT:-} in
+              success) ended="passed" ;;
+              failure) ended="failed" ;;
+              cancelled) ended="was cancelled" ;;
+              skipped) ended="did not run" ;;
+              *) ended="has no result" ;;
+            esac
+            detail="${detail} ${RESULT_OF} ${ended}."
+          fi
+          # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
+          # kept on one line, and can neither ping, link nor format itself. It is cut after
+          # escaping, to 1400 characters, so it fits in Slack's 3000 even when each
+          # character is an emoji, which counts as two.
+          jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
+            def inert:
+              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+              | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
+              | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
+              | gsub("_"; [65343] | implode) | gsub("~"; [65374] | implode);
+            def fit:
+              if length > 1400 then (.[:1399] | sub("&[a-z]*$"; "")) + ([8230] | implode)
+              else . end;
+            {
+              text: $title,
+              blocks: [
+                {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
+                {type: "section", text: {type: "mrkdwn", text: ($detail | inert | fit)}},
+                {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
+              ],
+              unfurl_links: false,
+              unfurl_media: false
+            }' >"${payload}"
+          if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
+            --header 'Content-Type: application/json' --data-binary "@${payload}" \
+            "${webhook}" >/dev/null; then
+            echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
+            exit 1
+          fi
+          echo "Posted that the run failed to Slack."

@@ -22,6 +22,10 @@ maintenance branch must not take it. For such a release the check asks GitHub, w
 `gh api graphql`, whether this release is Latest, and fails when it is. `gh` reads its
 token from GH_TOKEN; the release's read-only token is enough.
 
+When GITHUB_OUTPUT is set and the release passes, it writes `branch=BRANCH`, the branch
+the release is from, to the file GITHUB_OUTPUT names: the publish workflow's release
+announcement says whether the release is from `main` or a maintenance branch.
+
 With --docs, it decides instead whether a run of docs-deploy.yml on REF deploys the API
 reference site, which documents the newest release from `main`. A run on `main` deploys
 it, and so does a run on the tag of a release this check passes from `main`. A run on the
@@ -41,8 +45,8 @@ with --docs, when the run deploys or skips the site; 1 when TAG is not a release
 names a major version no branch releases, when `origin` has no such branch, when SHA is
 not on it, when a maintenance release is Latest, or, with --docs, when REF is neither
 `main` nor a tag; 2 on a wrong number of arguments, a SHA or REPOSITORY not in its form,
-GITHUB_OUTPUT unset or not writable with --docs, or a git or gh command that failed or
-answered something else.
+GITHUB_OUTPUT unset with --docs, GITHUB_OUTPUT not writable, or a git or gh command that
+failed or answered something else.
 """
 
 from __future__ import annotations
@@ -322,7 +326,18 @@ def main(argv: list[str]) -> int:
         error("Usage", "check_release_branch.py TAG SHA REPOSITORY")
         return 2
     tag, sha, repository = argv
-    return check(tag, sha, repository)
+    status = check(tag, sha, repository)
+    output = os.environ.get("GITHUB_OUTPUT", "")
+    tagged = TAG.fullmatch(tag)
+    if status != 0 or not output or tagged is None:
+        return status
+    try:
+        with Path(output).open("a", encoding="utf-8") as outputs:
+            outputs.write(f"branch={release_branch(int(tagged['major']))}\n")
+    except OSError as err:
+        error("Outcome not written", f"cannot write GITHUB_OUTPUT: {err}")
+        return 2
+    return status
 
 
 if __name__ == "__main__":
