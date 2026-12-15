@@ -39,10 +39,11 @@ regexes = [
   '''^test-api-key-0123456789$''',
 ]
 
+# Pydantic's secret type names in a type annotation, not values. generic-api-key reads
+# `secret: "Pydantic2SecretBytes | Pydantic2SecretStr"` in permit/api/encoders.py on
+# release/3.x as a key named `secret` set to `Pydantic2SecretBytes`. Only these two
+# exact names are allowed.
 [[allowlists]]
-description = "Names in code"
+description = "Pydantic secret type names in type annotations"
 targetRules = ["generic-api-key"]
-regexes = [
-  # The type hint of _masked_secret's `secret` parameter in permit/api/encoders.py.
-  '''^Pydantic2SecretBytes$''',
-]
+regexes = ['''^Pydantic2Secret(Bytes|Str)$''']
