@@ -20,27 +20,39 @@ older than ``--older-than-hours``. Without ``--delete`` it lists them and delete
 With it, it deletes each one as ``delete`` does. It touches no other environment: another
 repository's CI shares the project.
 
-Both read the CI project's API key from the PROJECT_API_KEY environment variable, so it
-is on no command line. They send it only in the Authorization header of requests to the
-API, follow no redirect, and never print it. The workflows run the script with
-``python3 -I``, so no PYTHON* variable, such as one a test wrote to $GITHUB_ENV, can load
-code into the process that holds the key.
+``project`` writes the CI project's id to ``--github-output`` as ``id``, for the steps of
+test.yml that create a scratch environment and read its API key.
+
+Each command asks the API which project the key belongs to (GET /v2/api-key/scope), and
+refuses any key but a project's: an organization's key reaches every project, and an
+environment's key finds no other environment, so a sweep with it would find nothing and
+pass. The API writes an id as 32 hex digits; an id with the dashes of a UUID is taken too.
+The run log is public, so the script masks the ids of the project and its organization, in
+both forms, for the rest of the job (``::add-mask::``).
+
+The commands read the CI project's API key, the PERMITIO_SDK_CI_PROJECT_API_KEY secret,
+from the PROJECT_API_KEY environment variable, so it is on no command line. They send it
+only in the Authorization header of requests to the API, follow no redirect, and never
+print it. The workflows run the script with ``python3 -I``, so no PYTHON* variable, such as
+one a test wrote to $GITHUB_ENV, can load code into the process that holds the key.
 
 Exit codes:
 
 * 0: ``delete``: the environment is gone, none was recorded, or PROJECT_API_KEY is empty
   (the job could create none). ``sweep``: every leftover it deleted is gone, or it only
-  listed them.
-* 1: ``delete``: the environment may still exist. ``sweep``: a leftover may still exist.
-* 2: ``sweep`` could not run: no API key, a bad ``--older-than-hours``, or the
-  environments could not be listed.
+  listed them. ``project``: it wrote the id.
+* 1: ``delete``: the environment may still exist, the project unknown included. ``sweep``:
+  a leftover may still exist.
+* 2: ``sweep`` could not run: no API key, a key that is not a project's, a bad
+  ``--older-than-hours``, or the environments could not be listed. ``project``: no API key,
+  or a key that is not a project's or that the API did not answer for.
 
 Usage::
 
-    python3 -I .github/scripts/scratch_envs.py delete --project ID [--id ID] [--key KEY]
-        [--summary PATH]
-    python3 -I .github/scripts/scratch_envs.py sweep --project ID --older-than-hours N
-        [--delete] [--summary PATH] [--github-output PATH]
+    python3 -I .github/scripts/scratch_envs.py project --github-output PATH
+    python3 -I .github/scripts/scratch_envs.py delete [--id ID] [--key KEY] [--summary PATH]
+    python3 -I .github/scripts/scratch_envs.py sweep --older-than-hours N [--delete]
+        [--summary PATH] [--github-output PATH]
 """
 
 from __future__ import annotations
@@ -88,6 +100,12 @@ NOT_FOUND = 404
 # What the create step records as the id when it got none.
 NO_REF = ("", "null")
 LEAKED = "::warning title=Scratch env leaked::"
+# The name of the secret the workflows hand the script as PROJECT_API_KEY.
+PROJECT_KEY_NAME = "PERMITIO_SDK_CI_PROJECT_API_KEY"
+SCOPE_PATH = "/v2/api-key/scope"
+SCOPE_SECONDS = 30.0
+# 32 hex digits, with or without the dashes of a UUID.
+UUID = re.compile(r"[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}", re.IGNORECASE)
 
 
 class UnusableInputError(Exception):
@@ -234,6 +252,60 @@ def now_utc() -> datetime:
     return datetime.now(UTC)
 
 
+def is_uuid(value: object) -> bool:
+    """Whether `value` is an id as the API writes one, with or without dashes."""
+    return isinstance(value, str) and UUID.fullmatch(value) is not None
+
+
+def uuid_forms(value: str) -> list[str]:
+    """An id without dashes and with them, the two forms the log may show it in."""
+    digits = value.replace("-", "")
+    parts = (digits[:8], digits[8:12], digits[12:16], digits[16:20], digits[20:])
+    return [digits, "-".join(parts)]
+
+
+def project_of_scope(scope: object) -> tuple[str, str]:
+    """The organization and the project of a key, from the scope the API gives it.
+
+    Raises:
+        UnusableInputError: The key is an environment's or an organization's, or the scope
+            names no valid organization and project.
+    """
+    fields: dict[str, Any] = scope if isinstance(scope, dict) else {}
+    organization = fields.get("organization_id")
+    project = fields.get("project_id")
+    environment = fields.get("environment_id")
+    if environment or (is_uuid(organization) and not project):
+        owner = "an environment" if environment else "an organization"
+        message = f"{PROJECT_KEY_NAME} holds {owner}'s key; set it to the CI project's key."
+        raise UnusableInputError(message)
+    if not is_uuid(organization) or not is_uuid(project):
+        message = f"The API gave no valid scope for {PROJECT_KEY_NAME}."
+        raise UnusableInputError(message)
+    return str(organization), str(project)
+
+
+def find_project(api: Api) -> str:
+    """Asks the API which project the key belongs to, and masks its ids in the job's log.
+
+    Raises:
+        UnusableInputError: The API gave no scope, or the key is not a project's.
+    """
+    answer = api.call("GET", SCOPE_PATH, api.clock() + SCOPE_SECONDS)
+    if not answer.ok:
+        message = f"Asking the API for the project of {PROJECT_KEY_NAME} got {answer.describe()}."
+        raise UnusableInputError(message)
+    try:
+        scope = json.loads(answer.body)
+    except ValueError as error:
+        message = f"The API gave no valid scope for {PROJECT_KEY_NAME}: {error}"
+        raise UnusableInputError(message) from error
+    organization, project = project_of_scope(scope)
+    for value in (*uuid_forms(organization), *uuid_forms(project)):
+        print(f"::add-mask::{value}", flush=True)
+    return project
+
+
 def env_path(project: str, ref: str) -> str:
     """The URL path of one environment of `project`, by id or key."""
     return f"/v2/projects/{quote(project, safe='')}/envs/{quote(ref, safe='')}"
@@ -289,17 +361,15 @@ def delete_environment(api: Api, project: str, env_id: str, env_key: str) -> Out
 
     Args:
         api: The API to call.
-        project: The id or key of the environment's project.
+        project: The id of the environment's project.
         env_id: The environment's id, or "" or "null" when none was recorded.
-        env_key: The environment's key, or "" when none was recorded.
+        env_key: The environment's key, or "" when none was recorded. At least one of the
+            two is recorded.
 
     Returns:
         Whether GETs by the id and by the key answered 404, and what happened.
     """
     refs = [(kind, ref) for kind, ref in (("id", env_id), ("key", env_key)) if ref not in NO_REF]
-    if not refs:
-        message = "No scratch environment key or id recorded; nothing to delete."
-        return Outcome(gone=True, message=message)
     name = env_key or env_id
     deadline = api.clock() + ENVIRONMENT_SECONDS
     deleted = False
@@ -430,12 +500,37 @@ def append(path: str | None, text: str) -> None:
             file.write(text)
 
 
+def run_project(api: Api, args: argparse.Namespace) -> int:
+    """The ``project`` command."""
+    if not os.environ.get("PROJECT_API_KEY"):
+        print(f"::error title=No CI project::{PROJECT_KEY_NAME} is not set.", flush=True)
+        return 2
+    try:
+        project = find_project(api)
+    except UnusableInputError as error:
+        print(f"::error title=No CI project::{error}", flush=True)
+        return 2
+    append(args.github_output, f"id={project}\n")
+    print("Found the CI project.")
+    return 0
+
+
 def run_delete(api: Api, args: argparse.Namespace) -> int:
     """The ``delete`` command."""
     if not os.environ.get("PROJECT_API_KEY"):
-        print("PROJECT_API_KEY is empty, so this job created no environment; nothing to delete.")
+        nothing = "so this job created no environment; nothing to delete."
+        print(f"{PROJECT_KEY_NAME} is empty, {nothing}")
         return 0
-    outcome = delete_environment(api, args.project, args.id, args.key)
+    if args.id in NO_REF and args.key in NO_REF:
+        print("No scratch environment key or id recorded; nothing to delete.")
+        return 0
+    try:
+        project = find_project(api)
+    except UnusableInputError as error:
+        name = args.key or args.id
+        outcome = Outcome(gone=False, message=f"{name} was not deleted: {error}")
+    else:
+        outcome = delete_environment(api, project, args.id, args.key)
     if outcome.gone:
         print(outcome.message)
         return 0
@@ -494,10 +589,12 @@ def run_sweep(api: Api, args: argparse.Namespace) -> int:
         print(f"--older-than-hours must be at least {MIN_AGE_HOURS:g}.", file=sys.stderr)
         return 2
     if not os.environ.get("PROJECT_API_KEY"):
-        print("PROJECT_API_KEY is empty, so the environments cannot be listed.", file=sys.stderr)
+        message = f"{PROJECT_KEY_NAME} is empty, so the environments cannot be listed."
+        print(message, file=sys.stderr)
         return 2
     try:
-        envs = list_environments(api, args.project)
+        project = find_project(api)
+        envs = list_environments(api, project)
     except UnusableInputError as error:
         print(f"::error title=Scratch env sweep failed::{error}", flush=True)
         return 2
@@ -508,7 +605,7 @@ def run_sweep(api: Api, args: argparse.Namespace) -> int:
         if not args.delete:
             result = "not deleted (dry run)"
         else:
-            outcome = delete_environment(api, args.project, leftover.id, leftover.key)
+            outcome = delete_environment(api, project, leftover.id, leftover.key)
             result = "deleted" if outcome.gone else f"still exists: {outcome.message}"
             if not outcome.gone:
                 failed += 1
@@ -535,13 +632,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--api-url", default=API_URL, help="the API's base URL (for tests)")
     commands = parser.add_subparsers(dest="command", required=True)
+    find = commands.add_parser("project", help="write the id of the key's project")
+    find.add_argument("--github-output", required=True, help="a file to append id= to")
     delete = commands.add_parser("delete", help="delete one environment and check it is gone")
-    delete.add_argument("--project", required=True, help="the CI project's id")
     delete.add_argument("--id", default="", help="the environment's id")
     delete.add_argument("--key", default="", help="the environment's key")
     delete.add_argument("--summary", help="a file to append a leak to ($GITHUB_STEP_SUMMARY)")
     sweep = commands.add_parser("sweep", help="delete CI environments a run left behind")
-    sweep.add_argument("--project", required=True, help="the CI project's id")
     sweep.add_argument("--older-than-hours", type=float, required=True)
     sweep.add_argument("--delete", action="store_true", help="delete them; without it, list them")
     sweep.add_argument("--summary", help="a file to append the report to ($GITHUB_STEP_SUMMARY)")
@@ -558,6 +655,8 @@ def main(
     """Runs a command; returns its exit code."""
     args = build_parser().parse_args(argv)
     api = Api(args.api_url, os.environ.get("PROJECT_API_KEY", ""), sleep=sleep, clock=clock)
+    if args.command == "project":
+        return run_project(api, args)
     if args.command == "delete":
         return run_delete(api, args)
     return run_sweep(api, args)

@@ -47,6 +47,7 @@ from scratch_envs import (  # noqa: E402 - importable only once sys.path has its
     ENV_NAME,
     ENVIRONMENT_SECONDS,
     MIN_AGE_HOURS,
+    SCOPE_SECONDS,
     build_parser,
     is_ci_key,
 )
@@ -312,12 +313,7 @@ class Cleanup(Step):
     def run(
         self, *, env_id: str, env_key: str, exit_code: int = 0
     ) -> subprocess.CompletedProcess[str]:
-        env = {
-            "PROJECT_ID": PROJECT_ID,
-            "ENV_ID": env_id,
-            "ENV_KEY": env_key,
-            "PROJECT_API_KEY": PROJECT_API_KEY,
-        }
+        env = {"ENV_ID": env_id, "ENV_KEY": env_key, "PROJECT_API_KEY": PROJECT_API_KEY}
         return self.run_with(env, Stubs(python_exits=(exit_code,)))
 
 
@@ -336,19 +332,15 @@ def cleanup(delete_step: dict[str, Any], tmp_path: Path) -> Cleanup:
 def test_the_delete_step_hands_the_script_the_recorded_id_and_key(
     cleanup: Cleanup, env_id: str, env_key: str
 ) -> None:
-    # With no id or no key the script deletes by the other, or sends nothing.
+    # With no id or no key the script deletes by the other, or sends nothing. It finds
+    # the project from the key itself, so the step depends on no other step's output.
     result = cleanup.run(env_id=env_id, env_key=env_key)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert cleanup.requests() == []
     [call] = cleanup.python_calls()
     args = script_args(call)
-    assert (args.command, args.project, args.id, args.key) == (
-        "delete",
-        PROJECT_ID,
-        env_id,
-        env_key,
-    )
+    assert (args.command, args.id, args.key) == ("delete", env_id, env_key)
     assert args.summary == str(cleanup.summary)
     assert args.api_url == "https://api.permit.io"
 
@@ -374,7 +366,7 @@ def test_the_delete_step_runs_whatever_happened_and_outlasts_the_script(
     assert delete_step["env"]["ENV_ID"] == "${{ env.ENV_ID }}"
     assert delete_step["env"]["ENV_KEY"] == "${{ env.ENV_KEY }}"
     # The step's timeout would stop the script before it reports a leak.
-    assert delete_step["timeout-minutes"] * 60 > ENVIRONMENT_SECONDS + 60
+    assert delete_step["timeout-minutes"] * 60 > SCOPE_SECONDS + ENVIRONMENT_SECONDS + 60
 
 
 # --- creating the environment and reading its key -------------------------------
@@ -427,6 +419,48 @@ def create(request: pytest.FixtureRequest, workflow: dict[str, Any], tmp_path: P
 def fetch(request: pytest.FixtureRequest, workflow: dict[str, Any], tmp_path: Path) -> Step:
     job, name = request.param
     return Step(find_step(workflow, job, name), tmp_path)
+
+
+PROJECT_STEP = "Find the CI project"
+PROJECT_OUTPUT = "${{ steps.project.outputs.id }}"
+
+
+@pytest.mark.parametrize(("job", "create_name"), CREATE_STEPS)
+def test_a_step_finds_the_project_before_the_job_creates_the_environment(
+    workflow: dict[str, Any], job: str, create_name: str
+) -> None:
+    steps = workflow["jobs"][job]["steps"]
+    project = find_step(workflow, job, PROJECT_STEP)
+    create = find_step(workflow, job, create_name)
+    fetch_name = dict(FETCH_STEPS)[job]
+    fetch = find_step(workflow, job, fetch_name)
+    assert project["id"] == "project"
+    # It runs when the job creates an environment, and only then.
+    assert project.get("if") == create.get("if") == fetch.get("if")
+    assert steps.index(project) < steps.index(create) < steps.index(fetch)
+    assert project["env"] == {"PROJECT_API_KEY": "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"}
+    assert create["env"]["PROJECT_ID"] == PROJECT_OUTPUT
+    assert fetch["env"]["PROJECT_ID"] == PROJECT_OUTPUT
+    # The script asks for the scope once, and retries for at most SCOPE_SECONDS.
+    assert project["timeout-minutes"] * 60 > SCOPE_SECONDS + 60
+
+
+@pytest.mark.parametrize("exit_code", [0, 2])
+@pytest.mark.parametrize("job", [job for job, _ in CREATE_STEPS])
+def test_the_project_step_runs_the_script_and_fails_with_it(
+    workflow: dict[str, Any], tmp_path: Path, job: str, exit_code: int
+) -> None:
+    step = Step(find_step(workflow, job, PROJECT_STEP), tmp_path)
+
+    result = step.run_with({"PROJECT_API_KEY": PROJECT_API_KEY}, Stubs(python_exits=(exit_code,)))
+
+    assert result.returncode == exit_code
+    assert step.requests() == []
+    [call] = step.python_calls()
+    args = script_args(call)
+    assert args.command == "project"
+    assert args.github_output == str(step.output)
+    assert args.api_url == "https://api.permit.io"
 
 
 @pytest.mark.parametrize("status", ["200", "201"])
@@ -556,11 +590,7 @@ class CopyCleanup(Step):
     """Runs the step that deletes the environment-copy test's environments."""
 
     def run(self, *, prefix: str, exits: tuple[int, ...] = ()) -> subprocess.CompletedProcess[str]:
-        env = {
-            "PROJECT_ID": PROJECT_ID,
-            "COPY_ENV_PREFIX": prefix,
-            "PROJECT_API_KEY": PROJECT_API_KEY,
-        }
+        env = {"COPY_ENV_PREFIX": prefix, "PROJECT_API_KEY": PROJECT_API_KEY}
         return self.run_with(env, Stubs(python_exits=exits))
 
 
@@ -579,7 +609,8 @@ def test_the_copy_cleanup_runs_after_a_cancel(
     assert copy["if"] == "env.RUN_E2E == 'true' && github.event_name == 'push'"
     assert cleanup["if"] == "always()"
     assert cleanup["continue-on-error"] is True
-    assert cleanup["timeout-minutes"] * 60 > len(COPY_ENVS) * ENVIRONMENT_SECONDS + 60
+    each = SCOPE_SECONDS + ENVIRONMENT_SECONDS
+    assert cleanup["timeout-minutes"] * 60 > len(COPY_ENVS) * each + 60
     assert cleanup["env"]["COPY_ENV_PREFIX"] == "${{ env.COPY_ENV_PREFIX }}"
     assert cleanup["env"]["PROJECT_API_KEY"] == "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}"
     # Last in the job, so a copy in flight when the run was cancelled has the most time
@@ -604,7 +635,6 @@ def test_the_copy_cleanup_deletes_both_environments_by_key(copy_cleanup: CopyCle
     assert [(args.command, args.id, args.key) for args in calls] == [
         ("delete", "", key) for key in COPY_ENVS
     ]
-    assert {args.project for args in calls} == {PROJECT_ID}
     assert {args.summary for args in calls} == {str(copy_cleanup.summary)}
 
 
@@ -658,7 +688,14 @@ def test_the_sweep_deletes_only_when_a_person_asked(sweep_workflow: dict[str, An
 def test_the_sweep_works_on_test_ymls_project_and_keys(
     workflow: dict[str, Any], sweep_workflow: dict[str, Any]
 ) -> None:
-    assert sweep_workflow["env"]["PROJECT_ID"] == workflow["env"]["PROJECT_ID"]
+    # The project is the one the key belongs to, which the script asks the API for: no
+    # workflow names it.
+    sweep_step = find_step(sweep_workflow, "sweep", "Sweep")
+    for job, _ in CREATE_STEPS:
+        project_step = find_step(workflow, job, PROJECT_STEP)
+        assert sweep_step["env"]["PROJECT_API_KEY"] == project_step["env"]["PROJECT_API_KEY"]
+    assert "PROJECT_ID" not in sweep_workflow["env"]
+    assert "PROJECT_ID" not in workflow["env"]
     assert workflow["env"]["ENV_NAME"] == ENV_NAME
 
 
@@ -733,7 +770,6 @@ def test_the_sweep_step_passes_delete_only_when_delete_is_true(
     args = script_args(call)
     assert args.command == "sweep"
     assert args.delete is (mode == "delete")
-    assert args.project == sweep.inherited["PROJECT_ID"]
     assert args.older_than_hours == float(sweep.inherited["MAX_AGE_HOURS"])
     assert args.summary == str(sweep.summary)
     assert args.github_output == str(sweep.output)

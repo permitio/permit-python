@@ -960,7 +960,7 @@ def test_each_pytest_step_that_needs_a_key_or_the_pdp_runs_only_with_the_e2e_tes
         else:
             assert WITH_E2E in condition, step["name"]
             gated.append(step["name"])
-    assert len(gated) == 9, gated
+    assert len(gated) == 10, gated
 
 
 def sdk_suite_jobs(workflow: dict[str, Any]) -> dict[str, int]:

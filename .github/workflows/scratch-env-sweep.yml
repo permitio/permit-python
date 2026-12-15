@@ -1,12 +1,13 @@
 name: Scratch Environment Sweep
 
 # The e2e jobs of test.yml each create a scratch environment in the CI project and
-# delete it in their last step. A run that is killed before that step, or whose delete
-# fails, leaves the environment behind, with its API keys. This workflow lists the CI
-# project's environments whose key has the form test.yml gives its scratch environments
-# (python-sdk-ci-<run id>-...) and that are older than MAX_AGE_HOURS, and deletes them
-# (.github/scripts/scratch_envs.py). It touches no other environment: another
-# repository's CI shares the project.
+# delete it in their last step. The CI project is the one PERMITIO_SDK_CI_PROJECT_API_KEY
+# belongs to, which the script asks the API for; a key of any other kind fails the sweep.
+# A run that is killed before that step, or whose delete fails, leaves the environment
+# behind, with its API keys. This workflow lists the CI project's environments whose key
+# has the form test.yml gives its scratch environments (python-sdk-ci-<run id>-...) and
+# that are older than MAX_AGE_HOURS, and deletes them (.github/scripts/scratch_envs.py).
+# It touches no other environment: another repository's CI shares the project.
 #
 # MAX_AGE_HOURS is 6. The jobs that create these environments stop after 30 minutes,
 # and GitHub stops any job on its hosted runners after 6 hours, so no run can still be
@@ -39,8 +40,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # test.yml's PROJECT_ID: the CI project (test_scratch_env_steps.py keeps them equal).
-  PROJECT_ID: 7f55831d77c642739bc17733ab0af138
   MAX_AGE_HOURS: "6"
 
 jobs:
@@ -72,7 +71,7 @@ jobs:
           DELETE: ${{ (github.event_name == 'workflow_dispatch' && inputs.delete) || (github.event_name == 'schedule' && vars.SCRATCH_ENV_SWEEP == 'delete') }}
         run: |
           set -uo pipefail
-          args=(sweep --project "${PROJECT_ID}" --older-than-hours "${MAX_AGE_HOURS}")
+          args=(sweep --older-than-hours "${MAX_AGE_HOURS}")
           args+=(--summary "${GITHUB_STEP_SUMMARY}" --github-output "${GITHUB_OUTPUT}")
           if [ "${DELETE}" = true ]; then
             args+=(--delete)

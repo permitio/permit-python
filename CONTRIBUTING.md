@@ -347,11 +347,12 @@ repositories and release archives, with stand-ins for the scanners, and
 `dependabot-queue.sh` with a stand-in for `gh`, so it needs git, jq, tar and curl.
 `test_coverage_summary.py` runs `coverage_summary.sh` on data the `dev` group's coverage
 records in a planted project, and reads `test.yml` with yq.
-`test_scratch_envs.py` runs `scratch_envs.py`, which deletes the scratch environments and
-sweeps the ones left behind (see
+`test_scratch_envs.py` runs `scratch_envs.py`, which finds the CI project from its key,
+deletes the scratch environments and sweeps the ones left behind (see
 [Leftover scratch environments](#leftover-scratch-environments)), against a stand-in for the
 Permit API that it serves on localhost. `test_scratch_env_steps.py` runs the steps of
-`test.yml` that create, read and delete a scratch environment, and the sweep step of
+`test.yml` that find the CI project and create, read and delete a scratch environment, and
+the sweep step of
 `scratch-env-sweep.yml`, read with yq, with stand-ins for curl and python3, and checks what
 the sweep's notify job hands to its Slack script, so it needs bash, jq and yq.
 `test_audit_deps.py` runs `audit-deps.sh` against a real Trivy, with
@@ -539,6 +540,17 @@ The suite creates and deletes objects in that environment, so use a throwaway on
 
 ### Leftover scratch environments
 
+The CI project is the one `PERMITIO_SDK_CI_PROJECT_API_KEY` belongs to: no workflow names
+it. Before an e2e job creates its environment, its `Find the CI project` step runs
+`.github/scripts/scratch_envs.py project`, which asks the API for the key's scope
+(`GET /v2/api-key/scope`) and fails on any key but a project's. An organization's key
+reaches every project, and an environment's key finds no other environment, so a sweep with
+it would find nothing and pass. The API writes the project's id as 32 hex digits, and the
+script takes it with the dashes of a UUID too. The create and fetch steps take the id from
+that step's output, and the script masks it, and the organization's, in the rest of the
+job's log. The delete step and the sweep ask the API the same way, so they depend on no
+other step.
+
 The create step of each e2e job records the environment's key in `$GITHUB_ENV` before its
 POST, and its id once the API answers 2xx with an environment of that key; an error answer
 carries an id of its own, which is not the environment's. The last step of the job deletes
@@ -549,8 +561,10 @@ reports the environment deleted only once a GET by its id and one by its key bot
 404, and deletes it again while either still finds it. When it cannot, the step logs a
 `Scratch env leaked` warning that says what the API answered, adds it to the job summary,
 and fails; the job goes on (`continue-on-error`), since a leak says nothing about the SDK.
-The script gets the key in its environment as `PROJECT_API_KEY`, never on its command line, and runs
-as `python3 -I`, so no `PYTHON*` variable a test step wrote to `$GITHUB_ENV` reaches it.
+The script gets the key in its environment as `PROJECT_API_KEY`, never on its command line,
+and runs as `python3 -I`, so no `PYTHON*` variable a test step wrote to `$GITHUB_ENV`
+reaches it. A delete that cannot find the project is a leak too, since the environment may
+still exist.
 
 A run killed before its last step, a lost runner, or a delete that fails still leaves an
 environment behind, with its API keys. `.github/workflows/scratch-env-sweep.yml` runs every
@@ -573,11 +587,11 @@ The sweep deletes nothing until asked. To delete:
 Each run's job summary lists the leftovers it found, with their id, creation time and age,
 and what became of each, and counts the younger CI environments it kept. It exits 1 when a
 leftover it tried to delete still exists, and 2 when it did not run: the listing failed, or
-`PERMITIO_SDK_CI_PROJECT_API_KEY` is not set. Its `Notify Slack` job posts to the channel
-the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to, on a scheduled run that found a
-leftover or did not pass, a cancelled one included, and on every manual run.
-`.github/scripts/scratch-env-sweep-slack.ts` words the message from the sweep job's result
-and counts, and says which of these happened:
+`PERMITIO_SDK_CI_PROJECT_API_KEY` is not set or is not a project's key. Its `Notify Slack`
+job posts to the channel the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to, on a
+scheduled run that found a leftover or did not pass, a cancelled one included, and on every
+manual run. `.github/scripts/scratch-env-sweep-slack.ts` words the message from the sweep
+job's result and counts, and says which of these happened:
 
 - **found, none deleted**, a notice (`:information_source:`): the run only listed them. The
   key of each names the run that left it (`python-sdk-ci-<run id>-<attempt>-...`); its
@@ -788,8 +802,11 @@ starts with `PERMITIO_` because GitHub refuses secret names that start with `GIT
 so that none collides with a repository secret: a repository secret with the same name as
 an organization secret wins.
 
-- `PERMITIO_SDK_CI_PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in
-  `test.yml`). The `pytest` and `e2e` jobs of `test.yml`, on pull requests, on `main` and in
+- `PERMITIO_SDK_CI_PROJECT_API_KEY`: an API key of the CI project. The CI project is the
+  one the key belongs to, which `scratch_envs.py` asks the API for; an organization's or an
+  environment's key fails the job (see
+  [Leftover scratch environments](#leftover-scratch-environments)). The `pytest` and `e2e`
+  jobs of `test.yml`, on pull requests, on `main` and in
   each release, create their scratch environment with it, read that environment's API key,
   and delete the environment when they end. On a push to `main`, the `pytest` job also
   gives it to `tests/test_environment_copy_e2e.py`, and to no other test, as that test's

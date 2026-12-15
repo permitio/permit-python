@@ -40,7 +40,6 @@ permissions:
 env:
   # The Python the dependency audit and its scripts' tests run on.
   PYTHON_VERSION: "3.14"
-  PROJECT_ID: 7f55831d77c642739bc17733ab0af138 #github actions project id (under 'Permit.io Tests' workspace)
   ENV_NAME: python-sdk-ci
   # The PDP the `pytest` job runs against, pinned by version and by the digest
   # of that version's multi-arch image index, so a new PDP release cannot fail
@@ -87,6 +86,18 @@ jobs:
           python-version: "3.14.10"
           enable-cache: true
 
+      # The project PERMITIO_SDK_CI_PROJECT_API_KEY belongs to, which the API gives
+      # (.github/scripts/scratch_envs.py): a key of any other kind fails the step. The
+      # script masks the project's id in the log, and its output `id` is for the next
+      # two steps.
+      - name: Find the CI project
+        if: env.RUN_E2E == 'true'
+        id: project
+        timeout-minutes: 2
+        env:
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
+        run: python3 -I .github/scripts/scratch_envs.py project --github-output "${GITHUB_OUTPUT}"
+
       # Values reach the shell through env: rather than ${{ }} interpolation
       # into the script body. zizmor flags the interpolated form as
       # template-injection; env-passing is the canonical fix.
@@ -94,7 +105,7 @@ jobs:
         if: env.RUN_E2E == 'true'
         id: create_env
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
+          PROJECT_ID: ${{ steps.project.outputs.id }}
           ENV_NAME: ${{ env.ENV_NAME }}
           RUN_ID: ${{ github.run_id }}
           # A rerun gets its own key: the previous attempt's environment may
@@ -139,7 +150,7 @@ jobs:
       - name: Fetch API_KEY of ${{ env.ENV_KEY }}
         if: env.RUN_E2E == 'true'
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
+          PROJECT_ID: ${{ steps.project.outputs.id }}
           ENV_ID: ${{ env.ENV_ID }}
           PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
@@ -406,7 +417,8 @@ jobs:
         if: always()
         run: docker rm -f permit-pdp || true
 
-      # .github/scripts/scratch_envs.py deletes the environment by the id the create step
+      # .github/scripts/scratch_envs.py finds the CI project from the key, as the step that
+      # found it for the create step did, and deletes the environment by the id that step
       # recorded, or by the key it records before its POST when the id finds none (the
       # POST failed, or the job stopped before the id was recorded), then checks that a
       # GET by each answers 404. It sends a request again on no answer, 408, 429 or 5xx:
@@ -419,15 +431,15 @@ jobs:
       - name: Delete env ${{ env.ENV_KEY }}
         if: always()
         continue-on-error: true
-        # The script gives up after three minutes.
+        # The script gives up after half a minute to find the project and three minutes to
+        # delete the environment.
         timeout-minutes: 5
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
           PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: >-
-          python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}"
+          python3 -I .github/scripts/scratch_envs.py delete
           --id "${ENV_ID}" --key "${ENV_KEY}" --summary "${GITHUB_STEP_SUMMARY}"
 
       # The environment-copy test's two environments, which its teardown deletes unless
@@ -439,9 +451,8 @@ jobs:
       - name: Delete the environment-copy test's environments
         if: always()
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 9
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
           COPY_ENV_PREFIX: ${{ env.COPY_ENV_PREFIX }}
           PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
@@ -452,8 +463,8 @@ jobs:
           fi
           leaked=0
           for env_key in "${COPY_ENV_PREFIX}-source" "${COPY_ENV_PREFIX}-target"; do
-            python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}" \
-              --key "${env_key}" --summary "${GITHUB_STEP_SUMMARY}" || leaked=1
+            python3 -I .github/scripts/scratch_envs.py delete --key "${env_key}" \
+              --summary "${GITHUB_STEP_SUMMARY}" || leaked=1
           done
           exit "${leaked}"
 
@@ -520,10 +531,18 @@ jobs:
           # The entry `pytest` saves: the same lock and Python, so the same packages.
           enable-cache: true
 
+      # As in `pytest`.
+      - name: Find the CI project
+        id: project
+        timeout-minutes: 2
+        env:
+          PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
+        run: python3 -I .github/scripts/scratch_envs.py project --github-output "${GITHUB_OUTPUT}"
+
       # As in `pytest`, values reach the shell through env:, never ${{ }}.
       - name: Create the scratch environment
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
+          PROJECT_ID: ${{ steps.project.outputs.id }}
           ENV_NAME: ${{ env.ENV_NAME }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -564,7 +583,7 @@ jobs:
 
       - name: Fetch the scratch environment's API key
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
+          PROJECT_ID: ${{ steps.project.outputs.id }}
           ENV_ID: ${{ env.ENV_ID }}
           PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: |
@@ -754,12 +773,11 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         env:
-          PROJECT_ID: ${{ env.PROJECT_ID }}
           ENV_ID: ${{ env.ENV_ID }}
           ENV_KEY: ${{ env.ENV_KEY }}
           PROJECT_API_KEY: ${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}
         run: >-
-          python3 -I .github/scripts/scratch_envs.py delete --project "${PROJECT_ID}"
+          python3 -I .github/scripts/scratch_envs.py delete
           --id "${ENV_ID}" --key "${ENV_KEY}" --summary "${GITHUB_STEP_SUMMARY}"
 
   # The SDK's line coverage (PER-20793), unrelated to the API Coverage job below: combines

@@ -1,12 +1,13 @@
 """Tests for scratch_envs.py, against a stand-in for the Permit API on localhost.
 
-The stand-in holds one project's environments and answers as the API does: a list by
-page, and a GET or DELETE of one environment by id or by key, which answers 404 when it
-finds none. A test can queue answers for one environment ahead of that (a status with
-headers and a body, or no answer at all: the connection closes), make an answer stick, or
-make an environment that a DELETE answers 204 for but does not remove, or set the answer
-to every list request. Each request is recorded with its Authorization header. Time is a
-fake clock: the tests never sleep, and see each wait the script asks for.
+The stand-in holds one project's environments and answers as the API does: the scope of
+the key, which names that project, a list by page, and a GET or DELETE of one environment
+by id or by key, which answers 404 when it finds none. A test can queue answers for one
+environment ahead of that (a status with headers and a body, or no answer at all: the
+connection closes), make an answer stick, or make an environment that a DELETE answers 204
+for but does not remove, or set the answer to every list request or to the scope. Each
+request is recorded with its Authorization header. Time is a fake clock: the tests never
+sleep, and see each wait the script asks for.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_scratch_envs.py
@@ -15,6 +16,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_scra
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -40,12 +42,19 @@ from scratch_envs import (  # noqa: E402 - importable only once sys.path has its
     ENVIRONMENT_SECONDS,
     MAX_RETRY_AFTER,
     PER_PAGE,
+    SCOPE_PATH,
+    UnusableInputError,
     is_ci_key,
     parse_retry_after,
+    project_of_scope,
     select_leftovers,
+    uuid_forms,
 )
 
-PROJECT = "project-id"
+ORGANIZATION = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+PROJECT = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+DASHED_PROJECT = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+SCOPE = {"organization_id": ORGANIZATION, "project_id": PROJECT, "environment_id": None}
 PROJECT_API_KEY = "permit_key_TheProjectKeyOfTheCiProject"
 ENV_ID = "0123456789abcdef0123456789abcdef"
 ENV_KEY = "python-sdk-ci-123-1-pdp-latest"
@@ -67,9 +76,15 @@ class Canned:
 
 
 class FakeApi:
-    """The environments of PROJECT, and the requests the script sent for them."""
+    """The environments of PROJECT, and the requests the script sent for them.
+
+    `requests` holds the requests for the environments; `scope_asks` counts the asks for
+    the key's scope, which `scope` answers once `queued` answers for it are used.
+    """
 
     def __init__(self) -> None:
+        self.scope = json_answer(200, SCOPE)
+        self.scope_asks = 0
         self.envs: list[dict[str, Any]] = []
         self.queued: dict[tuple[str, str], list[Canned]] = defaultdict(list)
         self.stuck: dict[tuple[str, str], Canned] = {}
@@ -101,9 +116,13 @@ class FakeApi:
 
     def answer(self, method: str, target: str, authorization: str | None) -> Canned:
         with self.lock:
-            self.requests.append(f"{method} {target}")
             self.authorizations.append(authorization)
             url = urlsplit(target)
+            if url.path == SCOPE_PATH and method == "GET":
+                self.scope_asks += 1
+                queued = self.queued["GET", SCOPE_PATH]
+                return queued.pop(0) if queued else self.scope
+            self.requests.append(f"{method} {target}")
             if url.path == ENVS and method == "GET":
                 return self.page(parse_qs(url.query))
             if not url.path.startswith(f"{ENVS}/"):
@@ -228,8 +247,6 @@ class Script:
     def delete(self, *, env_id: str = ENV_ID, env_key: str = ENV_KEY) -> Run:
         return self.run(
             "delete",
-            "--project",
-            PROJECT,
             "--id",
             env_id,
             "--key",
@@ -241,8 +258,6 @@ class Script:
     def sweep(self, *extra: str, hours: str = "6") -> Run:
         return self.run(
             "sweep",
-            "--project",
-            PROJECT,
             "--older-than-hours",
             hours,
             "--summary",
@@ -285,13 +300,14 @@ def test_it_deletes_by_id_then_checks_the_id_and_the_key_are_gone(
     run = script.delete()
 
     assert run.code == 0, run.out + run.err
+    assert fake.scope_asks == 1
     assert fake.requests == [
         f"DELETE {env_url(ENV_ID)}",
         f"GET {env_url(ENV_ID)}",
         f"GET {env_url(ENV_KEY)}",
     ]
     assert fake.envs == []
-    assert run.out.strip() == f"Deleted scratch environment {ENV_KEY}."
+    assert run.out.splitlines()[-1] == f"Deleted scratch environment {ENV_KEY}."
     assert script.time.waits == []
     assert script.summary_text() == ""
 
@@ -329,6 +345,7 @@ def test_with_neither_id_nor_key_it_sends_nothing(script: Script, fake: FakeApi)
     run = script.delete(env_id="", env_key="")
 
     assert run.code == 0
+    assert fake.scope_asks == 0
     assert fake.requests == []
     assert "nothing to delete" in run.out
 
@@ -342,8 +359,9 @@ def test_with_no_project_key_it_sends_nothing(
     run = script.delete()
 
     assert run.code == 0
+    assert fake.scope_asks == 0
     assert fake.requests == []
-    assert "PROJECT_API_KEY is empty" in run.out
+    assert "PERMITIO_SDK_CI_PROJECT_API_KEY is empty" in run.out
 
 
 # --- delete: 404 ------------------------------------------------------------------
@@ -570,8 +588,8 @@ def test_without_summary_or_output_files_it_reports_on_stdout_only(
     fake.undeletable.add(ENV_ID)
     plant(fake)
 
-    leak = script.run("delete", "--project", PROJECT, "--id", ENV_ID, "--key", ENV_KEY)
-    sweep = script.run("sweep", "--project", PROJECT, "--older-than-hours", "6")
+    leak = script.run("delete", "--id", ENV_ID, "--key", ENV_KEY)
+    sweep = script.run("sweep", "--older-than-hours", "6")
 
     assert leak.code == 1
     assert f"{LEAKED}{ENV_KEY} still exists after its delete" in leak.out
@@ -591,8 +609,6 @@ def test_the_script_runs_isolated_as_the_workflows_run_it(api_url: str, fake: Fa
             "--api-url",
             api_url,
             "delete",
-            "--project",
-            PROJECT,
             "--id",
             ENV_ID,
             "--key",
@@ -605,7 +621,8 @@ def test_the_script_runs_isolated_as_the_workflows_run_it(api_url: str, fake: Fa
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert completed.stdout == f"Deleted scratch environment {ENV_KEY}.\n"
+    masks = [f"::add-mask::{form}" for form in (*uuid_forms(ORGANIZATION), *uuid_forms(PROJECT))]
+    assert completed.stdout.splitlines() == [*masks, f"Deleted scratch environment {ENV_KEY}."]
     assert fake.envs == []
 
 
@@ -845,4 +862,168 @@ def test_the_sweep_needs_the_project_key(
     run = script.sweep("--delete")
 
     assert run.code == 2
+    assert fake.scope_asks == 0
     assert fake.requests == []
+
+
+# --- the project the key belongs to ---------------------------------------------
+
+ENVIRONMENT_SCOPE = {**SCOPE, "environment_id": ENV_ID}
+ORGANIZATION_SCOPE = {**SCOPE, "project_id": None}
+ENVIRONMENT_KEY = "holds an environment's key; set it to the CI project's key."
+ORGANIZATION_KEY = "holds an organization's key; set it to the CI project's key."
+NO_SCOPE = "The API gave no valid scope for PERMITIO_SDK_CI_PROJECT_API_KEY"
+
+
+def test_project_writes_the_id_and_masks_both_forms_of_each(script: Script, fake: FakeApi) -> None:
+    run = script.run("project", "--github-output", str(script.output))
+
+    assert run.code == 0, run.out + run.err
+    assert script.outputs() == {"id": PROJECT}
+    assert fake.scope_asks == 1
+    assert fake.requests == []
+    assert set(fake.authorizations) == {f"Bearer {PROJECT_API_KEY}"}
+    dashed_organization = "a1b2c3d4-e5f6-0718-293a-4b5c6d7e8f90"
+    assert run.out.splitlines() == [
+        f"::add-mask::{ORGANIZATION}",
+        f"::add-mask::{dashed_organization}",
+        f"::add-mask::{PROJECT}",
+        f"::add-mask::{DASHED_PROJECT}",
+        "Found the CI project.",
+    ]
+
+
+def test_project_takes_an_id_with_dashes(script: Script, fake: FakeApi) -> None:
+    fake.scope = json_answer(200, {**SCOPE, "project_id": DASHED_PROJECT.upper()})
+
+    run = script.run("project", "--github-output", str(script.output))
+
+    assert run.code == 0, run.out + run.err
+    assert script.outputs() == {"id": DASHED_PROJECT.upper()}
+    assert f"::add-mask::{PROJECT.upper()}" in run.out.splitlines()
+
+
+def test_project_asks_again_after_a_transient_answer(script: Script, fake: FakeApi) -> None:
+    fake.queue("GET", SCOPE_PATH, json_answer(503, {"detail": "unavailable"}), Canned(NO_ANSWER))
+
+    run = script.run("project", "--github-output", str(script.output))
+
+    assert run.code == 0, run.out + run.err
+    assert fake.scope_asks == 3
+    assert script.time.waits == [2.0, 4.0]
+    assert script.outputs() == {"id": PROJECT}
+
+
+@pytest.mark.parametrize(
+    ("answer", "problem"),
+    [
+        (json_answer(200, ENVIRONMENT_SCOPE), ENVIRONMENT_KEY),
+        (json_answer(200, ORGANIZATION_SCOPE), ORGANIZATION_KEY),
+        (json_answer(200, {**SCOPE, "project_id": "project-id"}), NO_SCOPE),
+        (json_answer(200, {**SCOPE, "organization_id": None}), NO_SCOPE),
+        (json_answer(200, [SCOPE]), NO_SCOPE),
+        (Canned(200, body=b"not json"), NO_SCOPE),
+        (json_answer(401, {"detail": "Unauthorized"}), "got HTTP 401: "),
+        (json_answer(503, {"detail": "unavailable"}), "got HTTP 503: "),
+    ],
+    ids=[
+        "environment key",
+        "organization key",
+        "project not an id",
+        "no organization",
+        "not an object",
+        "not json",
+        "refused",
+        "unavailable until the time is up",
+    ],
+)
+def test_project_fails_on_any_key_but_a_project_s_and_writes_nothing(
+    script: Script, fake: FakeApi, answer: Canned, problem: str
+) -> None:
+    fake.scope = answer
+
+    run = script.run("project", "--github-output", str(script.output))
+
+    assert run.code == 2
+    error = run.out.splitlines()[-1]
+    assert error.startswith("::error title=No CI project::"), run.out
+    assert problem in error
+    assert "::add-mask::" not in run.out
+    assert not script.output.exists()
+
+
+def test_project_needs_the_project_key(
+    script: Script, fake: FakeApi, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROJECT_API_KEY", "")
+
+    run = script.run("project", "--github-output", str(script.output))
+
+    assert run.code == 2
+    assert "PERMITIO_SDK_CI_PROJECT_API_KEY is not set." in run.out
+    assert fake.scope_asks == 0
+    assert not script.output.exists()
+
+
+def test_a_delete_that_cannot_find_the_project_is_a_leak(script: Script, fake: FakeApi) -> None:
+    # The environment may exist, so the step reports it, as for any delete that failed.
+    fake.add(ENV_KEY, env_id=ENV_ID)
+    fake.scope = json_answer(200, ORGANIZATION_SCOPE)
+
+    run = script.delete()
+
+    assert run.code == 1
+    assert fake.requests == []
+    assert f"{LEAKED}{ENV_KEY} was not deleted: PERMITIO_SDK_CI_PROJECT_API_KEY " in run.out
+    assert ORGANIZATION_KEY in script.summary_text()
+    assert fake.keys() == [ENV_KEY]
+
+
+def test_a_sweep_that_cannot_find_the_project_lists_nothing(script: Script, fake: FakeApi) -> None:
+    plant(fake)
+    fake.scope = json_answer(200, ENVIRONMENT_SCOPE)
+
+    run = script.sweep("--delete")
+
+    assert run.code == 2
+    assert (
+        f"::error title=Scratch env sweep failed::PERMITIO_SDK_CI_PROJECT_API_KEY {ENVIRONMENT_KEY}"
+        in run.out
+    )
+    assert fake.requests == []
+    assert len(fake.envs) == 5
+    assert not script.output.exists()
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        SCOPE,
+        {**SCOPE, "project_id": DASHED_PROJECT},
+        {**SCOPE, "organization_id": ORGANIZATION.upper()},
+        {"organization_id": ORGANIZATION, "project_id": PROJECT},
+    ],
+)
+def test_project_of_scope_takes_a_project_s_key(scope: dict[str, Any]) -> None:
+    assert project_of_scope(scope) == (scope["organization_id"], scope["project_id"])
+
+
+@pytest.mark.parametrize(
+    ("scope", "problem"),
+    [
+        (ENVIRONMENT_SCOPE, ENVIRONMENT_KEY),
+        ({**ENVIRONMENT_SCOPE, "project_id": None}, ENVIRONMENT_KEY),
+        (ORGANIZATION_SCOPE, ORGANIZATION_KEY),
+        ({"organization_id": ORGANIZATION}, ORGANIZATION_KEY),
+        ({**SCOPE, "project_id": PROJECT[:-1]}, NO_SCOPE),
+        ({**SCOPE, "project_id": f"{PROJECT}0"}, NO_SCOPE),
+        ({**SCOPE, "project_id": PROJECT.replace("0", "g", 1)}, NO_SCOPE),
+        ({**SCOPE, "project_id": 7}, NO_SCOPE),
+        ({**SCOPE, "organization_id": "org"}, NO_SCOPE),
+        ({}, NO_SCOPE),
+        (None, NO_SCOPE),
+    ],
+)
+def test_project_of_scope_refuses_any_other(scope: object, problem: str) -> None:
+    with pytest.raises(UnusableInputError, match=re.escape(problem)):
+        project_of_scope(scope)
