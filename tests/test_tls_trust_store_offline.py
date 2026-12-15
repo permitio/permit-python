@@ -24,12 +24,15 @@ own is built from a config whose validator never saw it, that no module of the S
 sessions module builds an aiohttp session or connector, and that no request sets a TLS
 option of its own (``ssl``, ``verify_ssl``, ``ssl_context``, ``fingerprint`` or
 ``server_hostname``), which would replace the context for that request: so no request can
-go around the context.
+go around the context. A connection aiohttp closes before the session does, which the server
+closes late, is aborted when the client closes, not left open past the event loop
+(PER-21273).
 """
 
 import ast
 import asyncio
 import contextlib
+import gc
 import http.server
 import inspect
 import json
@@ -37,6 +40,8 @@ import socket
 import socketserver
 import ssl
 import threading
+import time
+import warnings
 from collections.abc import Awaitable, Callable, Generator, Iterator
 from functools import partial
 from http import HTTPStatus
@@ -59,6 +64,7 @@ from permit.enforcement.enforcer import Enforcer, SyncEnforcer
 from permit.exceptions import PermitConnectionError
 from permit.pdp_api.pdp_api_client import PermitPdpApiClient, SyncPDPApi
 from permit.sync import Permit as SyncPermit
+from permit.utils import http_sessions
 from tests.facts_methods import USER
 from tests.utils import FACTS, offline_config
 
@@ -144,11 +150,10 @@ class KeepAliveServer(socketserver.ThreadingTCPServer):
     or 404, and logs the method and path in ``requests``. ``connections`` counts the
     connections it accepted, after their TLS handshake on HTTPS.
 
-    It keeps connections open so that aiohttp pools them and aborts them when the session
-    closes. A server that answers ``Connection: close``, as pytest-httpserver's does, makes
-    aiohttp close each connection with a TLS shutdown it does not track: when the event loop
-    ends first, the socket stays open, and the ResourceWarning its garbage collection raises
-    fails whichever test is running then, in this module or another.
+    It keeps connections open so that aiohttp pools them, unless ``closes_after_answer`` is
+    set: then it answers ``Connection: close`` and closes each connection after its answer.
+    It closes its side of a connection ``close_delay`` seconds after the client is done with
+    it, as the answer to a TLS shutdown takes a round trip from a remote server.
     """
 
     daemon_threads = True
@@ -160,6 +165,8 @@ class KeepAliveServer(socketserver.ThreadingTCPServer):
         self.ssl_context = ssl_context
         self.responses: dict[tuple[str, str], object] = {}
         self.connections = 0
+        self.closes_after_answer = False
+        self.close_delay = 0.0
         self._lock = threading.Lock()
         self._requests: list[tuple[str, str]] = []
 
@@ -181,6 +188,8 @@ class KeepAliveServer(socketserver.ThreadingTCPServer):
     def clear(self) -> None:
         self.responses.clear()
         self.connections = 0
+        self.closes_after_answer = False
+        self.close_delay = 0.0
         with self._lock:
             self._requests.clear()
 
@@ -199,6 +208,10 @@ class KeepAliveServer(socketserver.ThreadingTCPServer):
             connection.settimeout(None)
         self.connections += 1
         return connection, address
+
+    def shutdown_request(self, request: Any) -> None:  # noqa: ANN401 - socketserver's type
+        time.sleep(self.close_delay)
+        super().shutdown_request(request)
 
 
 class _KeepAliveHandler(http.server.BaseHTTPRequestHandler):
@@ -221,6 +234,9 @@ class _KeepAliveHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        if server.closes_after_answer:
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self.end_headers()
         self.wfile.write(body)
 
@@ -464,13 +480,7 @@ async def _check_twice_async(config: PermitConfig) -> list[bool]:
 def test_the_calls_of_a_client_share_one_tls_connection(
     server: KeepAliveServer, ca: trustme.CA, flavour: str
 ) -> None:
-    """Both calls go over one connection, which neither the client nor the server closes.
-
-    The server must keep its connections open: aiohttp closes a connection the server answers
-    with ``Connection: close`` through a TLS shutdown it does not track, which can leave the
-    socket open past the event loop. It aborts the connections it pools as the session
-    closes.
-    """
+    """Both calls go over one connection, which neither the client nor the server closes."""
     serve(server, CHECK)
     config = tls_config(server, trusting(ca))
 
@@ -483,6 +493,61 @@ def test_the_calls_of_a_client_share_one_tls_connection(
     assert allowed == [True, True]
     assert server.requests == [CHECK.route] * 2
     assert server.connections == 1
+
+
+# The server answers a TLS shutdown this long after the client sends it.
+SERVER_CLOSE_DELAY_SECONDS = 0.5
+# Long enough for aiohttp to close an idle connection whose keep-alive is 0.1 s.
+IDLE_SECONDS = 0.4
+
+
+async def _check_async(config: PermitConfig, idle: float) -> bool:
+    async with Permit(config) as client:
+        allowed = await client.check(*CHECK.args)
+        await asyncio.sleep(idle)
+        return allowed
+
+
+@flavours
+@pytest.mark.parametrize("closed_by", ["connection-close-answer", "keep-alive-expiry"])
+def test_a_connection_aiohttp_closed_is_not_left_open_past_the_event_loop(
+    server: KeepAliveServer,
+    ca: trustme.CA,
+    flavour: str,
+    closed_by: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PER-21273: closing the client aborts a connection whose TLS shutdown is unanswered.
+
+    aiohttp closes a connection by itself after an answer that says ``Connection: close``,
+    or once it idles past the keep-alive. The TLS shutdown of that close waits for the
+    server, which answers it after the event loop has closed: without the abort, the socket
+    stayed open, and its garbage collection raised a ResourceWarning in whichever test ran
+    then.
+    """
+    serve(server, CHECK)
+    server.close_delay = SERVER_CLOSE_DELAY_SECONDS
+    idle = 0.0
+    if closed_by == "connection-close-answer":
+        server.closes_after_answer = True
+    else:
+        monkeypatch.setattr(http_sessions, "_KEEPALIVE_TIMEOUT_SECONDS", 0.1)
+        idle = IDLE_SECONDS
+    config = tls_config(server, trusting(ca))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        if flavour == "async":
+            allowed = asyncio.run(_check_async(config, idle))
+        else:
+            with SyncPermit(config) as client:
+                allowed = client.check(*CHECK.args)
+                time.sleep(idle)
+        gc.collect()
+
+    assert allowed is True
+    assert server.requests == [CHECK.route]
+    assert [str(warning.message) for warning in caught] == []
 
 
 async def _check_and_get_async(config: PermitConfig) -> bool:
@@ -804,8 +869,9 @@ def session_builders(source: str) -> list[tuple[int, str]]:
     """The line and name of each aiohttp session or connector ``source`` builds or imports.
 
     A call to ``ClientSession`` or ``TCPConnector``, by any module alias, or to
-    ``aiohttp.request``; and a ``from aiohttp... import`` of any of them, which would let
-    a call use a name of its own.
+    ``aiohttp.request``; a class built on one of them, whose calls build one too; and a
+    ``from aiohttp... import`` of any of them, which would let a call use a name of its own.
+    They come in line order.
     """
     found: list[tuple[int, str]] = []
     for node in ast.walk(ast.parse(source)):
@@ -813,6 +879,12 @@ def session_builders(source: str) -> list[tuple[int, str]]:
             name = _dotted_name(node.func)
             if name.rpartition(".")[2] in SESSION_CLASSES or name == "aiohttp.request":
                 found.append((node.lineno, name))
+        elif isinstance(node, ast.ClassDef):
+            found.extend(
+                (node.lineno, f"class {node.name}({_dotted_name(base)})")
+                for base in node.bases
+                if _dotted_name(base).rpartition(".")[2] in SESSION_CLASSES
+            )
         elif (
             isinstance(node, ast.ImportFrom) and (node.module or "").partition(".")[0] == "aiohttp"
         ):
@@ -821,7 +893,7 @@ def session_builders(source: str) -> list[tuple[int, str]]:
                 for alias in node.names
                 if alias.name in SESSION_BUILDERS
             )
-    return found
+    return sorted(found)
 
 
 def test_the_scan_finds_each_way_to_build_a_session() -> None:
@@ -837,6 +909,8 @@ def test_the_scan_finds_each_way_to_build_a_session() -> None:
         "other = Connector()\n"
         "session.request('GET', 'https://example.com')\n"
         "unix = aiohttp.UnixConnector(path='/run/pdp.sock')\n"
+        "class Pool(aiohttp.TCPConnector): pass\n"
+        "class Handler(Base): pass\n"
     )
 
     assert session_builders(planted) == [
@@ -846,6 +920,7 @@ def test_the_scan_finds_each_way_to_build_a_session() -> None:
         (7, "http.TCPConnector"),
         (8, "aiohttp.request"),
         (11, "aiohttp.UnixConnector"),
+        (12, "class Pool(aiohttp.TCPConnector)"),
     ]
 
 
@@ -866,7 +941,7 @@ def test_no_module_but_the_sessions_module_builds_an_aiohttp_session_or_connecto
     )
     assert {name for _, name in builders.pop(sessions_module)} == {
         "aiohttp.ClientSession",
-        "aiohttp.TCPConnector",
+        "class _Connector(aiohttp.TCPConnector)",
     }
     assert {module: found for module, found in builders.items() if found} == {}
 
@@ -958,5 +1033,5 @@ def test_no_request_sets_tls_options_of_its_own() -> None:
     }
 
     sessions_module = SESSIONS_MODULE.relative_to(PACKAGE_DIR.parent).as_posix()
-    assert [text for _, text in overrides.pop(sessions_module)] == ["aiohttp.TCPConnector(ssl=)"]
+    assert [text for _, text in overrides.pop(sessions_module)] == ["_Connector(ssl=)"]
     assert {module: found for module, found in overrides.items() if found} == {}

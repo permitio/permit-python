@@ -192,8 +192,15 @@ def permit_config() -> PermitConfig:
 
 
 @pytest.fixture
-def permit(permit_config: PermitConfig) -> Permit:
-    return Permit(permit_config)
+async def permit(permit_config: PermitConfig, teardown: AsyncExitStack) -> Permit:
+    """A client of the API and PDP the e2e tests use, closed once the test's teardown ends.
+
+    Its ``close()`` is the first callback on ``teardown``, so it runs last: after the deletes
+    the test registers there, which send their requests through it.
+    """
+    client = Permit(permit_config)
+    teardown.push_async_callback(client.close)
+    return client
 
 
 @pytest.fixture
@@ -231,8 +238,10 @@ def container_pdp(permit_config: PermitConfig) -> None:
 
 
 @pytest.fixture
-def sync_permit(permit_config: PermitConfig) -> SyncPermit:
-    return SyncPermit(permit_config)
+def sync_permit(permit_config: PermitConfig) -> Iterator[SyncPermit]:
+    """The blocking client of the API and PDP the e2e tests use, closed when the test ends."""
+    with SyncPermit(permit_config) as client:
+        yield client
 
 
 @pytest.fixture
@@ -253,8 +262,11 @@ def permit_config_cloud() -> PermitConfig:
 
 
 @pytest.fixture
-def permit_cloud(permit_config_cloud: PermitConfig) -> Permit:
-    return Permit(permit_config_cloud)
+async def permit_cloud(permit_config_cloud: PermitConfig, teardown: AsyncExitStack) -> Permit:
+    """A client of the cloud PDP, closed after the test's teardown, as ``permit`` is."""
+    client = Permit(permit_config_cloud)
+    teardown.push_async_callback(client.close)
+    return client
 
 
 # --------------------------------------------------------------------------

@@ -100,49 +100,49 @@ def sleeping(httpserver: HTTPServer) -> Iterator[Callable[[Request], Response]]:
 
 async def test_api_timeout(httpserver: HTTPServer, sleeping: Callable[[Request], Response]) -> None:
     mocked_url = httpserver.url_for("").rstrip("/")
-    permit = Permit(
+    async with Permit(
         token="mocked",
         pdp=mocked_url,
         api_url=mocked_url,
         api_timeout=TEST_TIMEOUT,
-    )
-    current_time = time.time()
-    httpserver.expect_request("/v2/api-key/scope").respond_with_handler(sleeping)
-    with pytest.raises(PermitConnectionError, match=f"timed out after {TEST_TIMEOUT} s"):
-        await permit.api.roles.list()
-    time_passed = time.time() - current_time
-    assert time_passed < 3
+    ) as permit:
+        current_time = time.time()
+        httpserver.expect_request("/v2/api-key/scope").respond_with_handler(sleeping)
+        with pytest.raises(PermitConnectionError, match=f"timed out after {TEST_TIMEOUT} s"):
+            await permit.api.roles.list()
+        time_passed = time.time() - current_time
+        assert time_passed < 3
 
 
 async def test_pdp_timeout(httpserver: HTTPServer, sleeping: Callable[[Request], Response]) -> None:
     mocked_url = httpserver.url_for("").rstrip("/")
-    permit = Permit(
+    async with Permit(
         token="mocked",
         pdp=mocked_url,
         api_url=mocked_url,
         pdp_timeout=TEST_TIMEOUT,
-    )
-    current_time = time.time()
-    httpserver.expect_request("/allowed").respond_with_handler(sleeping)
-    with pytest.raises(PermitConnectionError, match=f"timed out after {TEST_TIMEOUT} s"):
-        await permit.check("user", "action", {"type": "resource", "tenant": "tenant"})
-    time_passed = time.time() - current_time
-    assert time_passed < 3
+    ) as permit:
+        current_time = time.time()
+        httpserver.expect_request("/allowed").respond_with_handler(sleeping)
+        with pytest.raises(PermitConnectionError, match=f"timed out after {TEST_TIMEOUT} s"):
+            await permit.check("user", "action", {"type": "resource", "tenant": "tenant"})
+        time_passed = time.time() - current_time
+        assert time_passed < 3
 
-    current_time = time.time()
-    httpserver.expect_request("/allowed/bulk").respond_with_handler(sleeping)
-    with pytest.raises(PermitConnectionError, match=f"timed out after {TEST_TIMEOUT} s"):
-        await permit.bulk_check(
-            [
-                {
-                    "user": "user",
-                    "action": "action",
-                    "resource": {"type": "resource", "tenant": "tenant"},
-                }
-            ]
-        )
-    time_passed = time.time() - current_time
-    assert time_passed < 3
+        current_time = time.time()
+        httpserver.expect_request("/allowed/bulk").respond_with_handler(sleeping)
+        with pytest.raises(PermitConnectionError, match=f"timed out after {TEST_TIMEOUT} s"):
+            await permit.bulk_check(
+                [
+                    {
+                        "user": "user",
+                        "action": "action",
+                        "resource": {"type": "resource", "tenant": "tenant"},
+                    }
+                ]
+            )
+        time_passed = time.time() - current_time
+        assert time_passed < 3
 
 
 @pytest.fixture
