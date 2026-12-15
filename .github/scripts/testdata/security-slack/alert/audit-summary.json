@@ -1,0 +1,78 @@
+{
+  "findings": [
+    {
+      "id": "CVE-2026-71002",
+      "package": "aiohttp",
+      "installed": "3.14.5",
+      "severity": "CRITICAL",
+      "fixed": null,
+      "blocking": false
+    },
+    {
+      "id": "CVE-2026-71001",
+      "package": "multidict",
+      "installed": "6.7.0",
+      "severity": "HIGH",
+      "fixed": "7.2.1",
+      "blocking": true
+    },
+    {
+      "id": "CVE-2026-71003",
+      "package": "jinja2",
+      "installed": "3.1.4",
+      "severity": "MEDIUM",
+      "fixed": "3.1.6",
+      "blocking": false
+    }
+  ],
+  "packages": [
+    {
+      "package": "aiohttp",
+      "installed": [
+        "3.14.5"
+      ],
+      "advisories": 1,
+      "severe": 1,
+      "worst": "CRITICAL",
+      "unfixed": 1,
+      "fix": {
+        "action": "none",
+        "version": null
+      }
+    },
+    {
+      "package": "jinja2",
+      "installed": [
+        "3.1.4"
+      ],
+      "advisories": 1,
+      "severe": 0,
+      "worst": "MEDIUM",
+      "unfixed": 0,
+      "fix": {
+        "action": "upgrade",
+        "version": "3.1.6"
+      }
+    },
+    {
+      "package": "multidict",
+      "installed": [
+        "6.7.0"
+      ],
+      "advisories": 1,
+      "severe": 1,
+      "worst": "HIGH",
+      "unfixed": 0,
+      "fix": {
+        "action": "raise-floor",
+        "version": "7.2.1"
+      }
+    }
+  ],
+  "errors": [],
+  "pip_audit_incomplete": [
+    "runtime-floor"
+  ],
+  "accepted": [],
+  "exception_problems": []
+}

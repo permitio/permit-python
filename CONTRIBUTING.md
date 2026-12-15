@@ -296,6 +296,21 @@ all three.
 
 See [skills/tests/README.md](skills/tests/README.md).
 
+### Scripts and languages
+
+TypeScript words and posts every Slack message. Each workflow that posts runs a
+`.github/scripts/*-slack.ts` script, which builds the message and posts it through
+`slack.ts`; `test_ci_checks.py` fails on a workflow step that posts any other way. Python
+stays where the work needs Python: the SDK itself, `packaging`'s version rules, `ast`, or
+pytest. Such a script computes its result and hands it to the Slack script as JSON:
+`format_audit.py --json` for the weekly security message, and the `report=` step output of
+`check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
+messages. Shell scripts run tools and count what they found (`audit-deps.sh`, the secret
+scans, `dependabot-queue.sh`, `coverage_summary.sh`); none of them words a Slack message.
+The one exception is the last step of each Slack notify job, which posts that the run
+failed with bash, `jq` and `curl` when the script's post did not succeed, so that it needs
+nothing from the checkout.
+
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
@@ -310,18 +325,21 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 `PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
-workflows fails its job when Slack rejects it, and that the workflows read no secret but
-those listed under [Repository secrets](#repository-secrets); `test_check_docs_build.py` reads both
-workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
-step, read with yq, and `test_check_release_version.py` runs the tag check step of
+workflows is a Slack script that fails its job when Slack rejects it, and that the workflows
+read no secret but those listed under [Repository secrets](#repository-secrets);
+`test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
+`test_api_coverage.py` read `schema-drift.yml` and `api-coverage.yml` with yq and check what
+their notify jobs hand to the Slack scripts (`test_api_coverage.py` also runs the spec
+download step with a stand-in for `curl`), and `test_check_release_version.py` runs the tag
+check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
 `test_check_release_branch.py` runs the branch check, and the steps of `python-sdk-publish.yml`
 and `docs-deploy.yml` that call it, against planted git repositories with a stand-in for `gh`,
 checks that the publish workflow's tag checks accept the same tags, and runs the step of
 `security.yml` that starts the weekly scan of `release/3.x`, so it needs git.
 `test_secret_scans.py` runs the secret scan scripts and steps against planted git
-repositories and release archives, with stand-ins for the scanners, so it needs git, jq, tar
-and curl.
+repositories and release archives, with stand-ins for the scanners, and
+`dependabot-queue.sh` with a stand-in for `gh`, so it needs git, jq, tar and curl.
 `test_coverage_summary.py` runs `coverage_summary.sh` on data the `dev` group's coverage
 records in a planted project, and reads `test.yml` with yq.
 `test_scratch_envs.py` runs `scratch_envs.py`, which deletes the scratch environments and
@@ -349,6 +367,61 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini \
   .github/scripts/test_scratch_envs.py \
   .github/scripts/test_pdp_log_steps.py .github/scripts/test_check_skipped_tests.py \
   .github/scripts/test_secret_scans.py .github/scripts/test_coverage_summary.py
+```
+
+The Slack scripts are TypeScript, which Node (the version in `.nvmrc`) runs as it is:
+`slack.ts` posts for the others and checks the webhook is a Slack one, `security-slack.ts`
+words `security.yml`'s weekly message and the post of where verified secrets are,
+`release-slack.ts` the release announcement, and `schema-drift-slack.ts` and
+`api-coverage-slack.ts` the results of `schema-drift.yml` and `api-coverage.yml`, which
+they read with `check-report.ts`. Their tests are the `*.test.ts` files beside
+them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
+`.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
+`format_audit.py --json` still writes them. In the same way, `schema-drift-slack.test.ts`
+and `api-coverage-slack.test.ts` read the results in
+`.github/scripts/testdata/schema-drift-slack` and `.github/scripts/testdata/api-coverage-slack`,
+and `test_check_schema_drift.py` and `test_api_coverage.py` check that the Python scripts
+still write them.
+
+Before each post, `validatePayload` in `slack.ts` checks the message against Slack's Block
+Kit rules: the block types and keys, the number of blocks, fields and elements, and that
+mrkdwn escapes `&`, `<` and `>`, links only to https and pings no one. A message that breaks
+a rule fails the step; a text over Slack's limit is cut, ending with `… (truncated)`.
+`node .github/scripts/slack-previews.ts` runs each Slack script over each of its cases (an
+alert, a notice, each scan or job that fails or is cancelled, nothing found, each kind of
+release and each way a release fails, Slack refusing the post, worst cases with long
+lists, long names and special characters, and the `fallback` that a notify job's last step
+posts in place of the script's message). It writes what the script posts to
+`.github/scripts/testdata/slack-previews/<message>--<case>.json`, with the channel and a
+sentence saying when it is posted (`payload` is null when nothing is posted; a refused post
+adds Slack's answer and the step's log), and prints a Slack Block Kit Builder link for each
+message, to see it rendered. `slack-format.test.ts` checks that each message passes
+`validatePayload` with no text cut, says a job's result in words ("the audit job failed",
+not "ended failure"), and matches its file, so after a deliberate change to a message, run
+the script and review the diff. A new Slack script needs one entry in the
+script's `MESSAGES` list. The cases of the schema drift and API coverage messages live in
+`check-slack-previews.ts`, which `MESSAGES` takes them from, and
+`check-slack-previews.test.ts` checks that each case posts what its sentence says.
+`run-failed-step.ts` runs that last step's bash from its workflow, with a stand-in `curl`
+that keeps the payload, so it needs bash, jq and yq v4 on `PATH`, as the GitHub runners have
+them. `run-failed-step.test.ts` runs it for each workflow, with a plain run and with tags and
+branch names that try to ping, link, format or run past Slack's limits, and checks that
+`validatePayload` takes each payload as it is and that it words a job's result as `ended` in
+`slack.ts` does. `test_ci_checks.py` checks that every Slack
+notify job ends with that step, the same bash in each, and that each step of those jobs has
+an `if:` that starts with `always()`.
+
+The `Slack Script Tests` job type-checks the
+scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
+with no install scripts and no release younger than 7 days
+(`.github/scripts/pnpm-workspace.yaml`), and runs the tests:
+
+```sh
+cd .github/scripts
+corepack enable pnpm
+pnpm install --frozen-lockfile
+pnpm exec tsc -p .
+node --test ./*.test.ts
 ```
 
 ### End-to-end tests
@@ -565,8 +638,30 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 `.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
-[Secret scanning](#secret-scanning)) and posts the results to Slack. Each Slack message
-names the branch it scanned. A run on `main` also starts the workflow on `release/3.x`, where
+[Secret scanning](#secret-scanning)) and posts the results to the Slack channel
+`SECURITY_SLACK_WEBHOOK_URL` points to. `.github/scripts/security-slack.ts` words the
+message:
+
+- An alert, with a header and `:rotating_light:`, for a HIGH or CRITICAL advisory, a
+  verified secret, or any part of the run that failed, was cancelled or did not run: the
+  audit or its reports, a scanner report, pip-audit, the exception list, TruffleHog, gitleaks
+  or its upload to code scanning, the Dependabot count, or the start of the `release/3.x`
+  scan. Each such part is marked `:x:` with what happened, beside the parts that ran. When
+  no scan produced a result, the alert says the run failed and links it.
+- A notice, one line with `:information_source:`, for anything else found: advisories below
+  HIGH, gitleaks findings to review, and advisories the exception list accepts.
+- Nothing, only when every part ran and found nothing.
+
+The `Notify Slack` job and each of its steps run whatever happened before them, a
+cancelled run included. When its post does not succeed (the checkout or Node failed, or the
+script could not build or post the message), its last step posts that the run failed, with
+the run's link, using nothing from the checkout.
+
+Both carry every finding (each package with its versions, advisory count, worst severity and
+fix), the scanner reports that could not be read, the exception list's problems and accepted
+advisories, the TruffleHog, gitleaks and `release/3.x` results, the open Dependabot pull
+requests and the oldest one's age, and the branch, commit and run. Neither mentions `@here`
+or `@channel`. A run on `main` also starts the workflow on `release/3.x`, where
 that branch's own copy does the same with its own scripts (see
 [Releasing a 3.x security fix](#releasing-a-3x-security-fix)); when it cannot start it,
 because `release/3.x` does not exist or GitHub refused, the job that starts it fails and the
@@ -654,7 +749,7 @@ that they pin the same gitleaks.
 
 ### Repository secrets
 
-The workflows read two repository secrets and no other:
+The workflows read three repository secrets and no other:
 
 - `PROJECT_API_KEY`: an API key of the CI project (`PROJECT_ID` in `test.yml`). The `pytest`
   and `e2e` jobs of `test.yml`, on pull requests, on `main` and in each release, create their
@@ -680,10 +775,17 @@ The workflows read two repository secrets and no other:
   else in it, and a second secret holding that project's key for this one step, so that a
   leaked key reaches only that project. The repository keeps the one key for now
   (PER-20664). If it leaks, revoke it in the CI project and store a new one.
-- `SLACK_WEBHOOK_URL`: the Slack incoming webhook that the `Notify Slack` jobs of
-  `security.yml`, `schema-drift.yml`, `api-coverage.yml` and `scratch-env-sweep.yml`, and
-  the `TruffleHog (verified
-  secrets)` job of `security.yml`, post to. Without it they post nothing and log a warning.
+- `SLACK_WEBHOOK_URL`: the Slack incoming webhook of the R&D channel, which the `Notify
+  Slack` jobs of `schema-drift.yml` and `api-coverage.yml`, and the `Announce the release in
+  Slack` job of `python-sdk-publish.yml`, post to.
+- `SECURITY_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security channel, which
+  the `Notify Slack` and `TruffleHog (verified secrets)` jobs of `security.yml` post to.
+
+Without its webhook, a job on `permitio/permit-python` fails, so a weekly scan or a release
+nobody was told about shows red in Actions; on a fork, or a pull request's run, it posts
+nothing and logs a notice. The Slack scripts (`.github/scripts/slack.ts`) also fail the step
+when the secret is not a `https://hooks.slack.com/services/` URL or Slack refuses the post,
+and never print the webhook.
 
 `GITHUB_TOKEN`, the token GitHub creates for each run, is not a stored secret. A release
 reads `PROJECT_API_KEY` only to run `test.yml` (see [Releasing](#releasing)), and publishes
@@ -789,12 +891,15 @@ workflow itself.
 
 The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
 the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
-the `SLACK_WEBHOOK_URL` secret points to. It posts every scheduled run that did not pass and
-every manual run, so Run workflow tries the Slack path on demand. A post that Slack rejects
-fails `Notify Slack`, instead of passing with a warning.
+the `SLACK_WEBHOOK_URL` secret points to, with `.github/scripts/schema-drift-slack.ts`. It
+runs after the drift job whatever its result, a cancelled run included, posts an alert for
+every scheduled run that did not pass, and posts the result of every manual run, so Run
+workflow tries the Slack path on demand. A post that Slack rejects, or a missing secret on
+`permitio/permit-python`, fails `Notify Slack`; when its post does not succeed, its last
+step posts that the run failed, with the run's link.
 
 The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
-days later. The Slack message says which of two things happened:
+days later. The Slack alert says which of two things happened:
 
 - **API schema drift found** (exit 1): the check ran and found new failing drift or a stale
   allowlist entry; the job summary lists each one. Regenerate the models (above), or, for a
@@ -802,9 +907,10 @@ days later. The Slack message says which of two things happened:
   names the ticket that decided it. When the API returns something other than its schema,
   follow the API and name the ticket that fixes the schema. Delete each stale entry.
 - **API schema drift check did not complete** (exit 2, or the job failed or was cancelled
-  before the check finished): there is no result, which is not a clean one. Read the log and
-  run the workflow again. If it fails the same way, the job itself is broken, and fixing it
-  has the same deadline.
+  before the check finished): there is no result, which is not a clean one. The alert quotes
+  why when the check said so, for example that the schema download answered HTTP 500. Read
+  the log and run the workflow again. If it fails the same way, the job itself is broken,
+  and fixing it has the same deadline.
 
 ## API coverage report
 
@@ -881,7 +987,12 @@ CI runs the report in two places:
   or "not run" when there is no record.
 - `.github/workflows/api-coverage.yml`, weekly and on manual dispatch, against the live
   control-plane spec. It lists how the live spec differs from the committed snapshot,
-  fails on an untriaged GA operation, and posts to Slack when it fails.
+  and fails on an untriaged GA operation. When a scheduled run fails, cannot run or is
+  cancelled, its `Notify Slack` job posts an alert (`.github/scripts/api-coverage-slack.ts`)
+  that marks each part: the offline tests, the spec download with the HTTP status it got,
+  the report with its counts or why it did not run, and the upload of `api-coverage-live`.
+  A manual run posts its result whatever it is. When the post does not succeed, the job's
+  last step posts that the run failed, with the run's link.
 
 When the live spec changes, refresh the control-plane snapshot. The weekly run's
 `api-coverage-live` artifact holds a ready one under `live/`; or take it yourself:
@@ -1148,6 +1259,16 @@ while GitHub still keeps the built files. Releases up to 3.0.1 uploaded with a P
 token stored as the `PYPI_TOKEN` secret. Once a release has reached PyPI through trusted
 publishing, delete that secret and revoke the token on pypi.org: nothing reads it.
 
+**Announce the release in Slack** runs once every other job has ended, whatever their
+results, and posts to the channel `SLACK_WEBHOOK_URL` points to
+(`.github/scripts/release-slack.ts`). When **Publish to PyPI** passed, it posts the version,
+the release's name and link, the PyPI link, and whether it is the Latest release from `main`
+or a security release from a maintenance branch. When any job failed or was cancelled, it
+posts that the release failed: the version, each job's result, and the run's link. No job
+needs it, so it cannot stop or fail the publish. A post Slack refuses, or a missing secret on
+`permitio/permit-python`, fails that job alone; when its post does not succeed, its last
+step posts that the run failed, using nothing from the checkout.
+
 None of the release's own jobs uses the Actions cache, and each has a timeout. The jobs of
 **Tests** are `test.yml`'s, with their own caches and timeouts.
 
@@ -1211,8 +1332,9 @@ When the 12 months end, stop releasing 3.x, and keep `release/3.x` as the record
 shipped. In one pull request into `main`:
 
 - In `.github/workflows/security.yml`, delete the `release-3x` job, `release-3x` from the
-  `needs` of the `notify` job, and, in its **Render Slack message** step, the
-  `RELEASE_3X_RESULT` line and the `if` that posts the `release/3.x scan` line.
+  `needs` of the `notify` job, and the `RELEASE_3X_RESULT` line of its **Post the results to
+  Slack** step. In `.github/scripts/security-slack.ts` and its tests, delete the
+  `release/3.x scan` field (`release3x`).
 - In `.github/dependabot.yml`, delete the two entries with `target-branch: "release/3.x"`
   and the comment above them.
 - In `.github/scripts/check_release_branch.py`, delete the 3 from `MAINTENANCE_BRANCHES`,
@@ -1222,7 +1344,8 @@ shipped. In one pull request into `main`:
 - In `.github/scripts`, delete the tests and parameters marked `release_3x`
   (`rg -n release_3x .github/scripts`), the rest of the "weekly scan of release/3.x"
   section of `test_check_release_branch.py`, the `release_3x` marker in `pytest.ini`, and
-  `release-3x` from the `notify` `needs` that `test_secret_scans.py` expects.
+  `release-3x` from the `notify` `needs` and `RELEASE_3X_RESULT` from the post's `env`
+  that `test_secret_scans.py` expects.
 - Update what `SECURITY.md` (the 3.x row and the text above the table), `README.md`
   ("3.x support") and this file say about 3.x releases, and the comments and docstrings
   that `rg -n 'release/3\.x|release-3x|release_3x' .github` still finds.

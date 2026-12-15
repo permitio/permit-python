@@ -1,0 +1,44 @@
+{
+  "message": "schema-drift",
+  "case": "job-cancelled",
+  "channel": "rnd",
+  "when": "The drift job is cancelled before the comparison writes a result.",
+  "payload": {
+    "text": ":rotating_light: API schema drift check did not complete in permitio/permit-python: the comparison did not run.",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: API schema drift check did not complete: permitio/permit-python",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": ":x: *The comparison did not run* (the drift job was cancelled): the drift job stopped before the comparison wrote a result. There is no result, which is not a clean one. Read the log and run the workflow again."
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "The SDK maintainers own this run and fix it before the next scheduled run: <https://github.com/permitio/permit-python/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails|When the schema drift job fails>."
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "Branch `main` · Commit <https://github.com/permitio/permit-python/commit/0123456789abcdef0123456789abcdef01234567|0123456> · <https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

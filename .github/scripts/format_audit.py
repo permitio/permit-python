@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
-"""Render scanner JSON as a markdown PR comment (and GitHub annotations).
+"""Render scanner JSON as a markdown PR comment, GitHub annotations or a JSON summary.
 
 Reads Trivy JSON reports and, optionally, pip-audit JSON reports (one of each
 per dependency tree), and writes a single markdown body to stdout for the audit
-workflow to post as a sticky PR comment.
+workflow to post as a sticky PR comment. With --json it writes the audit's result
+as JSON instead, which the weekly Slack notice reads
+(.github/scripts/security-slack.ts).
 
 Contract (the workflow depends on every line of this):
 
-* stdout is the markdown body and nothing else; diagnostics go to stderr.
-* The marker is the literal first line of *every* output state -- clean,
+* stdout is the markdown body, or with --json the JSON summary, and nothing
+  else; diagnostics go to stderr.
+* The marker is the literal first line of *every* markdown output state -- clean,
   vulnerable, and parse-failure alike. The workflow finds its previous comment
   by that prefix, so an output state that omitted it would post a second
   comment beside the stale one instead of replacing it.
 * Exit code is 0 for every input except a missing CLI argument (2), in every
   mode but --gate. Garbage, truncated JSON and empty files all still produce a
-  complete marker-prefixed body. The workflow only posts when this script exits
+  complete body, the markdown one marker-prefixed. The workflow only posts when this script exits
   0, so failing on bad input would silently strip the PR of its only signal.
 * --gate exits 1 on a fixable HIGH/CRITICAL advisory, on a scanner report it
   cannot read, and on an expired or stale entry of the exception list, and 2
   when the exception list cannot be used.
 * A pip-audit report that is missing, unreadable or incomplete never gates, but
-  it is always named in the markdown and the Slack message, so a pip-audit that
+  it is always named in the markdown and the JSON summary, so a pip-audit that
   did not run can never read as a pip-audit that found nothing.
 * An advisory the exception list accepts (audit_exceptions.json, next to this
   script) does not gate, and every output lists it with its reason, ticket and
@@ -113,9 +116,6 @@ FENCE = "~~~~~~"
 
 # GitHub truncates annotation text; cut it ourselves so the ellipsis is visible.
 _ANNOTATION_MAX_CHARS = 200
-# The Slack message is two header lines, then one line per package.
-_SLACK_HEADER_LINES = 2
-_SLACK_MAX_PACKAGES = 10
 
 
 class Finding:
@@ -683,128 +683,88 @@ def render_exception_annotations(accepted: list[AuditException], problems: list[
     return "\n".join(lines)
 
 
-def _slack_escape(text: str) -> str:
-    """Slack requires these three to be entity-escaped inside message text."""
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def package_fix(group: list[Finding]) -> dict[str, str | None]:
+    """Say what fixes every advisory of one package: the floor to raise or add, or the upgrade.
 
-
-def render_slack(
-    findings: list[Finding],
-    errors: list[str],
-    run_url: str,
-    repo: str,
-    *,
-    pip_audit_gaps: list[tuple[str, str]] | None = None,
-    accepted: list[AuditException] | None = None,
-    exception_problems: list[str] | None = None,
-) -> str:
-    """One line of Slack `text`, carrying the findings rather than a verdict.
-
-    A scheduled run has no PR to comment on, so this is the only channel that
-    reaches a person. Saying only "the audit failed" would make them open the
-    run to learn anything at all, so the packages, counts and upgrade targets
-    go in the message itself -- and so do the advisories the exception list
-    accepts, any problem with that list, and any tree pip-audit did not check.
+    The action is `raise-floor` or `add-requirement` when a blocking advisory is in a tree of
+    the lowest versions the ranges allow, `upgrade` for any other fix, and `none` when no
+    advisory has one. The version is the highest target: anything lower would leave part of
+    the group unresolved.
     """
-    lines = _slack_body(
-        findings, errors, repo, accepted=bool(accepted), problems=bool(exception_problems)
-    )
-    lines.extend(f">:x: {_slack_escape(problem)}" for problem in exception_problems or [])
-    lines.extend(
-        f">• Accepted until {entry.expires.isoformat()} ({_slack_escape(entry.ticket)}): "
-        f"`{_slack_escape(entry.package)}` {_slack_escape(entry.installed)} "
-        f"{_slack_escape(entry.id)} ({entry.severity}) on Python {_slack_escape(entry.python)}"
-        for entry in accepted or []
-    )
-    if pip_audit_gaps:
-        # A gap label is "pip-audit:<tree>", and the line already names pip-audit.
-        trees = ", ".join(sorted({label.split(":", 1)[-1] for label, _ in pip_audit_gaps}))
-        lines.append(
-            f">:warning: pip-audit did not fully check {_slack_escape(trees)}, so an advisory "
-            "only pip-audit reports could be missing."
-        )
-    link = f"<{run_url}|View the full report>" if run_url else "See the workflow run."
-    lines.append(f">{link}")
-    return "\n".join(lines)
-
-
-def _slack_body(
-    findings: list[Finding], errors: list[str], repo: str, *, accepted: bool, problems: bool
-) -> list[str]:
-    if errors:
-        return [
-            f":warning: *{_slack_escape(repo)} — weekly dependency audit could not complete*",
-            (
-                ">A scanner report could not be parsed, so the tree was not fully scanned. "
-                "A clean history is not evidence of a clean tree."
-            ),
-        ]
-
-    blockers = [f for f in findings if f.blocking]
-    severe = [f for f in findings if f.severity in BLOCKING_SEVERITIES]
-    if not findings and problems:
-        return [
-            f":x: *{_slack_escape(repo)} — weekly dependency audit: fix the exception list*",
-            ">No advisory blocks, but the audit fails until the entries below are fixed.",
-        ]
-    if not findings and accepted:
-        return [
-            f":white_check_mark: *{_slack_escape(repo)} — weekly dependency audit: nothing blocks*",
-            ">Every advisory found is accepted by the exception list, as listed below.",
-        ]
-    if not findings:
-        return [
-            f":white_check_mark: *{_slack_escape(repo)} — weekly dependency audit clean*",
-            (
-                ">No known advisories in either the resolved tree or the lowest versions "
-                "the published specs permit."
-            ),
-        ]
-
-    # Collapse to one line per package: a package with 30 advisories should not
-    # produce 30 Slack lines.
-    by_package: dict[str, list[Finding]] = {}
-    for finding in blockers or severe or findings:
-        by_package.setdefault(finding.package, []).append(finding)
-
-    icon = ":rotating_light:" if severe else ":large_orange_diamond:"
-    if blockers:
-        headline = f"*{len(blockers)} fixable HIGH/CRITICAL* advisories"
-    elif severe:
-        headline = f"*{len(severe)} HIGH/CRITICAL* with no fix available yet"
-    else:
-        headline = f"{len(findings)} advisories, none HIGH/CRITICAL"
-    lines = [f"{icon} *{_slack_escape(repo)} — weekly dependency audit*", f">{headline}."]
-
-    for package in sorted(by_package):
-        group = by_package[package]
-        worst = min(group, key=lambda f: SEVERITY_ORDER.index(f.severity))
-        installed = _slack_escape(worst.installed)
-        lines.append(
-            f">• `{_slack_escape(package)}` {installed} — "
-            f"{len(group)} {'advisory' if len(group) == 1 else 'advisories'} "
-            f"({worst.severity} worst) — {_slack_fix(package, group)}"
-        )
-
-    # Slack truncates long messages; keep it to something a human will read.
-    limit = _SLACK_HEADER_LINES + _SLACK_MAX_PACKAGES
-    if len(lines) > limit:
-        lines = [*lines[:limit], f">…and {len(by_package) - _SLACK_MAX_PACKAGES} more packages."]
-    return lines
-
-
-def _slack_fix(package: str, group: list[Finding]) -> str:
-    """Say what fixes every advisory of one package: the floor to raise or add, or the upgrade."""
     targets = [target for finding in group if (target := finding.target) is not None]
     if not targets:
-        return "no fix available"
-    # The highest target: anything lower would leave part of the group unresolved.
+        return {"action": "none", "version": None}
     target = max(targets, key=_version_key)
     if not any(finding.blocking and finding.floor_fix for finding in group):
-        return f"upgrade to `{_slack_escape(target)}`"
-    if group[0].direct:
-        return f"raise its floor in pyproject.toml to `{_slack_escape(target)}`"
-    return f"add `{_slack_escape(f'{package}>={target}')}` to [project].dependencies"
+        action = "upgrade"
+    elif group[0].direct:
+        action = "raise-floor"
+    else:
+        action = "add-requirement"
+    return {"action": action, "version": target}
+
+
+def render_json(
+    findings: list[Finding],
+    errors: list[str],
+    *,
+    pip_audit_gaps: list[tuple[str, str]],
+    accepted: list[AuditException],
+    exception_problems: list[str],
+) -> str:
+    """Render the audit's result as JSON, for the weekly Slack notice to word.
+
+    It carries the findings, one entry per package with its fix, the scanner reports that
+    could not be read, the trees pip-audit did not fully check, the advisories the exception
+    list accepts and the problems with that list. The versions and fixes are worked out here,
+    where pyproject.toml is read, so the notice only words them.
+    """
+    by_package: dict[str, list[Finding]] = {}
+    for finding in findings:
+        by_package.setdefault(finding.package, []).append(finding)
+    summary = {
+        "findings": [
+            {
+                "id": finding.id,
+                "package": finding.package,
+                "installed": finding.installed,
+                "severity": finding.severity,
+                "fixed": None if finding.fixed == NO_FIX else finding.fixed,
+                "blocking": finding.blocking,
+            }
+            for finding in findings
+        ],
+        "packages": [
+            {
+                "package": package,
+                "installed": sorted({finding.installed for finding in group}, key=_version_key),
+                "advisories": len(group),
+                "severe": sum(finding.severity in BLOCKING_SEVERITIES for finding in group),
+                "worst": min((finding.severity for finding in group), key=SEVERITY_ORDER.index),
+                "unfixed": sum(finding.target is None for finding in group),
+                "fix": package_fix(group),
+            }
+            for package, group in sorted(by_package.items())
+        ],
+        "errors": errors,
+        # A gap label is "pip-audit:<tree>", or "pip-audit" for a report given without one.
+        "pip_audit_incomplete": sorted({label.split(":", 1)[-1] for label, _ in pip_audit_gaps}),
+        "accepted": [
+            {
+                "id": entry.id,
+                "package": entry.package,
+                "installed": entry.installed,
+                "python": entry.python,
+                "severity": entry.severity,
+                "ticket": entry.ticket,
+                "expires": entry.expires.isoformat(),
+                "reason": entry.reason,
+            }
+            for entry in accepted
+        ],
+        "exception_problems": exception_problems,
+    }
+    return json.dumps(summary, indent=2) + "\n"
 
 
 def _advisory_link(finding: Finding) -> str:
@@ -1152,15 +1112,12 @@ def main() -> int:
         help="word the report as gating the build rather than advisory",
     )
     parser.add_argument(
-        "--slack",
+        "--json",
         action="store_true",
-        help="emit a single-line Slack message body carrying the findings",
-    )
-    parser.add_argument(
-        "--run-url", default="", help="workflow run URL to link from the Slack message"
-    )
-    parser.add_argument(
-        "--repo", default="permit-python", help="repository name for the Slack message"
+        help=(
+            "write the audit's result as JSON for the weekly Slack notice "
+            "(.github/scripts/security-slack.ts) instead of markdown"
+        ),
     )
     parser.add_argument(
         "--exceptions",
@@ -1186,7 +1143,7 @@ def main() -> int:
     # pip-audit gaps are never errors. pip-audit is advisory-only and never
     # gates, so letting it fail the gate closed would mean an unrelated
     # pip-audit outage blocks every PR and release. They are rendered instead,
-    # in the markdown and the Slack message alike.
+    # in the markdown and the JSON summary alike.
     pip_audit_gaps: list[tuple[str, str]] = []
     for spec in args.pip_audit_json:
         pip_findings, gaps = load_pip_audit(spec)
@@ -1209,13 +1166,11 @@ def main() -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
 
-    if args.slack:
-        print(
-            render_slack(
+    if args.json:
+        sys.stdout.write(
+            render_json(
                 findings,
                 errors,
-                args.run_url,
-                args.repo,
                 pip_audit_gaps=pip_audit_gaps,
                 accepted=accepted,
                 exception_problems=problems,

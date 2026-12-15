@@ -1,0 +1,37 @@
+{
+  "message": "schema-drift",
+  "case": "fallback",
+  "channel": "rnd",
+  "when": "The drift alert did not succeed, here because Node could not be set up, so the job's last step posts this with bash, jq and curl.",
+  "payload": {
+    "text": ":rotating_light: Schema drift alert: the Schema Drift workflow failed",
+    "blocks": [
+      {
+        "type": "header",
+        "text": {
+          "type": "plain_text",
+          "text": ":rotating_light: Schema drift alert: the Schema Drift workflow failed",
+          "emoji": true
+        }
+      },
+      {
+        "type": "section",
+        "text": {
+          "type": "mrkdwn",
+          "text": "The Schema Drift run of permitio/permit-python (main) could not post its result. The drift job failed."
+        }
+      },
+      {
+        "type": "context",
+        "elements": [
+          {
+            "type": "mrkdwn",
+            "text": "<https://github.com/permitio/permit-python/actions/runs/42|View the run>"
+          }
+        ]
+      }
+    ],
+    "unfurl_links": false,
+    "unfurl_media": false
+  }
+}

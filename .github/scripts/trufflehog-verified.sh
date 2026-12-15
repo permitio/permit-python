@@ -6,11 +6,16 @@
 #
 # The log of a public repository's run is public, so it gets only how many secrets
 # TruffleHog verified and which detectors found them. Where each one is goes to the
-# file LOCATIONS_FILE names, which security.yml posts to Slack: one line per secret,
-# in Slack's mrkdwn, with its detector, TruffleHog's redacted form of it when the
-# detector has one, its file, line and commit. Nothing prints the secret:
-# TruffleHog's Raw, RawV2 and SecretParts fields are not read. The results are
-# reported whatever TruffleHog's exit code, before it picks this script's.
+# file LOCATIONS_FILE names, which security.yml posts to Slack
+# (.github/scripts/security-slack.ts escapes it): one line per secret, with its
+# detector, TruffleHog's redacted form of it when the detector has one, its file,
+# line and commit. Nothing prints the secret: TruffleHog's Raw, RawV2 and
+# SecretParts fields are not read. The results are reported whatever TruffleHog's
+# exit code, before it picks this script's.
+#
+# When GITHUB_OUTPUT is set, the step output `verified` gets how many secrets
+# TruffleHog verified, once its results are read, so security.yml's weekly Slack
+# message can tell a working secret from a scan that did not complete.
 #
 # Exit codes: 0 no verified secret; 1 a verified secret; 2 the scan did not complete,
 # LOCATIONS_FILE is not set, or TruffleHog's results are not JSON lines.
@@ -39,6 +44,9 @@ finished=$(jq -rR 'fromjson? | select(.msg == "finished scanning") | "\(.chunks)
 if ! verified=$(jq -s length "${results}" 2>/dev/null); then
   did_not_complete "TruffleHog exited ${status}, and its results are not JSON lines."
 fi
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  echo "verified=${verified}" >>"${GITHUB_OUTPUT}"
+fi
 
 if ((verified > 0)); then
   jq -rs '
@@ -49,13 +57,13 @@ if ((verified > 0)); then
         + "issued: removing it from the code does not, as it stays in the history." | data)
   ' "${results}"
   jq -r '
-    def mrkdwn: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("[\r\n]"; " ");
+    def line: tostring | gsub("[\r\n]"; " ");
     (.SourceMetadata.Data.Git // {}) as $git
     | (.Redacted // "") as $redacted
-    | "• \(.DetectorName | mrkdwn)"
-      + (if $redacted == "" then "" else " (\($redacted | mrkdwn))" end)
-      + ": \($git.file // "unknown file" | mrkdwn), line \($git.line // 0 | mrkdwn),"
-      + " commit \(($git.commit // "unknown")[0:12] | mrkdwn)"
+    | "• \(.DetectorName | line)"
+      + (if $redacted == "" then "" else " (\($redacted | line))" end)
+      + ": \($git.file // "unknown file" | line), line \($git.line // 0 | line),"
+      + " commit \(($git.commit // "unknown")[0:12] | line)"
   ' "${results}" >"${LOCATIONS_FILE}"
 fi
 
