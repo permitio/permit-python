@@ -425,10 +425,10 @@ scripts with the TypeScript that `package.json` pins, installed with pnpm with n
 scripts and no release younger than 7 days (`pnpm-workspace.yaml`), and runs the tests.
 Those two files and `pnpm-lock.yaml` are at the repository root because GitHub refuses a
 Dependabot pull request that changes a file under `.github/`, unless it updates GitHub
-Actions. Run the same from the root:
+Actions. Run the same from the root, with the pnpm that `packageManager` in `package.json`
+names:
 
 ```sh
-corepack enable pnpm
 pnpm install --frozen-lockfile
 pnpm exec tsc -p .github/scripts
 node --test .github/scripts/*.test.ts

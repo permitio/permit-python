@@ -1503,11 +1503,21 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # corepack runs the pnpm package.json pins, checked against its hash.
-      - name: Install the type check's packages
+      # The version is packageManager's in package.json. Take the checksum from the asset's
+      # digest on https://github.com/pnpm/pnpm/releases.
+      - name: Install pnpm
+        env:
+          PNPM_VERSION: 12.27.0
+          PNPM_SHA256: 6b0aafd6ce9018203dc8121818f011f74a822dbc55c172f96061f67f9e0d2e0a
         run: |
-          corepack enable pnpm
-          pnpm install --frozen-lockfile
+          set -euo pipefail
+          .github/scripts/install-release-binary.sh \
+            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz" \
+            "${PNPM_SHA256}" pnpm "${RUNNER_TEMP}/bin"
+          echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+
+      - name: Install the type check's packages
+        run: pnpm install --frozen-lockfile
 
       - name: Type-check
         run: pnpm exec tsc -p .github/scripts
