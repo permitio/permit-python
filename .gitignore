@@ -141,5 +141,5 @@ harness/
 *.tfstate*
 credentials*
 
-# The type check's packages (.github/scripts/package.json).
+# The type check's packages (package.json).
 node_modules/

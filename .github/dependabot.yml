@@ -151,13 +151,16 @@ updates:
       prefix: "deps"
       prefix-development: "deps-dev"
 
-  # The type check's packages for the Slack scripts (.github/scripts/package.json):
-  # TypeScript and the Node types, in one pull request. The npm ecosystem covers
-  # pnpm: it updates package.json and pnpm-lock.yaml. A security update can lock a
-  # version younger than minimumReleaseAge (.github/scripts/pnpm-workspace.yaml),
-  # which pnpm install then rejects until the version is 7 days old.
+  # The type check's packages for the Slack scripts (package.json): TypeScript and
+  # the Node types, in one pull request. The npm ecosystem covers pnpm: it updates
+  # package.json and pnpm-lock.yaml. They are at the root, not beside the scripts,
+  # because GitHub refuses a Dependabot pull request that changes a file under
+  # .github/, unless it updates GitHub Actions
+  # (https://github.com/dependabot/dependabot-core/issues/15721). A security update
+  # can lock a version younger than minimumReleaseAge (pnpm-workspace.yaml), which
+  # pnpm install then rejects until the version is 7 days old.
   - package-ecosystem: "npm"
-    directory: "/.github/scripts"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"

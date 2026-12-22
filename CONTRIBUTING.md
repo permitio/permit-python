@@ -329,7 +329,8 @@ setup-uv release bundles nor the step gives. Its last tests check that every Sla
 workflows is a Slack script that fails its job when Slack rejects it, and that no other step
 reads a Slack webhook. They also check that workflows avoid privileged triggers and read
 only the secrets listed under
-[Organization secrets](#organization-secrets);
+[Organization secrets](#organization-secrets), and that `.github/dependabot.yml` updates
+nothing but GitHub Actions under `.github/`;
 `test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
 `test_api_coverage.py` read `schema-drift.yml` and `api-coverage.yml` with yq and check what
 their notify jobs hand to the Slack scripts (`test_api_coverage.py` also runs the spec
@@ -420,16 +421,17 @@ the same bash in each, and that each step of those jobs has an `if:` that starts
 `always()`.
 
 The `Slack Script Tests` job type-checks the
-scripts with the TypeScript that `.github/scripts/package.json` pins, installed with pnpm
-with no install scripts and no release younger than 7 days
-(`.github/scripts/pnpm-workspace.yaml`), and runs the tests:
+scripts with the TypeScript that `package.json` pins, installed with pnpm with no install
+scripts and no release younger than 7 days (`pnpm-workspace.yaml`), and runs the tests.
+Those two files and `pnpm-lock.yaml` are at the repository root because GitHub refuses a
+Dependabot pull request that changes a file under `.github/`, unless it updates GitHub
+Actions. Run the same from the root:
 
 ```sh
-cd .github/scripts
 corepack enable pnpm
 pnpm install --frozen-lockfile
-pnpm exec tsc -p .
-node --test ./*.test.ts
+pnpm exec tsc -p .github/scripts
+node --test .github/scripts/*.test.ts
 ```
 
 ### End-to-end tests
