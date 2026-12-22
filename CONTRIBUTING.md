@@ -307,7 +307,7 @@ pytest. Such a script computes its result and hands it to the Slack script as JS
 `check_schema_drift.py` and `api_coverage.py` for the schema drift and API coverage
 messages. `scratch_envs.py sweep` hands the sweep's message its counts as step outputs.
 Shell scripts run tools and report what they found (`audit-deps.sh`, the secret
-scans, `dependabot-queue.sh`, `coverage_summary.sh`, `pr-author-permission.sh`); none of
+scans, `dependabot-queue.sh`, `coverage_summary.sh`). None of
 them words a Slack message. The one exception is the last step of each Slack notify job,
 which posts that the run failed with bash, `jq` and `curl` when the script's post did not
 succeed, so that it needs nothing from the checkout.
@@ -327,10 +327,8 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
 workflows is a Slack script that fails its job when Slack rejects it, and that no other step
-reads a Slack webhook; that `outside-prs.yml` runs only the steps they list, on the event
-they name, with nothing of the pull request but its number, title and author (see
-[CI](#ci)), and they run its step that reads the author's access, with a stand-in for `gh`;
-and that the workflows read no secret but those listed under
+reads a Slack webhook. They also check that workflows avoid privileged triggers and read
+only the secrets listed under
 [Organization secrets](#organization-secrets);
 `test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` and
 `test_api_coverage.py` read `schema-drift.yml` and `api-coverage.yml` with yq and check what
@@ -380,9 +378,8 @@ The Slack scripts are TypeScript, which Node (the version in `.nvmrc`) runs as i
 words `security.yml`'s weekly message and the post of where verified secrets are,
 `release-slack.ts` the release announcement, `schema-drift-slack.ts` and
 `api-coverage-slack.ts` the results of `schema-drift.yml` and `api-coverage.yml`, which
-they read with `check-report.ts`, `scratch-env-sweep-slack.ts` the result of
-`scratch-env-sweep.yml`, and `outside-prs-slack.ts` a pull request that someone outside the
-team opened, in `outside-prs.yml`. Their tests are the `*.test.ts` files beside
+they read with `check-report.ts`, and `scratch-env-sweep-slack.ts` the result of
+`scratch-env-sweep.yml`. Their tests are the `*.test.ts` files beside
 them. `security-slack.test.ts` builds its alert and notice from the audit summaries in
 `.github/scripts/testdata/security-slack`, and `test_format_audit.py` checks that
 `format_audit.py --json` still writes them. In the same way, `schema-drift-slack.test.ts`
@@ -720,19 +717,6 @@ release, pinned by version and checksum, as the secret scans install gitleaks an
 with `.github/scripts/install-release-binary.sh`, or have a maintainer add the action to
 that list (Settings, Actions, General) before a pull request uses it.
 
-`.github/workflows/outside-prs.yml` posts each pull request that someone outside the team
-opens to the #github-support channel (see [Organization secrets](#organization-secrets)). It
-runs on `pull_request_target`, which GitHub blocks in public repositories unless an Actions
-event policy allows it, so it needs an organization policy that allows `pull_request_target`
-for the path `.github/workflows/outside-prs.yml`. Without one, or once the file has another
-name than the policy's, every run ends in `startup_failure` without running its job, and
-nothing on the pull request shows it. Keep the policy to that path: a policy's event rules
-are an allowlist, so one that covers every workflow and allows only `pull_request_target`
-would stop the others' `push`, `pull_request` and `schedule` runs. `pull_request_target`
-gives a fork's pull request the secret too, so the workflow checks out only the default
-branch and runs nothing from the pull request; `test_ci_checks.py` lists its steps and fails
-when one is added or changed.
-
 ### Coverage report
 
 The `Coverage report` job shows the SDK's line coverage, which is a different thing from the
@@ -798,7 +782,7 @@ that they pin the same gitleaks.
 
 ### Organization secrets
 
-The workflows read four secrets, all of them the organization's, and no other. Each name
+The workflows read three secrets, all of them the organization's, and no other. Each name
 starts with `PERMITIO_` because GitHub refuses secret names that start with `GITHUB_`, and
 so that none collides with a repository secret: a repository secret with the same name as
 an organization secret wins.
@@ -839,17 +823,10 @@ an organization secret wins.
 - `PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the security
   channel, which the `Notify Slack` and `TruffleHog (verified secrets)` jobs of
   `security.yml` post to.
-- `PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL`: the Slack incoming webhook of the
-  #github-support channel, which the `Notify Slack` job of `outside-prs.yml` posts to when
-  someone outside the team opens a pull request. An author with write, maintain or admin
-  access to the repository is on the team, and a bot's pull request is skipped; when GitHub
-  does not give the author's access, `author_association` decides. The workflow was copied
-  from `permitio/opal`'s `outside-prs.yml` (permitio/opal#1047), and here posts through
-  `.github/scripts/outside-prs-slack.ts`.
 
 Without its webhook, a job on `permitio/permit-python` fails, so a weekly scan or a release
-nobody was told about shows red in Actions; on a fork, or a pull request's run,
-`outside-prs.yml`'s included, it posts nothing and logs a notice. The Slack scripts
+nobody was told about shows red in Actions. On a fork or a pull request run, it posts
+nothing and logs a notice. The Slack scripts
 (`.github/scripts/slack.ts`) also fail the step when the secret is not a
 `https://hooks.slack.com/services/` URL or Slack refuses the post, and never print the
 webhook.

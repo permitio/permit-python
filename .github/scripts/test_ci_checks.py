@@ -18,9 +18,8 @@ cancels its older runs, and only the CI job, the cleanup steps, and the Slack no
 each of their steps call always(). The last tests read every workflow: each Slack post must be
 a Slack script that fails its job when Slack rejects it, and no other step may read a Slack
 webhook; each Slack notify job must end with the step that posts that the run failed (which
-they run with a stand-in for curl); outside-prs.yml, which runs on pull_request_target with a
-secret, must run only the steps they list and nothing from the pull request (they run its step
-that reads the author's access with a stand-in for gh); and the workflows, the local actions
+they run with a stand-in for curl). No workflow may run on a privileged pull request or
+comment event. The workflows, the local actions
 and dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Organization
 secrets".
 
@@ -828,7 +827,6 @@ ALWAYS = re.compile(r"(?<![\w.])always\s*\(\s*\)")
 # run's outcome to Slack, so that a cancelled scheduled check or release is not silent.
 RUN_AFTER_A_CANCEL = {
     "api-coverage.yml: jobs.notify",
-    "outside-prs.yml: jobs.notify",
     "python-sdk-publish.yml: jobs.notify",
     "schema-drift.yml: jobs.notify",
     "scratch-env-sweep.yml: jobs.notify",
@@ -1266,9 +1264,8 @@ def test_every_slack_post_is_a_script_that_fails_its_job_when_slack_rejects_it()
                     scripts.append(where)
     # security.yml posts its weekly message and where verified secrets are,
     # python-sdk-publish.yml announces each release, schema-drift.yml, api-coverage.yml
-    # and scratch-env-sweep.yml post their results, and outside-prs.yml posts a pull
-    # request from outside the team.
-    assert len(scripts) >= 7, f"expected at least 7 Slack scripts in the workflows: {scripts}"
+    # and scratch-env-sweep.yml post their results.
+    assert len(scripts) >= 6, f"expected at least 6 Slack scripts in the workflows: {scripts}"
 
 
 # --- the post that a run failed, when its Slack script did not post ------------------
@@ -1281,7 +1278,6 @@ RUN_FAILED_WORKFLOWS = [
     "schema-drift.yml",
     "api-coverage.yml",
     "scratch-env-sweep.yml",
-    "outside-prs.yml",
 ]
 RUN_FAILED = "Post that the run failed"
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/planted"
@@ -1596,46 +1592,9 @@ def test_the_run_failed_post_fails_when_slack_refuses_it(run_failed: RunFailedPo
     assert len(run_failed.calls()) == 1
 
 
-# --- outside-prs.yml runs nothing from the pull request ------------------------
+# --- privileged workflow triggers ---------------------------------------------
 
-# outside-prs.yml runs on pull_request_target: with a secret, for a pull request that anyone
-# can open. These tests check that it stays safe to run, and how it reads the author's
-# access. The Slack tests above check how it posts, and outside-prs-slack.test.ts what.
-OUTSIDE_PRS = REPO_ROOT / ".github" / "workflows" / "outside-prs.yml"
-OUTSIDE_PRS_SCRIPT = "node .github/scripts/outside-prs-slack.ts"
-# The events that run a workflow with the repository's secrets for what anyone can open.
 TRUSTED_EVENTS = {"pull_request_target", "workflow_run", "issue_comment"}
-# The usual ways to name a pull request's code, or to fetch it: its head or merge commit,
-# in an expression or in the variables and the event file the runner gives a step; its
-# refs; and the commands and the input that check it out. The list of steps below catches
-# any other way.
-PULL_REQUEST_CODE = [
-    re.compile(pattern, re.IGNORECASE)
-    for pattern in (
-        r"\bhead\b",
-        r"head_(?:ref|sha|repo)",
-        r"merge_commit_sha",
-        r"refs/(?:remotes/)?pull",
-        r"\bpull/\S*/(?:head|merge)",
-        r"\bgh (?:pr|repo|run)\b",
-        r"\bgit\s+(?:clone|fetch|pull|checkout|switch|worktree|submodule)\b",
-        r"GITHUB_EVENT_PATH|\btoJSON\b",
-        r"allow-unsafe-pr-checkout",
-    )
-]
-# Stands in for gh: records its arguments in CAPTURE/args, prints CAPTURE/answer and exits
-# FAKE_EXIT.
-FAKE_GH = """\
-#!/usr/bin/env bash
-printf '%s' "$*" >"${CAPTURE}/args"
-cat "${CAPTURE}/answer"
-exit "${FAKE_EXIT:-0}"
-"""
-
-
-def expression(code: str) -> str:
-    """The GitHub expression as a workflow holds it, for example `${{ github.token }}`."""
-    return f"${{{{ {code} }}}}"
 
 
 def events_of(on: object) -> list[str]:
@@ -1647,251 +1606,19 @@ def events_of(on: object) -> list[str]:
     return list(on) if isinstance(on, dict) else []
 
 
-def pull_request_code_in(document: dict[str, Any]) -> list[str]:
-    """What in the workflow, comments aside, names a pull request's code or fetches it."""
-    # In JSON a line break is the two characters `\n`, which would hide the start of a word.
-    content = json.dumps(document).replace("\\n", " ")
-    return [match[0] for pattern in PULL_REQUEST_CODE if (match := pattern.search(content))]
-
-
-@pytest.fixture(scope="module")
-def outside_prs() -> dict[str, Any]:
-    return read_workflow(OUTSIDE_PRS)
-
-
-def test_outside_prs_runs_once_when_a_pull_request_is_opened_and_alone_has_its_trust(
-    outside_prs: dict[str, Any],
-) -> None:
-    assert outside_prs["on"] == {"pull_request_target": {"types": ["opened"]}}
+def test_no_workflow_uses_privileged_events() -> None:
     trusted = [
         path.name
         for path in workflow_files()
         if TRUSTED_EVENTS & set(events_of(read_workflow(path)["on"]))
     ]
-    assert trusted == [OUTSIDE_PRS.name]
+    assert trusted == []
 
 
 def test_events_of_reads_each_form_of_on() -> None:
     assert events_of("push") == ["push"]
     assert events_of(["push", "pull_request_target"]) == ["push", "pull_request_target"]
     assert events_of({"workflow_run": {"workflows": ["Test"]}}) == ["workflow_run"]
-
-
-def test_outside_prs_never_names_or_fetches_the_code_of_the_pull_request(
-    outside_prs: dict[str, Any],
-) -> None:
-    assert pull_request_code_in(outside_prs) == []
-
-
-# A `with:` for the checkout, or a command before the script, that would bring that code.
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        ("ref", expression("github.event.pull_request.head.sha")),
-        ("ref", expression("github.event.pull_request.head.ref")),
-        ("ref", expression("github.event.pull_request['head']['sha']")),
-        ("ref", expression("github.event.pull_request.merge_commit_sha")),
-        ("ref", expression("github.head_ref")),
-        ("ref", f"refs/pull/{expression('github.event.pull_request.number')}/merge"),
-        ("ref", f"pull/{expression('github.event.number')}/head"),
-        ("repository", expression("github.event.pull_request.head.repo.full_name")),
-        ("allow-unsafe-pr-checkout", "true"),
-        ("run", 'git checkout "$GITHUB_HEAD_REF"'),
-        ("run", 'gh pr checkout "$PR_NUMBER"'),
-        ("run", 'git fetch origin "pull/$PR_NUMBER/merge"'),
-        ("run", 'jq -r .pull_request.title "$GITHUB_EVENT_PATH"'),
-    ],
-)
-def test_the_pull_request_code_check_finds(
-    tmp_path: Path, outside_prs: dict[str, Any], key: str, value: str
-) -> None:
-    text = OUTSIDE_PRS.read_text(encoding="utf-8")
-    if key == "run":
-        script = json.dumps(f"true\n{value}\n{OUTSIDE_PRS_SCRIPT}")
-        changed = text.replace(f"run: {OUTSIDE_PRS_SCRIPT}", f"run: {script}")
-    else:
-        checkout = "persist-credentials: false"
-        changed = text.replace(checkout, f"{checkout}\n          {key}: {json.dumps(value)}")
-    planted = tmp_path / OUTSIDE_PRS.name
-    planted.write_text(changed, encoding="utf-8")
-    document = read_workflow(planted)
-
-    assert document != outside_prs
-    assert pull_request_code_in(document) != []
-
-
-def test_outside_prs_uses_nothing_of_the_event_but_the_number_title_and_author(
-    outside_prs: dict[str, Any],
-) -> None:
-    found = {code.strip() for code in expressions(json.dumps(outside_prs))}
-    assert sorted(found) == sorted(
-        [
-            "always()",
-            "always() && github.event.pull_request.user.type != 'Bot'",
-            "always() && steps.post.outcome != 'success'",
-            "github.event.pull_request.author_association",
-            "github.event.pull_request.number",
-            "github.event.pull_request.title",
-            "github.event.pull_request.user.login",
-            "github.repository",
-            "github.token",
-            "secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
-            "steps.access.outputs.permission",
-        ]
-    )
-    for step in outside_prs["jobs"]["notify"]["steps"]:
-        assert "${{" not in step.get("run", ""), step["name"]
-
-
-def test_outside_prs_runs_these_steps_and_no_others_with_a_token_that_reads(
-    outside_prs: dict[str, Any],
-) -> None:
-    # Any other step fails this test, and so does any change to one of these but an
-    # action's commit. Before you add one here, check that it brings nothing of the pull
-    # request but the data above.
-    assert {key: value for key, value in outside_prs.items() if key != "jobs"} == {
-        "name": "Outside PRs to Slack",
-        "on": {"pull_request_target": {"types": ["opened"]}},
-        "permissions": {},
-        "defaults": {"run": {"shell": "bash --noprofile --norc -euo pipefail {0}"}},
-    }
-    assert list(outside_prs["jobs"]) == ["notify"]
-    job = outside_prs["jobs"]["notify"]
-    assert {key: value for key, value in job.items() if key != "steps"} == {
-        "name": "Notify Slack",
-        "if": expression("always() && github.event.pull_request.user.type != 'Bot'"),
-        "runs-on": "ubuntu-24.04",
-        "timeout-minutes": 5,
-        "permissions": {"contents": "read"},
-    }
-    steps = copy.deepcopy(job["steps"])
-    for step in steps:
-        if "uses" in step:
-            step["uses"] = re.sub(r"@[0-9a-f]{40}$", "", step["uses"])
-    always = expression("always()")
-    assert steps == [
-        {
-            "name": "Checkout",
-            "if": always,
-            "uses": "actions/checkout",
-            # With no ref or repository, this takes the default branch under
-            # pull_request_target.
-            "with": {"persist-credentials": False},
-        },
-        {
-            "name": "Set up Node",
-            "if": always,
-            "uses": "actions/setup-node",
-            "with": {"node-version-file": ".nvmrc", "package-manager-cache": False},
-        },
-        {
-            "name": "Read the author's access to the repository",
-            "id": "access",
-            "if": always,
-            "continue-on-error": True,
-            "env": {
-                "GH_TOKEN": expression("github.token"),
-                "PR_AUTHOR": expression("github.event.pull_request.user.login"),
-            },
-            "run": ".github/scripts/pr-author-permission.sh",
-        },
-        {
-            "name": "Post the pull request to Slack",
-            "id": "post",
-            "if": always,
-            "env": {
-                "PR_NUMBER": expression("github.event.pull_request.number"),
-                "PR_TITLE": expression("github.event.pull_request.title"),
-                "PR_AUTHOR": expression("github.event.pull_request.user.login"),
-                "PR_AUTHOR_ASSOCIATION": expression("github.event.pull_request.author_association"),
-                "PR_AUTHOR_PERMISSION": expression("steps.access.outputs.permission"),
-                "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL": expression(
-                    "secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL"
-                ),
-            },
-            "run": OUTSIDE_PRS_SCRIPT,
-        },
-        {
-            "name": RUN_FAILED,
-            "if": expression("always() && steps.post.outcome != 'success'"),
-            "shell": "bash",
-            "env": {
-                "WEBHOOK": expression("secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL"),
-                "SECRET_NAME": "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
-                "TITLE": ":x: Outside PR alert: the Outside PRs to Slack workflow failed",
-                "DETAIL": (
-                    f"Pull request #{expression('github.event.pull_request.number')} of "
-                    f"{expression('github.repository')} was opened, and the workflow could "
-                    "not post it. It may come from outside the team."
-                ),
-            },
-            # Every notify job ends with the same bash.
-            "run": run_failed_step("security.yml")[1]["run"],
-        },
-    ]
-
-
-def read_access(
-    outside_prs: dict[str, Any], tmp_path: Path, answer: str, exit_code: int = 0
-) -> tuple[subprocess.CompletedProcess[str], str, str]:
-    """Runs the step that reads the author's access, with a gh that answers `answer`.
-
-    Returns:
-        The run, the arguments gh got, and what the step wrote to $GITHUB_OUTPUT.
-    """
-    (step,) = [
-        step
-        for step in outside_prs["jobs"]["notify"]["steps"]
-        if step["name"] == "Read the author's access to the repository"
-    ]
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    gh = bin_dir / "gh"
-    gh.write_text(FAKE_GH, encoding="utf-8")
-    gh.chmod(0o755)
-    (tmp_path / "answer").write_text(answer, encoding="utf-8")
-    (tmp_path / "args").write_text("", encoding="utf-8")
-    outputs = tmp_path / "outputs"
-    outputs.write_text("", encoding="utf-8")
-    result = subprocess.run(  # noqa: S603 - bash runs the workflow's own step
-        [tool("bash"), "--noprofile", "--norc", "-euo", "pipefail", "-c", step["run"]],
-        env={
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "CAPTURE": str(tmp_path),
-            "FAKE_EXIT": str(exit_code),
-            "GITHUB_OUTPUT": str(outputs),
-            "GITHUB_REPOSITORY": UPSTREAM,
-            "GH_TOKEN": "x",
-            "PR_AUTHOR": "octocat",
-        },
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    args = (tmp_path / "args").read_text(encoding="utf-8")
-    return result, args, outputs.read_text(encoding="utf-8")
-
-
-def test_the_authors_access_is_the_permission_github_gives_for_the_repository(
-    outside_prs: dict[str, Any], tmp_path: Path
-) -> None:
-    result, args, outputs = read_access(outside_prs, tmp_path, "write\n")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert args == f"api repos/{UPSTREAM}/collaborators/octocat/permission --jq .permission"
-    # A random delimiter, so no value can end its output early and add another.
-    assert re.fullmatch(r"permission<<(output-[0-9a-f]{32})\nwrite\n\1\n", outputs), outputs
-
-
-def test_a_refused_read_fails_the_step_and_gives_no_access(
-    outside_prs: dict[str, Any], tmp_path: Path
-) -> None:
-    refusal = '{"message":"Must have push access to view collaborator permission."}'
-    result, _, outputs = read_access(outside_prs, tmp_path, refusal, exit_code=1)
-
-    assert result.returncode == 1
-    assert outputs == ""
 
 
 # --- secrets in every workflow, local action and dependabot.yml ---------------
@@ -1902,7 +1629,6 @@ ORGANIZATION_SECRETS = {
     "PERMITIO_RND_SLACK_WEBHOOK_URL",
     "PERMITIO_SDK_CI_PROJECT_API_KEY",
     "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL",
-    "PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL",
 }
 # The names of the repository's own secrets, which the workflows read before. release/3.x
 # still reads them; the workflows here must not.
@@ -2011,7 +1737,6 @@ def plant_github(tmp_path: Path, steps: list[dict[str, Any]] | None = None) -> P
         "env": {
             "PROJECT_API_KEY": "${{ secrets.PERMITIO_SDK_CI_PROJECT_API_KEY }}",
             "SECURITY_WEBHOOK": "${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}",
-            "SUPPORT_WEBHOOK": "${{ secrets.PERMITIO_SUPPORT_GITHUB_SLACK_WEBHOOK_URL }}",
         },
         "steps": [
             {
