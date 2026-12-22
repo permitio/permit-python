@@ -1484,16 +1484,13 @@ jobs:
   # announcement, and the results of schema-drift.yml, api-coverage.yml and
   # scratch-env-sweep.yml.
   # Those workflows run the scripts with Node alone; the type check's
-  # TypeScript and Node types come from .github/scripts/pnpm-lock.yaml, installed
-  # with no install scripts (.github/scripts/pnpm-workspace.yaml).
+  # TypeScript and Node types come from pnpm-lock.yaml, installed with no install
+  # scripts (pnpm-workspace.yaml).
   slack-scripts-test:
     name: Slack Script Tests
     runs-on: ubuntu-24.04
     # Under a minute.
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .github/scripts
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1513,10 +1510,10 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Type-check
-        run: pnpm exec tsc -p .
+        run: pnpm exec tsc -p .github/scripts
 
       - name: Run the tests
-        run: node --test ./*.test.ts
+        run: node --test .github/scripts/*.test.ts
 
   # gitleaks on the commits a pull request or a push adds, with the rules and
   # allowlist in .gitleaks.toml and the accepted findings in .gitleaksignore

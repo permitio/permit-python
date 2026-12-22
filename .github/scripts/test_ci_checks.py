@@ -13,7 +13,8 @@ block and its `env:` with yq, and run it the way GitHub runs a `shell: bash` ste
 against planted job results, workflows, actions and gate exit codes. They need bash, jq, yq
 (mikefarah v4) and shellcheck on PATH, as GitHub's ubuntu-24.04 runners have them.
 On a Dependabot pull request the `pytest` job runs the offline tests only, and a test that
-hangs gets its stack printed before any job that runs the SDK's tests times out. A push to a PR
+hangs gets its stack printed before any job that runs the SDK's tests times out. No entry of
+dependabot.yml but the GitHub Actions ones may name a directory under .github/. A push to a PR
 cancels its older runs, and only the CI job, the cleanup steps, and the Slack notify jobs and
 each of their steps call always(). The last tests read every workflow: each Slack post must be
 a Slack script that fails its job when Slack rejects it, and no other step may read a Slack
@@ -1036,6 +1037,23 @@ def test_a_dependabot_pull_request_runs_the_offline_tests_and_says_why(
         f"--junitxml={tmp_path}/junit.xml",
         "tests/",
     ]
+
+
+# --- the directories Dependabot updates -------------------------------------------
+
+
+def test_dependabot_updates_only_actions_under_the_github_directory() -> None:
+    # GitHub refuses a Dependabot pull request that changes a file under .github/, unless it
+    # updates GitHub Actions, and the update job fails.
+    updates = read_workflow(REPO_ROOT / ".github" / "dependabot.yml")["updates"]
+    refused = [
+        (update["package-ecosystem"], directory)
+        for update in updates
+        if update["package-ecosystem"] != "github-actions"
+        for directory in update.get("directories", [update.get("directory")])
+        if directory.strip("/").split("/")[0] == ".github"
+    ]
+    assert refused == []
 
 
 # --- the release runs the tests on a commit on its release branch ----------------
