@@ -48,9 +48,9 @@ Contract (the workflows depend on it):
   failed, or that holds fewer offline requests than the minimum, or any other error.
 * The Markdown report goes to --summary (default stdout), the full result as JSON to
   --json, and --github-output receives `report=`, the result as one line of JSON, which
-  api-coverage.yml hands to .github/scripts/api-coverage-slack.ts: `result` (pass, fail
-  or did-not-run) and `exit_code`, then the `missing`, `stale`, `changed` and `sdk_only`
-  failure counts, or the `reason` the report did not run.
+  the Slack message of api-coverage.yml reads: `result` (pass, fail or did-not-run) and
+  `exit_code`, then the `missing`, `stale`, `changed` and `sdk_only` failure counts, or the
+  `reason` the report did not run.
 
 The `snapshot` subcommand writes the operation inventory of a downloaded spec, and its
 source and fetch date next to it, which is how the committed snapshots are refreshed.

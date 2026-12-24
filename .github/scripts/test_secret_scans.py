@@ -10,9 +10,8 @@ directories with stand-ins for gitleaks and TruffleHog that record how they were
 and write planted reports. They read the workflows with yq (mikefarah v4) and run the
 install steps, the weekly gitleaks step, the step that summarises the audit for the weekly
 Slack message and dependabot-queue.sh, with stand-ins for gitleaks, the audit's formatter
-and gh. They check what the Slack posts get from the workflow; the posts themselves are
-security-slack.ts's, which security-slack.test.ts tests. They need bash, git, jq, tar and
-curl on PATH.
+and gh. They check what the Slack posts get from the workflow; permitio/actions/slack-notify
+words the posts. They need bash, git, jq, tar and curl on PATH.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_secret_scans.py
@@ -702,7 +701,7 @@ VERIFIED = [
     ),
     verified(),
 ]
-# Where VERIFIED's secrets are, as written: security-slack.ts escapes them for Slack.
+# Where VERIFIED's secrets are, as written: the Slack action escapes them.
 VERIFIED_LOCATIONS = [
     "• Github: tests/conftest.py, line 7, commit fedcba987654",
     "• Stripe (rk_live_REDACTED): a <b> & c.py, line 2, commit 000000000000",
@@ -838,8 +837,6 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
         # The weekly message says when where the secrets are was not posted.
         "locations_post": f"${{{{ steps.{post['id']}.outcome }}}}",
     }
-    assert scan["env"]["LOCATIONS_FILE"] == post["env"]["LOCATIONS_FILE"]
-    assert post["if"] == "${{ failure() }}"
     assert security_workflow["jobs"]["notify"]["needs"] == [
         "audit",
         "gitleaks",
@@ -849,32 +846,36 @@ def test_the_weekly_scans_read_the_whole_history(security_workflow: dict[str, An
 
 
 # --- the Slack posts ---------------------------------------------------------------
-# security-slack.ts builds and posts both messages, and security-slack.test.ts checks
-# what they say. These check what the workflow gives it.
+# permitio/actions/slack-notify words and posts both messages. These check what the
+# workflow gives it; test_ci_checks.py checks what every Slack post has in common.
 
 POST_LOCATIONS = "Post where the verified secrets are to Slack"
 POST_RESULTS = "Post the results to Slack"
 SECURITY_WEBHOOK = "${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}"
-SECURITY_SLACK = "node .github/scripts/security-slack.ts"
+
+
+def post_config(post: dict[str, Any]) -> dict[str, Any]:
+    config: dict[str, Any] = json.loads(post["with"]["config"])
+    return config
 
 
 def test_where_the_verified_secrets_are_goes_to_the_security_webhook(
     security_workflow: dict[str, Any],
 ) -> None:
-    steps = security_workflow["jobs"]["trufflehog"]["steps"]
-    names = [step.get("name") for step in steps]
-    node = steps_named(security_workflow, "trufflehog", "Set up Node")
+    scan = steps_named(security_workflow, "trufflehog", "Scan the history for verified secrets")
     post = steps_named(security_workflow, "trufflehog", POST_LOCATIONS)
 
-    assert names.index("Set up Node") == names.index(POST_LOCATIONS) - 1
-    assert node["if"] == post["if"] == "${{ failure() }}"
-    assert node["with"]["node-version-file"] == ".nvmrc"
-    assert post["run"] == SECURITY_SLACK
-    assert post["env"] == {
-        "SLACK_NOTICE": "verified-secrets",
-        "LOCATIONS_FILE": "${{ runner.temp }}/trufflehog-locations.txt",
-        "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
-    }
+    # The scan fails when it verified a secret. A scan that broke before it counted them
+    # wrote no `verified`, which GitHub reads as '' and as equal to '0'.
+    count = f"steps.{scan['id']}.outputs.verified"
+    assert post["if"] == f"${{{{ failure() && {count} != '' && {count} != '0' }}}}"
+    assert post["with"]["message"] == "verified-secrets"
+    assert post["with"]["webhook-url"] == SECURITY_WEBHOOK
+    config = post_config(post)
+    assert config["count"] == f"{{{count}}}"
+    # RUNNER_TEMP is `runner.temp`, in the environment of every step.
+    assert scan["env"] == {"LOCATIONS_FILE": "${{ runner.temp }}/trufflehog-locations.txt"}
+    assert config["file"] == "{env.RUNNER_TEMP}/trufflehog-locations.txt"
 
 
 SARIF = {"runs": [{"results": [{"ruleId": "generic-api-key"}, {"ruleId": "github-pat"}]}]}
@@ -978,12 +979,11 @@ def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
     assert [step["name"] for step in job["steps"]] == [
         "Checkout",
         "Set up Python",
-        "Set up Node",
         "Download audit artifacts",
         "Summarise the audit",
         "Count the Dependabot queue",
         POST_RESULTS,
-        "Post that the run failed",
+        "Post that the message was not posted",
     ]
     # The steps that can fail without stopping the post: each failure reaches the message
     # through its outcome or its missing output, and the post still runs.
@@ -1000,40 +1000,66 @@ def test_the_weekly_message_gets_every_result_and_only_its_post_the_webhook(
     assert queue["continue-on-error"] is True
     assert queue["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert queue["run"] == ".github/scripts/dependabot-queue.sh"
-    # The checkout and Node are what the post needs: when either fails the post fails
-    # too, and the last step posts that the run failed (test_ci_checks.py runs that step).
-    # Each runs whatever came before it, as every step of a Slack notify job does.
-    for name in ("Checkout", "Set up Node"):
-        step = steps_named(security_workflow, "notify", name)
-        assert step["if"] == "${{ always() }}"
-        assert "continue-on-error" not in step
+    # A checkout that fails fails the job. The steps after it still run, and the message
+    # says what it has no result for.
+    checkout = steps_named(security_workflow, "notify", "Checkout")
+    assert checkout["if"] == "${{ always() }}"
+    assert "continue-on-error" not in checkout
     post = steps_named(security_workflow, "notify", POST_RESULTS)
-    # A post Slack refuses fails the job.
     assert post["if"] == "${{ always() }}"
-    assert "continue-on-error" not in post
-    assert post["id"] == "post"
-    assert post["run"] == SECURITY_SLACK
-    assert post["env"] == {
-        "SLACK_NOTICE": "weekly",
-        "AUDIT_SUMMARY": "${{ runner.temp }}/audit-summary.json",
-        "AUDIT_DOWNLOAD": f"${{{{ steps.{download['id']}.outcome }}}}",
-        "AUDIT_SUMMARISE": f"${{{{ steps.{summarise['id']}.outcome }}}}",
-        "AUDIT_RESULT": "${{ needs.audit.result }}",
-        "GITLEAKS_RESULT": "${{ needs.gitleaks.result }}",
-        "GITLEAKS_FINDINGS": "${{ needs.gitleaks.outputs.findings }}",
-        "TRUFFLEHOG_RESULT": "${{ needs.trufflehog.result }}",
-        "TRUFFLEHOG_VERIFIED": "${{ needs.trufflehog.outputs.verified }}",
-        "TRUFFLEHOG_LOCATIONS_POST": "${{ needs.trufflehog.outputs.locations_post }}",
-        "RELEASE_3X_RESULT": "${{ needs.release-3x.result }}",
-        "DEPENDABOT_OPEN": f"${{{{ steps.{queue['id']}.outputs.open }}}}",
-        "DEPENDABOT_OLDEST_DAYS": f"${{{{ steps.{queue['id']}.outputs.oldest_days }}}}",
-        "PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL": SECURITY_WEBHOOK,
-    }
+    assert post["with"]["message"] == "security-scan"
+    assert post["with"]["webhook-url"] == SECURITY_WEBHOOK
+
+
+def test_the_weekly_message_has_a_part_for_each_scan(security_workflow: dict[str, Any]) -> None:
+    # Each part reads the result of its job and the outcome of its steps, so that a scan
+    # that failed, was cancelled or did not run is an alert.
+    download, summarise, queue = (
+        steps_named(security_workflow, "notify", name)["id"]
+        for name in (
+            "Download audit artifacts",
+            "Summarise the audit",
+            "Count the Dependabot queue",
+        )
+    )
+    parts = post_config(steps_named(security_workflow, "notify", POST_RESULTS))["parts"]
+    read = {"type", "job", "step", "file", "count", "locations", "open", "oldest-days"}
+    assert [{key: part[key] for key in part if key in read} for part in parts] == [
+        {
+            "type": "report",
+            "job": "audit",
+            "step": [download, summarise],
+            "file": "{env.RUNNER_TEMP}/audit-findings.json",
+        },
+        {
+            "type": "waivers",
+            "step": summarise,
+            "file": "{env.RUNNER_TEMP}/audit-waivers.json",
+        },
+        {
+            "type": "trufflehog",
+            "job": "trufflehog",
+            "count": "{needs.trufflehog.outputs.verified}",
+            "locations": "{needs.trufflehog.outputs.locations_post}",
+        },
+        {
+            "type": "gitleaks",
+            "job": "gitleaks",
+            "count": "{needs.gitleaks.outputs.findings}",
+        },
+        {
+            "type": "dependabot-queue",
+            "step": queue,
+            "open": f"{{steps.{queue}.outputs.open}}",
+            "oldest-days": f"{{steps.{queue}.outputs.oldest_days}}",
+        },
+        {"type": "job", "job": "release-3x"},
+    ]
 
 
 def run_summarise(
     workflow: dict[str, Any], tmp_path: Path, python: str
-) -> tuple[subprocess.CompletedProcess[str], Path]:
+) -> subprocess.CompletedProcess[str]:
     """Runs the step that summarises the audit, with `python` as the formatter's stand-in."""
     step = steps_named(workflow, "notify", "Summarise the audit")
     bin_dir = tmp_path / "bin"
@@ -1044,33 +1070,28 @@ def run_summarise(
     script = tmp_path / "step.sh"
     script.write_text(step["run"], encoding="utf-8")
     env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path)}
-    return bash(script, [], env, tmp_path), tmp_path / "audit-summary.json"
+    return bash(script, [], env, REPO_ROOT)
 
 
-def test_the_audit_summary_is_what_the_formatter_writes_with_json(
+def test_the_audit_reports_are_written_where_the_weekly_message_reads_them(
     security_workflow: dict[str, Any], tmp_path: Path
 ) -> None:
-    result, summary = run_summarise(
-        security_workflow,
-        tmp_path,
-        """for arg; do [ "$arg" = --json ] && echo '{"read": 1}'; done""",
-    )
+    # The committed formatter. It has no reports to read here, which it writes as well.
+    result = run_summarise(security_workflow, tmp_path, f'exec "{sys.executable}" "$@"')
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert summary.read_text(encoding="utf-8") == '{"read": 1}\n'
+    post = steps_named(security_workflow, "notify", POST_RESULTS)
+    files = [part["file"] for part in post_config(post)["parts"] if "file" in part]
+    assert len(files) == 2
+    for file in files:
+        json.loads(Path(file.replace("{env.RUNNER_TEMP}", str(tmp_path))).read_text("utf-8"))
 
 
-def test_a_formatter_that_fails_leaves_no_audit_summary(
+def test_a_formatter_that_fails_fails_the_step_that_summarises_the_audit(
     security_workflow: dict[str, Any], tmp_path: Path
 ) -> None:
-    # Half a summary would read as a clean audit; no summary reads as one that did not
-    # complete.
-    result, summary = run_summarise(
-        security_workflow, tmp_path, """echo '{"findings": ['; exit 1"""
-    )
-
-    assert result.returncode == 1
-    assert not summary.exists()
+    # The message reads the step's outcome, and says that there is no result.
+    assert run_summarise(security_workflow, tmp_path, "exit 1").returncode == 1
 
 
 # --- dependabot-queue.sh ----------------------------------------------------------------

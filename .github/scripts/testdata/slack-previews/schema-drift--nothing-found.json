@@ -1,7 +1,0 @@
-{
-  "message": "schema-drift",
-  "case": "nothing-found",
-  "channel": "rnd",
-  "when": "A scheduled run's comparison finds no new failing difference, so nothing is posted.",
-  "payload": null
-}
