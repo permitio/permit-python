@@ -141,6 +141,8 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+      # Our own action, which needs no waiting time.
+      exclude: ["permitio/actions*"]
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
@@ -207,6 +209,7 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+      exclude: ["permitio/actions*"]
     groups:
       release-3x:
         patterns: ["*"]
