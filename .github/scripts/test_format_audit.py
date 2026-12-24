@@ -34,6 +34,8 @@ import format_audit  # noqa: E402 - importable only once sys.path has its direct
 from format_audit import (  # noqa: E402 - importable only once sys.path has its directory
     EXCEPTIONS_FILE,
     MARKER,
+    SLACK_FINDINGS,
+    SLACK_WAIVERS,
     TREE_PYTHONS,
     AuditException,
     Finding,
@@ -45,7 +47,7 @@ from format_audit import (  # noqa: E402 - importable only once sys.path has its
     parse_trivy,
     render,
     render_annotations,
-    render_json,
+    slack_findings,
     trivy_scanned_nothing,
 )
 
@@ -70,22 +72,16 @@ def run(*args: str, exceptions: str | None = "[]") -> subprocess.CompletedProces
         )
 
 
-def summary(
-    findings: list[Finding],
-    errors: list[str] | None = None,
-    *,
-    pip_audit_gaps: list[tuple[str, str]] | None = None,
-) -> dict[str, Any]:
-    """The JSON summary of these findings, read back."""
-    rendered = render_json(
-        findings,
-        errors or [],
-        pip_audit_gaps=pip_audit_gaps or [],
-        accepted=[],
-        exception_problems=[],
-    )
-    parsed: dict[str, Any] = json.loads(rendered)
-    return parsed
+def slack_reports(
+    directory: Path, *args: str, exceptions: str = "[]"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What --slack-reports writes: the findings report and the waivers file."""
+    result = run(*args, "--slack-reports", str(directory), exceptions=exceptions)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == ""
+    findings = json.loads((directory / SLACK_FINDINGS).read_text(encoding="utf-8"))
+    waivers = json.loads((directory / SLACK_WAIVERS).read_text(encoding="utf-8"))
+    return findings, waivers
 
 
 def trivy_report(*vulns: dict[str, Any]) -> dict[str, Any]:
@@ -534,7 +530,7 @@ def test_the_annotation_puts_the_versions_and_the_floor_before_the_advisory_text
     assert message.endswith("…")
 
 
-def test_the_report_and_the_summary_list_the_floors_to_raise() -> None:
+def test_the_report_and_the_slack_report_list_the_floors_to_raise() -> None:
     findings = [
         floor_finding(),
         floor_finding(package="attrs", installed="17.3.0", fixed="22.2.0"),
@@ -542,7 +538,6 @@ def test_the_report_and_the_summary_list_the_floors_to_raise() -> None:
     ]
 
     report = render(findings, [], "", blocking=True)
-    packages = summary(findings)["packages"]
 
     assert "**Floors to raise.**" in report
     floors = [line for line in report.splitlines() if line.startswith("- `")]
@@ -552,27 +547,46 @@ def test_the_report_and_the_summary_list_the_floors_to_raise() -> None:
     )
     assert floors == [f"- `multidict` (CVE-1): {FLOOR_FIX}", attrs]
     assert "the `# via` lines of the tree in the audit artifact name it" in report
-    one_high = {"advisories": 1, "severe": 1, "worst": "HIGH", "unfixed": 0}
-    assert packages == [
-        {
-            "package": "attrs",
-            "installed": ["17.3.0"],
-            **one_high,
-            "fix": {"action": "add-requirement", "version": "22.2.0"},
-        },
-        {
-            "package": "jinja2",
-            "installed": ["2.10"],
-            **one_high,
-            "fix": {"action": "upgrade", "version": "2.10.1"},
-        },
-        {
-            "package": "multidict",
-            "installed": ["6.7.0"],
-            **one_high,
-            "fix": {"action": "raise-floor", "version": "7.2.1"},
-        },
+    assert slack_fixes(findings) == [
+        ("multidict", "7.2.1", "raise its floor in pyproject.toml to 7.2.1"),
+        ("attrs", "22.2.0", "add attrs>=22.2.0 to [project].dependencies"),
+        ("jinja2", "2.10.1", ""),
     ]
+
+
+def slack_fixes(findings: list[Finding]) -> list[tuple[str, str | None, str]]:
+    """The package, the fix and the advice of each entry of the findings report."""
+    entries = slack_findings(findings, [], [])["findings"]
+    return [(entry["package"], entry["fix"], entry["advice"]) for entry in entries]
+
+
+def test_the_slack_report_raises_a_floor_to_the_highest_fix_of_the_package() -> None:
+    findings = [
+        floor_finding(fixed="6.9.4"),
+        floor_finding(fixed="6.10.11"),
+        floor_finding(fixed="none available"),
+    ]
+
+    advice = "raise its floor in pyproject.toml to 6.10.11"
+    assert slack_fixes(findings) == [
+        ("multidict", "6.9.4", advice),
+        ("multidict", "6.10.11", advice),
+        # The floor does not fix this one, so it does not say so.
+        ("multidict", None, ""),
+    ]
+
+
+def test_the_slack_report_raises_no_floor_for_an_advisory_below_high() -> None:
+    finding = floor_finding()
+    finding.severity = "MEDIUM"
+
+    assert slack_fixes([finding]) == [("multidict", "7.2.1", "")]
+
+
+def test_the_slack_report_names_the_fix_of_the_installed_release_line() -> None:
+    finding = floor_finding("trivy:dev-ceiling", installed="1.10.12", fixed="2.4.0, 1.10.13")
+
+    assert slack_fixes([finding]) == [("multidict", "1.10.13", "")]
 
 
 def test_a_report_without_floor_findings_lists_no_floors() -> None:
@@ -583,44 +597,44 @@ def test_a_report_without_floor_findings_lists_no_floors() -> None:
     assert "Floors to raise" not in render([finding, unfixable], [], "", blocking=True)
 
 
-def test_the_summary_names_the_highest_fixed_version_by_number() -> None:
+def test_the_slack_report_of_a_finding_has_what_the_action_reads() -> None:
+    aliases = ("GHSA-aaaa-bbbb-cccc", "CVE-2026-1")
     findings = [
-        Finding("CVE-1", "aiohttp", "3.9.0", "HIGH", "3.9.4", "t", "", "trivy"),
-        Finding("CVE-2", "aiohttp", "3.9.0", "HIGH", "3.10.11", "t", "", "trivy"),
-    ]
-
-    (package,) = summary(findings)["packages"]
-    assert package["fix"] == {"action": "upgrade", "version": "3.10.11"}
-
-
-def test_the_summary_lists_each_installed_version_and_counts_the_advisories_with_no_fix() -> None:
-    findings = [
-        Finding("CVE-1", "aiohttp", "3.10.0", "MEDIUM", "3.10.2", "t", "", "trivy:runtime-ceiling"),
+        Finding("CVE-2", "aiohttp", "3.9.0", "LOW", "none available", "t", "", "trivy"),
         Finding(
-            "CVE-2", "aiohttp", "3.9.0", "LOW", "none available", "t", "", "trivy:runtime-floor"
-        ),
-        Finding(
-            "CVE-3", "aiohttp", "3.9.0", "UNKNOWN", "3.9.4", "t", "", "pip-audit:runtime-floor"
+            "PYSEC-1 (CVE-2026-1, GHSA-aaaa-bbbb-cccc)",
+            "aiohttp",
+            "3.9.0",
+            "UNKNOWN",
+            "3.9.4",
+            "t",
+            "",
+            "pip-audit:runtime-floor",
+            aliases=("PYSEC-1", *aliases),
         ),
     ]
 
-    (package,) = summary(findings)["packages"]
-    assert package == {
-        "package": "aiohttp",
-        "installed": ["3.9.0", "3.10.0"],
-        "advisories": 3,
-        "severe": 0,
-        "worst": "MEDIUM",
-        "unfixed": 1,
-        "fix": {"action": "upgrade", "version": "3.10.2"},
-    }
-    assert summary(findings)["findings"][1] == {
-        "id": "CVE-2",
-        "package": "aiohttp",
-        "installed": "3.9.0",
-        "severity": "LOW",
-        "fixed": None,
-        "blocking": False,
+    assert slack_findings(findings, [], []) == {
+        "scanned": "the newest and the lowest versions that pyproject.toml allows",
+        "incomplete": [],
+        "findings": [
+            {
+                "severity": "LOW",
+                "ids": ["CVE-2"],
+                "package": "aiohttp",
+                "installed": ["3.9.0"],
+                "fix": None,
+                "advice": "",
+            },
+            {
+                "severity": "UNKNOWN",
+                "ids": ["PYSEC-1", "CVE-2026-1", "GHSA-aaaa-bbbb-cccc"],
+                "package": "aiohttp",
+                "installed": ["3.9.0"],
+                "fix": "3.9.4",
+                "advice": "",
+            },
+        ],
     }
 
 
@@ -788,7 +802,7 @@ def test_incomplete_pip_audit_never_fails_the_gate(tmp_path: Path, content: str)
         ([], ["trivy: boom"]),
     ],
 )
-def test_the_summary_names_the_trees_pip_audit_did_not_check(
+def test_the_slack_report_names_the_trees_pip_audit_did_not_check(
     findings: list[Finding], errors: list[str]
 ) -> None:
     gaps = [
@@ -796,37 +810,59 @@ def test_the_summary_names_the_trees_pip_audit_did_not_check(
         ("pip-audit:dev-ceiling", "pip-audit:dev-ceiling: skipped a: b"),
         ("pip-audit:dev-ceiling", "pip-audit:dev-ceiling: skipped c: d"),
     ]
-    out = summary(findings, errors, pip_audit_gaps=gaps)
-    assert out["pip_audit_incomplete"] == ["dev-ceiling", "runtime-floor"]
-    assert out["errors"] == errors
+    assert slack_findings(findings, errors, gaps)["incomplete"] == [
+        *errors,
+        (
+            "pip-audit did not fully check dev-ceiling, runtime-floor, so an advisory only "
+            "pip-audit reports could be missing"
+        ),
+    ]
 
 
-def test_the_summary_names_no_tree_when_pip_audit_checked_everything() -> None:
-    assert summary([])["pip_audit_incomplete"] == []
-
-
-def test_the_json_summary_from_cli_names_a_missing_pip_audit_report(tmp_path: Path) -> None:
+def test_the_slack_reports_of_a_clean_audit_have_no_entry(tmp_path: Path) -> None:
     trivy = tmp_path / "trivy.json"
     trivy.write_text(json.dumps(clean_report()))
-    result = run(str(trivy), "--pip-audit", f"runtime-floor={tmp_path / 'absent.json'}", "--json")
-    assert result.returncode == 0
-    assert json.loads(result.stdout) == {
+
+    findings, waivers = slack_reports(tmp_path, str(trivy))
+
+    assert findings == {
+        "scanned": "the newest and the lowest versions that pyproject.toml allows",
+        "incomplete": [],
         "findings": [],
-        "packages": [],
-        "errors": [],
-        "pip_audit_incomplete": ["runtime-floor"],
-        "accepted": [],
-        "exception_problems": [],
     }
+    assert waivers == {"entries": [], "problems": []}
 
 
-def test_the_json_summary_of_an_unreadable_report_names_it_and_exits_0(tmp_path: Path) -> None:
+def test_the_slack_reports_name_a_missing_pip_audit_report(tmp_path: Path) -> None:
+    trivy = tmp_path / "trivy.json"
+    trivy.write_text(json.dumps(clean_report()))
+    absent = f"runtime-floor={tmp_path / 'absent.json'}"
+
+    findings, _ = slack_reports(tmp_path, str(trivy), "--pip-audit", absent)
+
+    (gap,) = findings["incomplete"]
+    assert gap.startswith("pip-audit did not fully check runtime-floor,")
+
+
+def test_the_slack_reports_name_an_unreadable_report(tmp_path: Path) -> None:
     bad = tmp_path / "trivy.json"
     bad.write_text("{not json")
-    result = run(f"runtime-floor={bad}", "--json")
-    assert result.returncode == 0
-    (error,) = json.loads(result.stdout)["errors"]
+
+    findings, _ = slack_reports(tmp_path, f"runtime-floor={bad}")
+
+    (error,) = findings["incomplete"]
     assert error.startswith(f"trivy:runtime-floor: {bad} is not valid JSON")
+
+
+def test_slack_reports_that_cannot_be_written_fail_the_script(tmp_path: Path) -> None:
+    # The step fails, so the message says that there is no result.
+    trivy = tmp_path / "trivy.json"
+    trivy.write_text(json.dumps(clean_report()))
+
+    result = run(str(trivy), "--slack-reports", str(tmp_path / "absent"))
+
+    assert result.returncode != 0
+    assert "No such file or directory" in result.stderr
 
 
 # --- an empty scan is not a clean scan --------------------------------------
@@ -892,18 +928,18 @@ def test_unfixable_critical_is_not_reported_as_none_at_high_or_critical() -> Non
     assert "CRITICAL" in out
 
 
-def test_an_unfixable_critical_is_severe_in_the_summary_with_no_fix() -> None:
+def test_an_unfixable_critical_is_in_the_slack_report_with_no_fix() -> None:
     findings = [
         Finding(
             "CVE-1", "aiohttp", "1.0", "CRITICAL", "none available", "unpatched RCE", "", "trivy"
         )
     ]
-    out = summary(findings)
-    assert out["findings"][0]["blocking"] is False
-    (package,) = out["packages"]
-    assert package["severe"] == 1
-    assert package["worst"] == "CRITICAL"
-    assert package["fix"] == {"action": "none", "version": None}
+
+    (entry,) = slack_findings(findings, [], [])["findings"]
+
+    assert entry["severity"] == "CRITICAL"
+    # null says that there is no fix yet; without the key, a fix would not apply.
+    assert entry["fix"] is None
 
 
 def test_mixed_fixable_and_unfixable_reports_both_counts() -> None:
@@ -989,20 +1025,21 @@ def test_an_accepted_finding_does_not_block_and_is_listed(tmp_path: Path) -> Non
     assert "trivy:runtime-floor" in accepted
     assert "| :red_circle: HIGH | `dnspython`" not in report.stdout
 
-    out = json.loads(run(*specs, "--json", exceptions=entries()).stdout)
-    assert out["findings"] == []
-    assert out["accepted"] == [
-        {
-            "id": "CVE-2026-114605",
-            "package": "dnspython",
-            "installed": "2.8.0",
-            "python": FLOOR_PYTHON,
-            "severity": "HIGH",
-            "ticket": "PER-18024",
-            "expires": "2999-12-31",
-            "reason": "The fixed release does not install on this Python.",
-        }
-    ]
+    findings, waivers = slack_reports(tmp_path, *specs, exceptions=entries())
+    assert findings["findings"] == []
+    reason = "The fixed release does not install on this Python."
+    assert waivers == {
+        "entries": [
+            {
+                "id": "CVE-2026-114605",
+                "package": "dnspython",
+                "version": "2.8.0",
+                "until": "2999-12-31",
+                "reason": f"PER-18024, HIGH, Python {FLOOR_PYTHON}: {reason}",
+            }
+        ],
+        "problems": [],
+    }
 
     annotations = run(*specs, "--annotations", exceptions=entries())
     name, properties, _ = read_command(annotations.stdout.splitlines()[0])
@@ -1117,13 +1154,13 @@ def test_an_expired_entry_accepts_nothing_and_fails_the_gate(tmp_path: Path) -> 
     assert "::error title=Audit exception list::" in annotations.stdout
     assert "::warning" not in annotations.stdout
 
-    out = json.loads(run(*specs, "--json", exceptions=expired).stdout)
-    assert [(f["package"], f["installed"], f["blocking"]) for f in out["findings"]] == [
-        ("dnspython", "2.8.0", True)
+    findings, waivers = slack_reports(tmp_path, *specs, exceptions=expired)
+    assert [(f["package"], f["installed"], f["severity"]) for f in findings["findings"]] == [
+        ("dnspython", ["2.8.0"], "HIGH")
     ]
-    (problem,) = out["exception_problems"]
-    assert problem.startswith("The exception for CVE-2026-114605")
-    assert out["accepted"] == []
+    (problem,) = waivers["problems"]
+    assert problem["text"].startswith("The exception for CVE-2026-114605")
+    assert waivers["entries"] == []
 
 
 def test_an_expired_entry_beside_a_medium_advisory_does_not_read_as_harmless(
@@ -1139,11 +1176,8 @@ def test_an_expired_entry_beside_a_medium_advisory_does_not_read_as_harmless(
     assert "none at HIGH or CRITICAL" not in report.stdout
     assert "1 fixable HIGH/CRITICAL advisory** -- blocking this build" in report.stdout
 
-    out = json.loads(run(*specs, "--json", exceptions=expired).stdout)
-    assert [(f["severity"], f["blocking"]) for f in out["findings"]] == [
-        ("HIGH", True),
-        ("MEDIUM", False),
-    ]
+    findings, _ = slack_reports(tmp_path, *specs, exceptions=expired)
+    assert [f["severity"] for f in findings["findings"]] == ["HIGH", "MEDIUM"]
 
 
 def test_a_stale_entry_beside_a_medium_advisory_does_not_read_as_harmless(
@@ -1278,6 +1312,12 @@ def test_an_unusable_exception_list_exits_2_and_accepts_nothing(
     assert expected in report.stdout
     assert "| :red_circle: HIGH | `dnspython`" in report.stdout
 
+    findings, waivers = slack_reports(tmp_path, *specs, exceptions=content)
+    assert [finding["package"] for finding in findings["findings"]] == ["dnspython"]
+    assert waivers["entries"] == []
+    (problem,) = waivers["problems"]
+    assert expected in problem["text"]
+
 
 def test_a_missing_exception_list_exits_2(tmp_path: Path) -> None:
     specs = tree_reports(tmp_path, every_tree())
@@ -1368,79 +1408,3 @@ def test_every_audit_command_reads_every_tree() -> None:
         assert len(trivy) == len(expected), where
         if pip_audit:
             assert set(pip_audit) == expected, where
-
-
-# --- the summary the weekly Slack message reads ------------------------------
-
-# security-slack.test.ts builds its alert and notice from these files, so each must be what
-# --json writes for its case here. When --json changes, write the new output to the file.
-SECURITY_SLACK_TESTDATA = Path(__file__).parent / "testdata" / "security-slack"
-JINJA2_MEDIUM = vuln(
-    VulnerabilityID="CVE-2026-71003",
-    PkgName="jinja2",
-    InstalledVersion="3.1.4",
-    FixedVersion="3.1.6",
-    Severity="MEDIUM",
-)
-SECURITY_SLACK_CASES: dict[str, tuple[dict[str, list[dict[str, Any]]], list[Any], list[str]]] = {
-    # A fixable HIGH in the lowest versions the ranges allow, a CRITICAL with no fix, a
-    # MEDIUM in the dev tree, and a tree pip-audit did not check.
-    "alert": (
-        {
-            "runtime-floor": [
-                vuln(
-                    VulnerabilityID="CVE-2026-71001",
-                    PkgName="multidict",
-                    InstalledVersion="6.7.0",
-                    FixedVersion="7.2.1",
-                ),
-                vuln(
-                    VulnerabilityID="CVE-2026-71002",
-                    PkgName="aiohttp",
-                    InstalledVersion="3.14.5",
-                    FixedVersion="",
-                    Severity="CRITICAL",
-                ),
-            ],
-            "dev-ceiling": [JINJA2_MEDIUM],
-        },
-        [],
-        ["runtime-floor"],
-    ),
-    # Nothing at HIGH or CRITICAL but the one the exception list accepts.
-    "notice": (
-        {
-            "runtime-floor": [dns_vuln()],
-            "dev-ceiling": [
-                JINJA2_MEDIUM,
-                vuln(
-                    VulnerabilityID="CVE-2026-71004",
-                    PkgName="pygments",
-                    InstalledVersion="2.18.0",
-                    FixedVersion="2.19.1",
-                    Severity="LOW",
-                ),
-            ],
-        },
-        [DNS_ENTRY],
-        [],
-    ),
-}
-
-
-@pytest.mark.parametrize("case", sorted(SECURITY_SLACK_CASES))
-def test_the_security_slack_testdata_is_what_json_writes(tmp_path: Path, case: str) -> None:
-    trees, exceptions, no_pip_audit = SECURITY_SLACK_CASES[case]
-    reports = {
-        tree: trivy_report(*trees[tree]) if tree in trees else clean_report()
-        for tree in TREE_PYTHONS
-    }
-    pip_audit = [f"--pip-audit={tree}={tmp_path / 'absent.json'}" for tree in no_pip_audit]
-
-    result = run(
-        *tree_reports(tmp_path, reports), *pip_audit, "--json", exceptions=json.dumps(exceptions)
-    )
-
-    assert result.returncode == 0, result.stderr
-    written = SECURITY_SLACK_TESTDATA / case / "audit-summary.json"
-    assert json.loads(result.stdout) == json.loads(written.read_text(encoding="utf-8"))

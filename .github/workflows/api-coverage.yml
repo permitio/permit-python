@@ -12,9 +12,9 @@ name: API Coverage (live spec)
 #
 # A scheduled run that fails or cannot run posts an alert to Slack, with each part of
 # the run marked as it went and a link; a manual run posts its result whatever it is.
-# .github/scripts/api-coverage-slack.ts words the message from the result
-# api_coverage.py writes as JSON and the outcome of each step; the operations
-# themselves are in the job summary.
+# permitio/actions/slack-notify words the message from the result api_coverage.py
+# writes as JSON and the outcome of each step; the operations themselves are in the
+# job summary.
 #
 # NOT a required status check: it reads a live external spec, which can change
 # without any change to this repository.
@@ -133,7 +133,7 @@ jobs:
 
   # A scheduled run has no PR to report on, so Slack is the only channel that reaches
   # a person. This job runs after the coverage job whatever its result, the run
-  # cancelled included, and .github/scripts/api-coverage-slack.ts decides what to post:
+  # cancelled included, and posts:
   # - nothing for a scheduled run in which every step ran and the report passed;
   # - a pass for a manual run that passed, so the Slack path can be tried on demand;
   # - an alert for anything else, with the offline tests, the spec download (and the
@@ -141,7 +141,7 @@ jobs:
   # A post Slack refuses fails this job, and so does a missing PERMITIO_RND_SLACK_WEBHOOK_URL on
   # permitio/permit-python; a fork without it posts nothing and logs a notice. Each
   # step's `if:` starts with always(), so that a step runs after a cancel or a failed
-  # step before it; when the post fails, the last step says the run failed.
+  # step before it; when the action does not start, the last step posts that.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
@@ -149,113 +149,90 @@ jobs:
     timeout-minutes: 5
     needs: [coverage]
     if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    permissions: {}
     steps:
-      - name: Checkout
-        if: ${{ always() }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Node runs the script as it is; it needs no package (.github/scripts/slack.ts).
-      - name: Set up Node
-        if: ${{ always() }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-
+      # The WHY_ variables say why a step did not pass, from its outcome (empty when the job
+      # stopped before it) and, for the download, the HTTP status it got.
       - name: Post the result to Slack
         id: post
         if: ${{ always() }}
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d # v1.0.0
         env:
-          COVERAGE_RESULT: ${{ needs.coverage.result }}
-          COVERAGE_REPORT: ${{ needs.coverage.outputs.report }}
-          TESTS_OUTCOME: ${{ needs.coverage.outputs.tests }}
-          FETCH_OUTCOME: ${{ needs.coverage.outputs.fetch }}
-          FETCH_STATUS: ${{ needs.coverage.outputs.fetch_status }}
-          UPLOAD_OUTCOME: ${{ needs.coverage.outputs.upload }}
-          PERMITIO_RND_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-        run: node .github/scripts/api-coverage-slack.ts
+          WHY_TESTS: >-
+            ${{ contains(fromJSON('["", "cancelled", "skipped"]'), needs.coverage.outputs.tests)
+            && 'The job stopped before or in this step.' || 'The request record is incomplete.' }}
+          WHY_FETCH: >-
+            ${{ contains(fromJSON('["", "cancelled", "skipped"]'), needs.coverage.outputs.fetch)
+            && 'The job stopped before or in this step.'
+            || contains(fromJSON('["", "000"]'), needs.coverage.outputs.fetch_status)
+            && 'There was no answer from the server.'
+            || startsWith(needs.coverage.outputs.fetch_status, '2')
+            && format('It was fetched (HTTP {0}), but its operations could not be read.', needs.coverage.outputs.fetch_status)
+            || format('The server answered HTTP {0}.', needs.coverage.outputs.fetch_status) }}
+          WHY_UPLOAD: >-
+            ${{ contains(fromJSON('["", "cancelled", "skipped"]'), needs.coverage.outputs.upload)
+            && 'The job stopped before or in this step. The run''s log says why.' || 'The run''s log says why.' }}
+          UPLOADED: ${{ needs.coverage.outputs.fetch == 'success' && ', with the live snapshot under live/' || '' }}
+        with:
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          config: |
+            {
+              "title": "API coverage against the live spec",
+              "post": "manual",
+              "parts": [
+                {
+                  "type": "job",
+                  "title": "Offline tests",
+                  "result": "{needs.coverage.outputs.tests}",
+                  "passed": "Passed, and their requests were recorded.",
+                  "when-failed": "{env.WHY_TESTS} The run's log says why."
+                },
+                {
+                  "type": "job",
+                  "title": "Live control-plane spec",
+                  "result": "{needs.coverage.outputs.fetch}",
+                  "passed": "Fetched.",
+                  "when-failed": "{env.WHY_FETCH} The run's log says why."
+                },
+                {
+                  "type": "check",
+                  "title": "Coverage report",
+                  "report": "{needs.coverage.outputs.report}",
+                  "counts": [
+                    {"key": "missing", "one": "GA operation neither covered nor allowlisted", "many": "GA operations neither covered nor allowlisted"},
+                    {"key": "changed", "one": "allowlisted operation whose stage changed", "many": "allowlisted operations whose stage changed"},
+                    {"key": "stale", "one": "stale allowlist entry", "many": "stale allowlist entries"},
+                    {"key": "sdk_only", "one": "unexplained SDK-only request", "many": "unexplained SDK-only requests"}
+                  ],
+                  "passed": "Every GA operation in the live control-plane spec is covered or allowlisted",
+                  "when-found": "The job summary lists them."
+                },
+                {
+                  "type": "job",
+                  "title": "Report artifact",
+                  "result": "{needs.coverage.outputs.upload}",
+                  "passed": "Uploaded as `api-coverage-live`{env.UPLOADED}.",
+                  "when-failed": "`api-coverage-live` was not uploaded. {env.WHY_UPLOAD}"
+                }
+              ]
+            }
 
-      # The post above did not succeed: the checkout or Node failed, the script could not
-      # build or post the message, or the run was cancelled. This posts that the run failed, with
-      # its link, from this step alone. Its bash is the same as the last step of
-      # security.yml's notify job; see there.
-      - name: Post that the run failed
-        if: ${{ always() && steps.post.outcome != 'success' }}
+      # The action did not start, so this posts that, from this step alone. Its bash is the
+      # same as the last step of security.yml's notify job; see there.
+      - name: Post that the message was not posted
+        if: ${{ always() && steps.post.outputs.outcome == '' }}
         shell: bash
         env:
           WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-          SECRET_NAME: PERMITIO_RND_SLACK_WEBHOOK_URL
-          TITLE: ":rotating_light: API coverage alert: the API Coverage workflow failed"
-          DETAIL: >-
-            The API Coverage run of ${{ github.repository }} (${{ github.ref_name }})
-            could not post its result.
-          RESULT_OF: The coverage job
-          RESULT: ${{ needs.coverage.result }}
+          TEXT: >-
+            :rotating_light: API coverage alert: the API Coverage run of
+            ${{ github.repository }} could not post its result. The coverage job ended with
+            ${{ needs.coverage.result }}.
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          set -euo pipefail
-          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-          webhook=""
-          read -r webhook <<<"${WEBHOOK}" || true
-          not_set="${SECRET_NAME} is not set, so Slack was not told that this run failed."
-          if [[ -z ${webhook} ]]; then
-            if [[ ${GITHUB_REPOSITORY} == "permitio/permit-python" && ${GITHUB_EVENT_NAME} != pull_request* ]]; then
-              echo "::error title=Slack not configured::${not_set}"
-              exit 1
-            fi
-            echo "::notice title=Slack not configured::${not_set}"
-            exit 0
-          fi
-          if [[ ! ${webhook} =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]]; then
-            echo "::error title=Slack post failed::${SECRET_NAME} is not an https://hooks.slack.com/services/ URL."
-            exit 1
-          fi
-          payload="${RUNNER_TEMP}/slack-run-failed.json"
-          detail=${DETAIL}
-          # RESULT_OF names a job whose result, RESULT, the message gives in words.
-          if [[ -n ${RESULT_OF:-} ]]; then
-            case ${RESULT:-} in
-              success) ended="passed" ;;
-              failure) ended="failed" ;;
-              cancelled) ended="was cancelled" ;;
-              skipped) ended="did not run" ;;
-              *) ended="has no result" ;;
-            esac
-            detail="${detail} ${RESULT_OF} ${ended}."
-          fi
-          # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
-          # kept on one line, and can neither ping, link nor format itself. It is cut after
-          # escaping, to 1400 characters, so it fits in Slack's 3000 even when each
-          # character is an emoji, which counts as two.
-          jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
-            def inert:
-              gsub("[\t\n\r\u000b\u000c\u0085\u2028\u2029]+"; " ")
-              | gsub("[[:cntrl:]]|\\p{Cf}"; "")
-              | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
-              | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
-              | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
-              | gsub("_"; [65343] | implode) | gsub("~"; [65374] | implode);
-            def fit:
-              if length > 1400 then (.[:1399] | sub("&[a-z]*$"; "")) + ([8230] | implode)
-              else . end;
-            {
-              text: $title,
-              blocks: [
-                {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
-                {type: "section", text: {type: "mrkdwn", text: ($detail | inert | fit)}},
-                {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
-              ],
-              unfurl_links: false,
-              unfurl_media: false
-            }' >"${payload}"
-          # The webhook reaches curl in a config it reads from a pipe, not on its command
-          # line, which every process on the runner can read. The check above leaves it no
-          # quote or backslash, which the config would read as its own syntax.
-          if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
-            --header 'Content-Type: application/json' --data-binary "@${payload}" \
-            --config <(printf 'url = "%s"\n' "${webhook}") >/dev/null; then
-            echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
-            exit 1
-          fi
-          echo "Posted that the run failed to Slack."
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
+              --header 'Content-Type: application/json' --data-binary @- \
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null

@@ -17,11 +17,11 @@ hangs gets its stack printed before any job that runs the SDK's tests times out.
 dependabot.yml but the GitHub Actions ones may name a directory under .github/. A push to a PR
 cancels its older runs, and only the CI job, the cleanup steps, and the Slack notify jobs and
 each of their steps call always(). The last tests read every workflow: each Slack post must be
-a Slack script that fails its job when Slack rejects it, and no other step may read a Slack
-webhook; each Slack notify job must end with the step that posts that the run failed (which
-they run with a stand-in for curl). No workflow may run on a privileged pull request or
-comment event. The workflows, the local actions
-and dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Organization
+permitio/actions/slack-notify, fail its job when Slack rejects it and name every job it needs,
+and no other step may read a Slack webhook; each Slack notify job must end with the step that
+posts that the message was not posted (which they run with a stand-in for curl). No workflow
+may run on a privileged pull request or comment event. The workflows, the local actions and
+dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Organization
 secrets".
 
 Run with:
@@ -1248,166 +1248,260 @@ def test_every_multi_line_value_ends_at_a_delimiter_from_a_variable() -> None:
 
 # --- Slack posts in every workflow --------------------------------------------
 
-SLACK_ACTION = "slackapi/slack-github-action@"
-# The Slack scripts (.github/scripts/slack.ts) exit 1 when Slack refuses a post.
-SLACK_SCRIPT = re.compile(r"\bnode \.github/scripts/[\w-]+-slack\.ts\b")
-# A read of a secret that holds a Slack webhook.
+# The shared action that words and posts every Slack message (CONTRIBUTING.md, "Slack
+# messages"). It exits 1 when Slack refuses a post.
+SLACK_NOTIFY = re.compile(r"permitio/actions/slack-notify@[0-9a-f]{40}")
+# The last step of a notify job, which posts when the action did not start.
+NOT_POSTED = "Post that the message was not posted"
+# A read of a secret that holds a Slack webhook, and the whole value of an input that is one.
 WEBHOOK_SECRET = re.compile(r"\bsecrets\s*\.\s*\w*WEBHOOK", re.IGNORECASE)
+WEBHOOK_INPUT = re.compile(r"\$\{\{ secrets\.\w+_WEBHOOK_URL \}\}")
+# What a post's config takes from the job: a placeholder of the action, as in
+# {needs.audit.outputs.findings}.
+PLACEHOLDER = re.compile(r"\{(needs|steps)\.([\w-]+)\.")
+ENV_PLACEHOLDER = re.compile(r"\{env\.(\w+)\}")
+JOB_OUTPUT = re.compile(r"\bneeds\.([\w-]+)\.outputs\.([\w-]+)")
 
 
-def test_every_slack_post_is_a_script_that_fails_its_job_when_slack_rejects_it() -> None:
-    # TypeScript words and posts every Slack message, through slack.ts, which checks the
-    # webhook and exits 1 when Slack refuses a post (CONTRIBUTING.md, "Scripts and
-    # languages"). continue-on-error would turn that failure back into a pass. A step that
-    # reads a webhook is a Slack script or a notify job's last step, which the tests below
-    # run, so a post with curl or any other tool fails here.
-    scripts: list[str] = []
-    for path in workflow_files():
-        for job_id, job in read_workflow(path)["jobs"].items():
-            for step in job.get("steps", []):
-                where = f"{path.name}: {job_id}: {step.get('name', step.get('uses'))}"
-                assert not str(step.get("uses", "")).startswith(SLACK_ACTION), (
-                    f"{where} posts with {SLACK_ACTION}; post through a .github/scripts "
-                    "*-slack.ts script instead"
-                )
-                is_script = SLACK_SCRIPT.search(str(step.get("run", ""))) is not None
-                if WEBHOOK_SECRET.search(json.dumps(step)):
-                    assert is_script or step.get("name") == RUN_FAILED, (
-                        f"{where} reads a Slack webhook; post through a .github/scripts "
-                        "*-slack.ts script instead"
-                    )
-                if is_script:
-                    assert "continue-on-error" not in step, where
-                    assert "continue-on-error" not in job, where
-                    scripts.append(where)
+def is_slack_notify(step: dict[str, Any]) -> bool:
+    return SLACK_NOTIFY.fullmatch(str(step.get("uses", ""))) is not None
+
+
+def slack_steps() -> list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]]:
+    """Where each step that posts or reads a webhook is, its workflow, its job and the step.
+
+    Without the last step of the notify jobs, which has its own tests below.
+    """
+    return [
+        (f"{path.name}: {job_id}: {step.get('name', step.get('uses'))}", document, job, step)
+        for path in workflow_files()
+        for document in [read_workflow(path)]
+        for job_id, job in document["jobs"].items()
+        for step in job.get("steps", [])
+        if "slack" in str(step.get("uses", "")).lower() or WEBHOOK_SECRET.search(json.dumps(step))
+        if step.get("name") != NOT_POSTED
+    ]
+
+
+def post_config(step: dict[str, Any]) -> dict[str, Any]:
+    """The JSON config of a post, with a plain word for each `${{ }}` GitHub fills in."""
+    config: dict[str, Any] = json.loads(re.sub(r"\$\{\{.*?\}\}", "filled", step["with"]["config"]))
+    return config
+
+
+def named_in(config: object, keys: tuple[str, ...]) -> set[str]:
+    """The jobs or steps that `config` names under one of `keys`, at any depth."""
+    found: set[str] = set()
+    if isinstance(config, dict):
+        for key, value in config.items():
+            if key in keys and isinstance(value, (str, list)):
+                found |= {value} if isinstance(value, str) else set(value)
+            else:
+                found |= named_in(value, keys)
+    elif isinstance(config, list):
+        for item in config:
+            found |= named_in(item, keys)
+    return found
+
+
+def test_every_slack_post_is_the_shared_action_and_fails_its_job_when_slack_rejects_it() -> None:
+    # continue-on-error would turn a post that Slack refused into a pass, and
+    # `if-no-webhook` or `dry-run` one that was never sent. A step that reads a webhook is
+    # the action or a notify job's last step, which the tests below run, so a post with
+    # curl or any other tool fails here.
+    posts: list[str] = []
+    for where, _, job, step in slack_steps():
+        assert is_slack_notify(step), f"{where}: post through permitio/actions/slack-notify"
+        assert WEBHOOK_INPUT.fullmatch(step["with"]["webhook-url"]), where
+        assert not {"if-no-webhook", "dry-run"} & step["with"].keys(), where
+        assert "continue-on-error" not in step, where
+        assert "continue-on-error" not in job, where
+        # Only the input holds the webhook: a config or a variable could reach the message.
+        assert len(WEBHOOK_SECRET.findall(json.dumps(step))) == 1, where
+        posts.append(where)
     # security.yml posts its weekly message and where verified secrets are,
     # python-sdk-publish.yml announces each release, schema-drift.yml, api-coverage.yml
     # and scratch-env-sweep.yml post their results.
-    assert len(scripts) >= 6, f"expected at least 6 Slack scripts in the workflows: {scripts}"
+    assert len(posts) >= 6, f"expected at least 6 Slack posts in the workflows: {posts}"
 
 
-# --- the post that a run failed, when its Slack script did not post ------------------
+def test_every_slack_message_names_each_job_it_needs_and_no_step_that_is_not_there() -> None:
+    # The action reads a job's result from `needs` and a step's outcome from `steps`. A job
+    # the config does not name could fail without a word in the message.
+    for where, _, job, step in slack_steps():
+        config, inputs = post_config(step), step["with"]
+        read = PLACEHOLDER.findall(inputs["config"])
+        jobs = named_in(config, ("job", "publish-job")) | {x for kind, x in read if kind == "needs"}
+        steps = named_in(config, ("step",)) | {x for kind, x in read if kind == "steps"}
+        assert jobs == set(job.get("needs", [])), where
+        assert steps <= {s.get("id") for s in job["steps"]}, where
+        assert inputs.get("needs") == ("${{ toJSON(needs) }}" if jobs else None), where
+        assert inputs.get("steps") == ("${{ toJSON(steps) }}" if steps else None), where
 
-# Every `notify` job whose post is a Slack script must have this step last; these
-# workflows' copies of it are run below.
-RUN_FAILED_WORKFLOWS = [
+
+def test_every_variable_and_job_output_a_slack_message_reads_is_set() -> None:
+    # One that nothing sets reads as empty, and the message then has no result.
+    for where, document, job, step in slack_steps():
+        # GitHub sets RUNNER_TEMP for every step.
+        variables = {"RUNNER_TEMP", *document.get("env", {}), *job.get("env", {})}
+        variables |= step.get("env", {}).keys()
+        assert set(ENV_PLACEHOLDER.findall(step["with"]["config"])) <= variables, where
+        for needed, output in JOB_OUTPUT.findall(json.dumps(step)):
+            assert output in document["jobs"][needed]["outputs"], f"{where}: {needed}.{output}"
+
+
+# --- the post that a message was not posted --------------------------------------------
+
+# Every `notify` job must have this step last; these workflows' copies of it are run below.
+NOTIFY_WORKFLOWS = [
     "security.yml",
     "python-sdk-publish.yml",
     "schema-drift.yml",
     "api-coverage.yml",
     "scratch-env-sweep.yml",
 ]
-RUN_FAILED = "Post that the run failed"
 SLACK_HOOK = "https://hooks.slack.com/services/T000/B000/planted"
-UPSTREAM = "permitio/permit-python"
-# Records its arguments, the file --data-binary names and the text of the --config it
-# reads in CURL_LOG, prints FAKE_STDERR to stderr and exits FAKE_EXIT: the network, which
-# these tests do not reach.
+RUN_URL = "https://github.com/permitio/permit-python/actions/runs/42"
+# Records its arguments, the message on its stdin and the text of the --config it reads in
+# CURL_LOG, and exits FAKE_EXIT: the network, which these tests do not reach.
 FAKE_CURL = """\
 import json
 import os
 import sys
 
 args = sys.argv[1:]
-data = args[args.index("--data-binary") + 1]
-with open(data.removeprefix("@"), encoding="utf-8") as payload:
-    body = json.load(payload)
-config = None
-if "--config" in args:
-    with open(args[args.index("--config") + 1], encoding="utf-8") as file:
-        config = file.read()
+assert args[args.index("--data-binary") + 1] == "@-", args
+with open(args[args.index("--config") + 1], encoding="utf-8") as file:
+    config = file.read()
 with open(os.environ["CURL_LOG"], "a", encoding="utf-8") as log:
-    log.write(json.dumps({"args": args, "payload": body, "config": config}) + "\\n")
-sys.stderr.write(os.environ.get("FAKE_STDERR", ""))
+    log.write(json.dumps({"args": args, "payload": json.load(sys.stdin), "config": config}) + "\\n")
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 """
-# The curl config that gives the post its URL.
-HOOK_CONFIG = f'url = "{SLACK_HOOK}"\n'
-
-
-def run_failed_step(workflow_file: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The notify job of `workflow_file` and its step that posts that the run failed."""
-    job: dict[str, Any] = read_workflow(REPO_ROOT / ".github" / "workflows" / workflow_file)[
-        "jobs"
-    ]["notify"]
-    return job, find_step({"jobs": {"notify": job}}, ("notify", RUN_FAILED))
-
-
-class RunFailedPost:
-    """Runs a workflow's step that posts that the run failed, with a stand-in curl."""
-
-    def __init__(self, tmp_path: Path, workflow_file: str) -> None:
-        self.tmp_path = tmp_path
-        _, self.step = run_failed_step(workflow_file)
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        curl = bin_dir / "curl"
-        curl.write_text(f"#!{shutil.which('python3')}\n{FAKE_CURL}", encoding="utf-8")
-        curl.chmod(0o755)
-        self.path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
-        self.log = tmp_path / "curl.jsonl"
-
-    def run(self, **env: str) -> subprocess.CompletedProcess[str]:
-        planted = {
-            "PATH": self.path,
-            "CURL_LOG": str(self.log),
-            "RUNNER_TEMP": str(self.tmp_path),
-            "GITHUB_SERVER_URL": "https://github.com",
-            "GITHUB_REPOSITORY": UPSTREAM,
-            "GITHUB_RUN_ID": "42",
-            "GITHUB_EVENT_NAME": "schedule",
-            "WEBHOOK": SLACK_HOOK,
-            "DETAIL": "The detail.",
-            # No job result to add, so DETAIL is what the section shows.
-            "RESULT_OF": "",
-            **env,
-        }
-        return run_step(self.step, self.tmp_path, planted)
-
-    def calls(self) -> list[dict[str, Any]]:
-        if not self.log.exists():
-            return []
-        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
-
-
-@pytest.fixture(params=RUN_FAILED_WORKFLOWS)
-def run_failed(request: pytest.FixtureRequest, tmp_path: Path) -> RunFailedPost:
-    return RunFailedPost(tmp_path, request.param)
 
 
 def slack_notify_jobs() -> dict[str, dict[str, Any]]:
-    """The `notify` job of each workflow whose post is a Slack script, by workflow file."""
+    """The `notify` job of each workflow that posts with the action, by workflow file."""
     jobs: dict[str, dict[str, Any]] = {}
     for path in workflow_files():
         job = read_workflow(path)["jobs"].get("notify")
-        if job and any(SLACK_SCRIPT.search(str(step.get("run", ""))) for step in job["steps"]):
+        if job and any(is_slack_notify(step) for step in job["steps"]):
             jobs[path.name] = job
     return jobs
 
 
+class NotPostedStep:
+    """Runs a workflow's step that posts that the message was not posted."""
+
+    def __init__(self, tmp_path: Path, workflow_file: str) -> None:
+        self.tmp_path = tmp_path
+        self.step = slack_notify_jobs()[workflow_file]["steps"][-1]
+        self.log = tmp_path / "curl.jsonl"
+
+    def run(self, **env: str) -> subprocess.CompletedProcess[str]:
+        planted = {"WEBHOOK": SLACK_HOOK, "TEXT": "The text.", "RUN": RUN_URL, **env}
+        return run_step(self.step, self.tmp_path, planted)
+
+    def run_with_fake_curl(self, **env: str) -> subprocess.CompletedProcess[str]:
+        bin_dir = self.tmp_path / "bin"
+        bin_dir.mkdir()
+        curl = bin_dir / "curl"
+        curl.write_text(f"#!{shutil.which('python3')}\n{FAKE_CURL}", encoding="utf-8")
+        curl.chmod(0o755)
+        path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+        return self.run(PATH=path, CURL_LOG=str(self.log), **env)
+
+    def calls(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.fixture(params=NOTIFY_WORKFLOWS)
+def not_posted(request: pytest.FixtureRequest, tmp_path: Path) -> NotPostedStep:
+    return NotPostedStep(tmp_path, request.param)
+
+
 def test_every_slack_notify_job_runs_after_anything_and_says_when_it_did_not_post() -> None:
     jobs = slack_notify_jobs()
-    assert set(RUN_FAILED_WORKFLOWS) <= jobs.keys()
-    bash = run_failed_step(RUN_FAILED_WORKFLOWS[0])[1]["run"]
+    assert set(NOTIFY_WORKFLOWS) == jobs.keys()
+    bash = jobs[NOTIFY_WORKFLOWS[0]]["steps"][-1]["run"]
     for name, job in jobs.items():
         # After the jobs it needs failed or were cancelled, the run cancelled included.
         assert ALWAYS.search(str(job.get("if", ""))), name
         assert "continue-on-error" not in job, name
         (post,) = [step for step in job["steps"] if step.get("id") == "post"]
-        assert SLACK_SCRIPT.search(post["run"]), name
-        # Last, whenever the script's post did not succeed: it failed, was cancelled, or
-        # failed because a step before it did. The same bash everywhere.
+        assert is_slack_notify(post), name
+        # Last, when the action gave no outcome because it did not start. The same bash
+        # everywhere.
         step = job["steps"][-1]
-        assert step["name"] == RUN_FAILED, name
-        assert step["if"] == "${{ always() && steps.post.outcome != 'success' }}", name
+        assert step["name"] == NOT_POSTED, name
+        assert step["if"] == "${{ always() && steps.post.outputs.outcome == '' }}", name
         assert "continue-on-error" not in step, name
         assert step["run"] == bash, name
-        # It uses nothing the checkout brings: no repository script, no action.
+        # It uses nothing that has to be downloaded or checked out: no action, no
+        # repository script.
         assert "uses" not in step, name
         assert ".github/" not in step["run"], name
-        # The same webhook as the script's post.
-        secret = step["env"]["SECRET_NAME"]
-        assert step["env"]["WEBHOOK"] == post["env"][secret] == f"${{{{ secrets.{secret} }}}}"
+        # The same webhook as the action's post.
+        assert step["env"]["WEBHOOK"] == post["with"]["webhook-url"], name
+
+
+def test_the_text_that_a_message_was_not_posted_holds_nothing_from_outside() -> None:
+    # Nothing escapes it, so a branch, a tag or a title in it could ping or link.
+    for name, job in slack_notify_jobs().items():
+        step = job["steps"][-1]
+        assert step["env"].keys() == {"WEBHOOK", "TEXT", "RUN"}, name
+        results = {f"needs.{needed}.result" for needed in job["needs"]}
+        read = {expression.strip() for expression in expressions(step["env"]["TEXT"])}
+        assert "github.repository" in read, name
+        assert read <= {"github.repository", *results}, name
+        assert step["env"]["RUN"] == (
+            "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        ), name
+        assert expressions(step["run"]) == [], name
+
+
+def test_the_not_posted_step_sends_its_text_and_the_run_link(not_posted: NotPostedStep) -> None:
+    text = ':x: The "release" workflow could not post.'
+    result = not_posted.run_with_fake_curl(TEXT=text)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    (call,) = not_posted.calls()
+    assert call["payload"] == {"text": f"{text} <{RUN_URL}|View the run>"}
+    assert {"--fail", "--max-time", "--retry"} <= set(call["args"])
+    # Not --output /dev/null: curl 8.5.0 exits 23 when it retries into it.
+    assert not {"--output", "-o"} & set(call["args"])
+    assert call["args"][call["args"].index("--proto") + 1] == "=https"
+
+
+def test_the_not_posted_step_keeps_the_webhook_off_curls_command_line(
+    not_posted: NotPostedStep,
+) -> None:
+    # Every process on the runner can read another's command line.
+    result = not_posted.run_with_fake_curl()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    (call,) = not_posted.calls()
+    assert not any(SLACK_HOOK in arg for arg in call["args"])
+    assert call["config"] == f'url = "{SLACK_HOOK}"\n'
+
+
+def test_the_not_posted_step_fails_when_slack_refuses_it(not_posted: NotPostedStep) -> None:
+    result = not_posted.run_with_fake_curl(FAKE_EXIT="22")
+
+    assert result.returncode == 22
+    assert SLACK_HOOK not in result.stdout + result.stderr
+    assert len(not_posted.calls()) == 1
+
+
+@pytest.mark.parametrize("webhook", ["", "http://127.0.0.1:9/services/T000/B000/planted"])
+def test_the_not_posted_step_fails_without_an_https_webhook(
+    not_posted: NotPostedStep, webhook: str
+) -> None:
+    # The real curl, which refuses both before it connects.
+    result = not_posted.run(WEBHOOK=webhook)
+
+    assert result.returncode != 0
+    assert "curl: " in result.stderr
+    assert "127.0.0.1" not in result.stdout + result.stderr
 
 
 # A step's `if:` that starts with always(), alone or before the step's own gate.
@@ -1421,11 +1515,9 @@ def runs_whatever_came_before(step: dict[str, Any]) -> bool:
 
 def test_every_step_of_a_slack_notify_job_runs_whatever_came_before() -> None:
     # A step with no `if:` runs on success(). Rather than rely on what that means after a
-    # cancel, each step says always(), and the post and the last step run even when the
-    # checkout or Node failed.
-    jobs = slack_notify_jobs()
-    assert set(RUN_FAILED_WORKFLOWS) <= jobs.keys()
-    for name, job in jobs.items():
+    # cancel, each step says always(), and the post and the last step run even when a step
+    # before them failed.
+    for name, job in slack_notify_jobs().items():
         for step in job["steps"]:
             assert runs_whatever_came_before(step), f"{name}: {step['name']}: {step.get('if')}"
 
@@ -1435,7 +1527,7 @@ def test_every_step_of_a_slack_notify_job_runs_whatever_came_before() -> None:
     [
         "${{ always() }}",
         "${{ always() && steps.download.outcome == 'success' }}",
-        "${{ always() && steps.post.outcome != 'success' }}",
+        "${{ always() && steps.post.outputs.outcome == '' }}",
     ],
 )
 def test_runs_whatever_came_before_takes_always_first(condition: str) -> None:
@@ -1455,159 +1547,6 @@ def test_runs_whatever_came_before_takes_always_first(condition: str) -> None:
 )
 def test_runs_whatever_came_before_needs_always_first(step: dict[str, Any]) -> None:
     assert not runs_whatever_came_before(step)
-
-
-def test_the_run_failed_post_sends_the_title_detail_and_run_link(
-    run_failed: RunFailedPost,
-) -> None:
-    detail = "The release workflow for v4.1.0 could not post its result."
-    result = run_failed.run(TITLE=":x: Something failed", DETAIL=detail)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout == "Posted that the run failed to Slack.\n"
-    (call,) = run_failed.calls()
-    assert call["config"] == HOOK_CONFIG
-    assert {"--fail", "--max-time", "--retry"} <= set(call["args"])
-    # Not --output /dev/null: curl 8.5.0 exits 23 when it retries into it.
-    assert "--output" not in call["args"]
-    assert "-o" not in call["args"]
-    assert call["args"][call["args"].index("--proto") + 1] == "=https"
-    assert call["payload"] == {
-        "text": ":x: Something failed",
-        "blocks": [
-            {
-                "type": "header",
-                "text": {"type": "plain_text", "text": ":x: Something failed", "emoji": True},
-            },
-            {"type": "section", "text": {"type": "mrkdwn", "text": detail}},
-            {
-                "type": "context",
-                "elements": [
-                    {
-                        "type": "mrkdwn",
-                        "text": f"<https://github.com/{UPSTREAM}/actions/runs/42|View the run>",
-                    }
-                ],
-            },
-        ],
-        "unfurl_links": False,
-        "unfurl_media": False,
-    }
-
-
-# Untrusted text in DETAIL (a tag, a branch), and what the mrkdwn section gets: on one
-# line, unable to ping, link or format itself, as escapeMrkdwn in slack.ts makes it.
-HOSTILE_DETAILS = [
-    ("<!here> & <https://evil.example|x>", "&lt;!here&gt; &amp; &lt;https://evil.example|x&gt;"),
-    (
-        "@channel @Here @everyone",
-        f"@{chr(0x200B)}channel @{chr(0x200B)}Here @{chr(0x200B)}everyone",
-    ),
-    (
-        "*bold* _it_ ~gone~ `code`",
-        (
-            f"{chr(0x2217)}bold{chr(0x2217)} {chr(0xFF3F)}it{chr(0xFF3F)} "
-            f"{chr(0xFF5E)}gone{chr(0xFF5E)} {chr(0x2019)}code{chr(0x2019)}"
-        ),
-    ),
-    ("v1\n\n*  line two\tend", f"v1 {chr(0x2217)}  line two end"),
-    (f"a{chr(0x202E)}b{chr(0x200B)}c{chr(7)}d", "abcd"),
-    # Unicode's other line breaks: NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR.
-    (f"a{chr(0x85)}b{chr(0x2028)}c{chr(0x2029)}{chr(0x2028)}d", "a b c d"),
-]
-
-
-@pytest.mark.parametrize(("detail", "inert"), HOSTILE_DETAILS)
-def test_the_run_failed_post_keeps_untrusted_text_inert(
-    run_failed: RunFailedPost, detail: str, inert: str
-) -> None:
-    result = run_failed.run(TITLE="t", DETAIL=detail)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    (call,) = run_failed.calls()
-    assert call["payload"]["blocks"][1]["text"] == {"type": "mrkdwn", "text": inert}
-    assert call["payload"]["text"] == "t"
-
-
-def test_the_run_failed_post_trims_the_webhook(run_failed: RunFailedPost) -> None:
-    result = run_failed.run(TITLE="t", WEBHOOK=f"  {SLACK_HOOK}\n")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert [call["config"] for call in run_failed.calls()] == [HOOK_CONFIG]
-
-
-def test_the_run_failed_post_keeps_the_webhook_off_curls_command_line(
-    run_failed: RunFailedPost,
-) -> None:
-    # Every process on the runner can read another's command line.
-    result = run_failed.run(TITLE="t")
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    (call,) = run_failed.calls()
-    assert not any(SLACK_HOOK in arg for arg in call["args"])
-    assert call["config"] == HOOK_CONFIG
-
-
-@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch", "release"])
-def test_the_run_failed_post_fails_without_a_webhook_upstream(
-    run_failed: RunFailedPost, event: str
-) -> None:
-    result = run_failed.run(TITLE="t", WEBHOOK=" ", GITHUB_EVENT_NAME=event)
-
-    assert result.returncode == 1
-    assert result.stdout.startswith("::error title=Slack not configured::")
-    assert run_failed.calls() == []
-
-
-@pytest.mark.parametrize(
-    ("repository", "event"),
-    [("someone/permit-python", "schedule"), (UPSTREAM, "pull_request")],
-    ids=["fork", "pull-request"],
-)
-def test_the_run_failed_post_skips_with_a_notice_without_a_webhook_elsewhere(
-    run_failed: RunFailedPost, repository: str, event: str
-) -> None:
-    result = run_failed.run(
-        TITLE="t", WEBHOOK="", GITHUB_REPOSITORY=repository, GITHUB_EVENT_NAME=event
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.startswith("::notice title=Slack not configured::")
-    assert run_failed.calls() == []
-
-
-@pytest.mark.parametrize(
-    "webhook",
-    [
-        "https://evil.example/services/T000/B000/planted",
-        "http://hooks.slack.com/services/T000/B000/planted",
-        "https://hooks.slack.com:8443/services/T000/B000/planted",
-        "https://user:pass@hooks.slack.com/services/T000/B000/planted",
-        "https://hooks.slack.com.evil.example/services/T000/B000/planted",
-        "https://hooks.slack.com/api/T000",
-        "https://hooks.slack.com/services/T000/B000/x evil.example",
-    ],
-)
-def test_the_run_failed_post_refuses_a_webhook_that_is_not_slacks(
-    run_failed: RunFailedPost, webhook: str
-) -> None:
-    result = run_failed.run(TITLE="t", WEBHOOK=webhook)
-
-    assert result.returncode == 1
-    assert result.stdout.startswith("::error title=Slack post failed::")
-    assert "evil" not in result.stdout + result.stderr
-    assert run_failed.calls() == []
-
-
-def test_the_run_failed_post_fails_when_slack_refuses_it(run_failed: RunFailedPost) -> None:
-    result = run_failed.run(
-        TITLE="t", FAKE_EXIT="22", FAKE_STDERR="curl: (22) The requested URL returned error: 403\n"
-    )
-
-    assert result.returncode == 1
-    assert "::error title=Slack post failed::Slack did not take the message" in result.stdout
-    assert SLACK_HOOK not in result.stdout + result.stderr
-    assert len(run_failed.calls()) == 1
 
 
 # --- privileged workflow triggers ---------------------------------------------

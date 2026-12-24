@@ -39,10 +39,10 @@ Contract (the workflow depends on it):
   allowlist is invalid, a report could not be written, or any other error stopped it.
   A run that did not compare is never reported as clean.
 * The markdown report goes to --summary (default stdout), diagnostics to stderr, and
-  --github-output receives `report=`, the result as one line of JSON, which
-  schema-drift.yml hands to .github/scripts/schema-drift-slack.ts: `result` (pass,
-  fail or did-not-run) and `exit_code`, then the `failing`, `informational`, `stale`
-  and `allowlisted` counts, or the `reason` the check did not run.
+  --github-output receives `report=`, the result as one line of JSON, which the Slack
+  message of schema-drift.yml reads: `result` (pass, fail or did-not-run) and
+  `exit_code`, then the `failing`, `informational`, `stale` and `allowlisted` counts, or
+  the `reason` the check did not run.
 
 Stdlib only: this runs on a bare actions/setup-python. Generating needs `uvx` on PATH.
 """

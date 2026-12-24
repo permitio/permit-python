@@ -1,7 +1,0 @@
-{
-  "message": "api-coverage",
-  "case": "nothing-found",
-  "channel": "rnd",
-  "when": "Every step of a scheduled run works and the report finds every GA operation covered or allowlisted, so nothing is posted.",
-  "payload": null
-}

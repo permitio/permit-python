@@ -4,12 +4,12 @@ These pin what the workflows rely on: which operations count as covered, which
 results fail the report and which are only listed, that the allowlist explains exactly
 what it records and goes stale when it no longer does, and that a report that could not
 run exits 2 and never reads as clean. The `report=` line the report writes to
-GITHUB_OUTPUT is what api-coverage-slack.ts words; the tests check that the report writes
-testdata/api-coverage-slack's examples, which api-coverage-slack.test.ts reads. The last
-tests run the report on the committed snapshots and allowlist, with planted failures,
-and read api-coverage.yml with yq (mikefarah v4): its notify job must hand the report,
-each step's outcome and the spec download's HTTP status to the Slack script, and the
-download step, run with a stand-in curl, must write that status when it fails.
+GITHUB_OUTPUT is what the Slack message reads; the tests check that the report writes the
+examples in testdata/api-coverage-report. The last tests run the report on the committed
+snapshots and allowlist, with planted failures, and read api-coverage.yml with yq
+(mikefarah v4): its notify job must hand the report, each step's outcome and the spec
+download's HTTP status to the message, and the download step, run with a stand-in curl,
+must write that status when it fails.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_api_coverage.py
@@ -33,8 +33,8 @@ SCRIPT = Path(__file__).parent / "api_coverage.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOTS = REPO_ROOT / ".github" / "api-specs"
 ALLOWLIST = Path(__file__).parent / "api_coverage_allowlist.json"
-# The results api-coverage-slack.test.ts words, as the report writes them.
-SLACK_TESTDATA = Path(__file__).parent / "testdata" / "api-coverage-slack"
+# The results the Slack message reads, as the report writes them.
+REPORT_TESTDATA = Path(__file__).parent / "testdata" / "api-coverage-report"
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -539,7 +539,7 @@ def report_line(outcome: Outcome) -> dict[str, Any]:
 
 
 def example(name: str) -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads((SLACK_TESTDATA / f"{name}.json").read_text())
+    loaded: dict[str, Any] = json.loads((REPORT_TESTDATA / f"{name}.json").read_text())
     return loaded
 
 
@@ -952,8 +952,8 @@ def test_github_output_carries_a_pass(tmp_path: Path) -> None:
 def test_a_live_spec_that_was_not_fetched_writes_why_the_report_did_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The api-coverage-slack.ts example of a run whose spec download failed: the fetch
-    # step wrote no live snapshot, so the report has no control-plane spec to read.
+    # The example of a run whose spec download failed: the fetch step wrote no live
+    # snapshot, so the report has no control-plane spec to read.
     # Relative paths keep the reason the same on every machine.
     report(tmp_path)
     monkeypatch.chdir(tmp_path)
@@ -1288,8 +1288,8 @@ def test_bad_arguments_exit_2(tmp_path: Path) -> None:
 
 # --- api-coverage.yml's Slack message -----------------------------------------
 #
-# The notify job runs api-coverage-slack.ts, which words the coverage job's result, its
-# `report` output and each step's outcome (api-coverage-slack.test.ts tests the wording).
+# The notify job runs permitio/actions/slack-notify, which words the coverage job's result,
+# its `report` output and each step's outcome.
 
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "api-coverage.yml"
 
@@ -1338,7 +1338,7 @@ def test_notify_runs_after_any_coverage_job_of_a_scheduled_or_manual_run(
 ) -> None:
     # !cancelled() would skip it when the run is cancelled, and the default success()
     # whenever the coverage job failed: both are weeks with no result, which must not be
-    # silent. Whether a run that passed posts is api-coverage-slack.ts's to decide.
+    # silent. Whether a run that passed posts is the `post` of the message to decide.
     notify = coverage_workflow["jobs"]["notify"]
     assert notify["needs"] == ["coverage"]
     assert " ".join(notify["if"].split()) == (
@@ -1347,24 +1347,34 @@ def test_notify_runs_after_any_coverage_job_of_a_scheduled_or_manual_run(
     )
 
 
-def test_the_post_step_runs_the_slack_script_on_the_coverage_job(
+def test_the_message_reads_each_steps_outcome_and_every_count_of_the_report(
     coverage_workflow: dict[str, Any],
 ) -> None:
     steps = coverage_workflow["jobs"]["notify"]["steps"]
     (post,) = [step for step in steps if step.get("name") == "Post the result to Slack"]
-    assert post["run"] == "node .github/scripts/api-coverage-slack.ts"
-    assert post["env"] == {
-        "COVERAGE_RESULT": "${{ needs.coverage.result }}",
-        "COVERAGE_REPORT": "${{ needs.coverage.outputs.report }}",
-        "TESTS_OUTCOME": "${{ needs.coverage.outputs.tests }}",
-        "FETCH_OUTCOME": "${{ needs.coverage.outputs.fetch }}",
-        "FETCH_STATUS": "${{ needs.coverage.outputs.fetch_status }}",
-        "UPLOAD_OUTCOME": "${{ needs.coverage.outputs.upload }}",
-        "PERMITIO_RND_SLACK_WEBHOOK_URL": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}",
-    }
-    (node,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/setup-node@")]
-    assert node["with"]["node-version-file"] == ".nvmrc"
-    assert steps.index(node) < steps.index(post)
+    assert post["with"]["message"] == "checks"
+    assert post["with"]["webhook-url"] == "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}"
+    config = json.loads(post["with"]["config"])
+    # A scheduled run that passed posts nothing; a manual one says that it passed.
+    assert config["post"] == "manual"
+    tests, fetch, report, upload = config["parts"]
+    for part, output in [(tests, "tests"), (fetch, "fetch"), (upload, "upload")]:
+        assert part["type"] == "job"
+        assert part["result"] == f"{{needs.coverage.outputs.{output}}}"
+    assert report["type"] == "check"
+    assert report["report"] == "{needs.coverage.outputs.report}"
+    # Any of them fails the report. No count is only informational.
+    assert {count["key"] for count in report["counts"]} == (
+        example("fail").keys() - {"result", "exit_code"}
+    )
+    assert not any(count.get("informational") for count in report["counts"])
+    # Why a step did not pass: its outcome, and for the download the HTTP status it got.
+    for name, output in [("TESTS", "tests"), ("FETCH", "fetch"), ("UPLOAD", "upload")]:
+        assert f"needs.coverage.outputs.{output})" in post["env"][f"WHY_{name}"]
+    assert "needs.coverage.outputs.fetch_status" in post["env"]["WHY_FETCH"]
+    assert "{env.WHY_TESTS}" in tests["when-failed"]
+    assert "{env.WHY_FETCH}" in fetch["when-failed"]
+    assert "{env.WHY_UPLOAD}" in upload["when-failed"]
 
 
 def run_fetch_step(

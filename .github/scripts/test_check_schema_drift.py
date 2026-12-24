@@ -5,10 +5,10 @@ reported, that the allowlist suppresses exactly what it records and nothing else
 that a run which could not compare exits 2 instead of passing, and that the
 generator the script runs is the one scripts/generate_models.sh runs. No network
 and no generator: each test compares small model modules written as source text.
-The `report=` line the script writes to GITHUB_OUTPUT is what schema-drift-slack.ts
-words; the tests check that the script writes testdata/schema-drift-slack's examples,
-which schema-drift-slack.test.ts reads. The last tests read schema-drift.yml with yq
-(mikefarah v4) and check that its notify job hands that line to the Slack script.
+The `report=` line the script writes to GITHUB_OUTPUT is what the Slack message reads;
+the tests check that the script writes the examples in testdata/schema-drift-report. The
+last tests read schema-drift.yml with yq (mikefarah v4) and check that its notify job hands
+that line to the message, with every count of it.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_check_schema_drift.py
@@ -136,8 +136,8 @@ def test_informational_drift_does_not_fail(tmp_path: Path) -> None:
     assert "class_added:NewThing" in result.stdout
 
 
-# The results schema-drift-slack.test.ts words, as the script writes them.
-SLACK_TESTDATA = Path(__file__).parent / "testdata" / "schema-drift-slack"
+# The results the Slack message reads, as the script writes them.
+REPORT_TESTDATA = Path(__file__).parent / "testdata" / "schema-drift-report"
 
 
 def reports(output: Path) -> list[dict[str, Any]]:
@@ -148,7 +148,7 @@ def reports(output: Path) -> list[dict[str, Any]]:
 
 
 def example(name: str) -> dict[str, Any]:
-    loaded: dict[str, Any] = json.loads((SLACK_TESTDATA / f"{name}.json").read_text())
+    loaded: dict[str, Any] = json.loads((REPORT_TESTDATA / f"{name}.json").read_text())
     return loaded
 
 
@@ -201,8 +201,8 @@ def test_github_output_says_why_the_check_did_not_run(tmp_path: Path) -> None:
 def test_a_schema_download_answering_500_writes_why_the_check_did_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sleeps: list[float]
 ) -> None:
-    # The schema-drift-slack.ts example of a run that could not fetch the schema. The
-    # stand-in answers every attempt with HTTP 500, as the API does when it is down.
+    # The example of a run that could not fetch the schema. The stand-in answers every
+    # attempt with HTTP 500, as the API does when it is down.
     def answer_500() -> urllib.error.HTTPError:
         return urllib.error.HTTPError(
             "https://api.permit.io/v2/openapi.json", 500, "Internal Server Error", Message(), None
@@ -755,15 +755,13 @@ def test_generator_matches_the_generate_models_script() -> None:
 
 # --- the workflow's Slack message ---------------------------------------------
 #
-# schema-drift.yml's notify job runs schema-drift-slack.ts, which words the drift job's
-# result and its `report` output (schema-drift-slack.test.ts tests the wording). These
-# tests read the workflow with yq (mikefarah v4) and check the hand-over: the check
-# step writes the line, the job passes it on, and the notify job runs after any drift
-# job that was not cancelled with the run.
+# schema-drift.yml's notify job runs permitio/actions/slack-notify, which words the drift
+# job's result and its `report` output. These tests read the workflow with yq (mikefarah
+# v4) and check the hand-over: the check step writes the line, the job passes it on, the
+# notify job runs after any drift job, and the message names every count of the line.
 
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "schema-drift.yml"
 POST_STEP = "Post the result to Slack"
-SETUP_NODE = "actions/setup-node@"
 
 
 def tool(name: str) -> str:
@@ -796,7 +794,7 @@ def test_notify_runs_after_any_drift_job_of_a_scheduled_or_manual_run(
 ) -> None:
     # !cancelled() would skip it when the run is cancelled, and the default success()
     # whenever the drift job failed: both are weeks with no result, which must not be
-    # silent. Whether a run that passed posts is schema-drift-slack.ts's to decide.
+    # silent. Whether a run that passed posts is the `post` of the message to decide.
     notify = drift_workflow["jobs"]["notify"]
     assert notify["needs"] == ["drift"]
     condition = " ".join(notify["if"].split())
@@ -806,18 +804,22 @@ def test_notify_runs_after_any_drift_job_of_a_scheduled_or_manual_run(
     )
 
 
-def test_the_post_step_runs_the_slack_script_on_the_drift_job_result(
+def test_the_message_reads_the_drift_jobs_result_and_every_count_of_its_report(
     drift_workflow: dict[str, Any],
 ) -> None:
     steps = drift_workflow["jobs"]["notify"]["steps"]
     (post,) = [step for step in steps if step.get("name") == POST_STEP]
-    assert post["run"] == "node .github/scripts/schema-drift-slack.ts"
-    assert post["env"] == {
-        "DRIFT_RESULT": "${{ needs.drift.result }}",
-        "DRIFT_REPORT": "${{ needs.drift.outputs.report }}",
-        "PERMITIO_RND_SLACK_WEBHOOK_URL": "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}",
-    }
-    # Node comes from .nvmrc, as in security.yml; the script needs no package.
-    (node,) = [step for step in steps if str(step.get("uses", "")).startswith(SETUP_NODE)]
-    assert node["with"]["node-version-file"] == ".nvmrc"
-    assert steps.index(node) < steps.index(post)
+    assert post["with"]["message"] == "checks"
+    assert post["with"]["webhook-url"] == "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}"
+    config = json.loads(post["with"]["config"])
+    # A scheduled run that passed posts nothing; a manual one says that it passed.
+    assert config["post"] == "manual"
+    (part,) = config["parts"]
+    assert part["type"] == "check"
+    assert part["job"] == "drift"
+    assert part["report"] == "{needs.drift.outputs.report}"
+    # Only a count marked informational leaves the check passed. `allowlisted` is what the
+    # maintainers accepted, so the message does not list it.
+    counts = {count["key"]: count.get("informational", False) for count in part["counts"]}
+    assert counts == {"failing": False, "stale": False, "informational": True}
+    assert counts.keys() == example("fail").keys() - {"result", "exit_code", "allowlisted"}

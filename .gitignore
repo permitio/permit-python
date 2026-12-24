@@ -140,6 +140,3 @@ harness/
 *.pfx
 *.tfstate*
 credentials*
-
-# The type check's packages (package.json).
-node_modules/
