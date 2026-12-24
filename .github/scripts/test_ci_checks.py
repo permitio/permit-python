@@ -15,9 +15,11 @@ against planted job results, workflows, actions and gate exit codes. They need b
 The pre-commit job's pydantic 1 step must run the mypy and ty hooks' commands again
 under pydantic 1. On a Dependabot pull request the `pytest` jobs run the offline tests
 only. A push to a PR cancels its older runs, and only the CI job and the
-cleanup steps call always(). The last tests read every workflow: each Slack post must fail its
-job when Slack rejects it, and the workflows, the local actions and dependabot.yml
-must read no secret but those CONTRIBUTING.md lists under "Organization secrets".
+cleanup steps call always(). The last tests read every workflow: each Slack post must be
+permitio/actions/slack-notify, fail its job when Slack rejects it and name every job it
+needs, and no other step may read a Slack webhook. The workflows, the local actions and
+dependabot.yml must read no secret but those CONTRIBUTING.md lists under "Organization
+secrets".
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_checks.py
@@ -1186,11 +1188,6 @@ def test_every_job_has_a_time_limit() -> None:
 
 # `echo "name<<DELIMITER"` starts a multi-line value in $GITHUB_OUTPUT or $GITHUB_ENV.
 MULTI_LINE_VALUE = re.compile(r"""echo\s+["']?[A-Za-z_][\w-]*<<(?P<delimiter>[^"'\s]*)""")
-SLACK_RENDER_STEPS = [
-    ("security.yml", "notify", "Render Slack message"),
-    ("schema-drift.yml", "notify", "Render Slack message"),
-    ("api-coverage.yml", "notify", "Render Slack message"),
-]
 
 
 def run_blocks() -> list[tuple[str, str]]:
@@ -1211,85 +1208,110 @@ def run_blocks() -> list[tuple[str, str]]:
 
 def test_every_multi_line_value_ends_at_a_delimiter_from_a_variable() -> None:
     # A fixed delimiter that turns up in the text ends the value early, and the lines
-    # after it are written as outputs or variables of their own.
-    found = []
+    # after it are written as outputs or variables of their own. No workflow writes one
+    # today; this keeps a new one honest.
+    assert MULTI_LINE_VALUE.search('echo "text<<EOF"'), "the pattern no longer matches"
     for where, run in run_blocks():
         for match in MULTI_LINE_VALUE.finditer(run):
             assert match["delimiter"].startswith("$"), f"{where}: {match[0]}"
-            found.append(where)
-    assert len(found) >= len(SLACK_RENDER_STEPS), found
-
-
-def render_slack_text(step: dict[str, Any], tmp_path: Path) -> tuple[str, list[str]]:
-    """Runs a render step as GitHub runs a step with no `shell:`; returns delimiter and text.
-
-    A stand-in `python` prints one line in place of the audit report.
-    """
-    tmp_path.mkdir()
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    python = bin_dir / "python"
-    python.write_text("#!/bin/sh\necho 'the audit report'\n", encoding="utf-8")
-    python.chmod(0o755)
-    script = tmp_path / "step.sh"
-    script.write_text(step["run"], encoding="utf-8")
-    output = tmp_path / "github_output"
-    env = {key: f"<{key}>" for key in step.get("env", {})}
-    env.update({"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)})
-    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
-        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    lines = output.read_text(encoding="utf-8").splitlines()
-    start = re.fullmatch(r"text<<(.+)", lines[0])
-    assert start, lines[0]
-    assert lines[-1] == start[1]
-    return start[1], lines[1:-1]
-
-
-@pytest.mark.parametrize(
-    ("workflow_file", "job", "name"), SLACK_RENDER_STEPS, ids=[w for w, _, _ in SLACK_RENDER_STEPS]
-)
-def test_each_slack_text_ends_at_a_new_random_delimiter(
-    tmp_path: Path, workflow_file: str, job: str, name: str
-) -> None:
-    path = REPO_ROOT / ".github" / "workflows" / workflow_file
-    step = find_step(read_workflow(path), (job, name))
-
-    first, text = render_slack_text(step, tmp_path / "first")
-    second, _ = render_slack_text(step, tmp_path / "second")
-
-    assert re.fullmatch(r"SLACK_EOF_[0-9a-f]{32}", first), first
-    assert first != second
-    assert text
-    assert not [line for line in text if first in line]
 
 
 # --- Slack posts in every workflow --------------------------------------------
 
-SLACK_ACTION = "slackapi/slack-github-action@"
+# The shared action that words and posts every Slack message (CONTRIBUTING.md, "Slack
+# messages"). It exits 1 when Slack refuses a post.
+SLACK_NOTIFY = re.compile(r"permitio/actions/slack-notify@[0-9a-f]{40}")
+# A read of a secret that holds a Slack webhook, and the whole value of an input that is one.
+WEBHOOK_SECRET = re.compile(r"\bsecrets\s*\.\s*\w*WEBHOOK", re.IGNORECASE)
+WEBHOOK_INPUT = re.compile(r"\$\{\{ secrets\.\w+_WEBHOOK_URL \}\}")
+# What a post's config takes from the job: a placeholder of the action, as in
+# {needs.audit.outputs.findings}.
+PLACEHOLDER = re.compile(r"\{(needs|steps)\.([\w-]+)\.")
+ENV_PLACEHOLDER = re.compile(r"\{env\.(\w+)\}")
+JOB_OUTPUT = re.compile(r"\{needs\.([\w-]+)\.outputs\.([\w-]+)\}")
 
 
-def test_every_slack_post_fails_its_job_when_slack_rejects_it() -> None:
-    # The action's `errors` input defaults to false: a post Slack rejects (a revoked
-    # webhook, a deleted channel) only logs a warning, and the job stays green.
+def slack_steps() -> list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any]]]:
+    """Where each step that posts or reads a webhook is, its workflow, its job and the step."""
+    return [
+        (f"{path.name}: {job_id}: {step.get('name', step.get('uses'))}", document, job, step)
+        for path in workflow_files()
+        for document in [read_workflow(path)]
+        for job_id, job in document["jobs"].items()
+        for step in job.get("steps", [])
+        if "slack" in str(step.get("uses", "")).lower() or WEBHOOK_SECRET.search(json.dumps(step))
+    ]
+
+
+def named_in(config: object, key: str) -> set[str]:
+    """The jobs or steps that `config` names under `key`, at any depth."""
+    found: set[str] = set()
+    if isinstance(config, dict):
+        for name, value in config.items():
+            if name == key and isinstance(value, (str, list)):
+                found |= {value} if isinstance(value, str) else set(value)
+            else:
+                found |= named_in(value, key)
+    elif isinstance(config, list):
+        for item in config:
+            found |= named_in(item, key)
+    return found
+
+
+def test_every_slack_post_is_the_shared_action_and_fails_its_job_when_slack_rejects_it() -> None:
+    # continue-on-error would turn a post that Slack refused into a pass, and `dry-run` one
+    # that was never sent. A step that reads a webhook is the action, so a post with curl or
+    # any other tool fails here.
     posts: list[str] = []
-    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
-        for job_id, job in read_workflow(path)["jobs"].items():
-            for step in job.get("steps", []):
-                if str(step.get("uses", "")).startswith(SLACK_ACTION):
-                    where = f"{path.name}: {job_id}: {step.get('name', step['uses'])}"
-                    assert step.get("with", {}).get("errors") in (True, "true"), (
-                        f"{where} does not set `errors: true`"
-                    )
-                    posts.append(where)
-    # security.yml, api-coverage.yml and schema-drift.yml each post their scheduled runs.
-    assert len(posts) >= 3, f"expected at least 3 Slack posts in the workflows, found {posts}"
+    for where, _, job, step in slack_steps():
+        assert SLACK_NOTIFY.fullmatch(str(step.get("uses", ""))), (
+            f"{where}: post through permitio/actions/slack-notify"
+        )
+        assert WEBHOOK_INPUT.fullmatch(step["with"]["webhook-url"]), where
+        # A repository without the secret, such as a fork, gets a warning, not a failed job.
+        assert step["with"]["if-no-webhook"] == "warn", where
+        assert "dry-run" not in step["with"], where
+        assert "continue-on-error" not in step, where
+        assert "continue-on-error" not in job, where
+        # Only the input holds the webhook: a config or a variable could reach the message.
+        assert len(WEBHOOK_SECRET.findall(json.dumps(step))) == 1, where
+        assert not WEBHOOK_SECRET.search(json.dumps(job.get("env", {}))), where
+        posts.append(where)
+    # security.yml posts its weekly message and where verified secrets are, schema-drift.yml
+    # and api-coverage.yml post their results.
+    assert len(posts) >= 4, f"expected at least 4 Slack posts in the workflows: {posts}"
+
+
+def test_every_slack_message_names_each_job_it_needs_and_no_step_that_is_not_there() -> None:
+    # The action reads a job's result from `needs` and a step's outcome from `steps`. A job
+    # the config does not name could fail without a word in the message.
+    for where, _, job, step in slack_steps():
+        inputs = step["with"]
+        config = json.loads(inputs["config"])
+        read = PLACEHOLDER.findall(inputs["config"])
+        jobs = named_in(config, "job") | {name for kind, name in read if kind == "needs"}
+        steps = named_in(config, "step") | {name for kind, name in read if kind == "steps"}
+        assert jobs == set(job.get("needs", [])), where
+        assert steps <= {s.get("id") for s in job["steps"]}, where
+        assert inputs.get("needs") == ("${{ toJSON(needs) }}" if jobs else None), where
+        assert inputs.get("steps") == ("${{ toJSON(steps) }}" if steps else None), where
+
+
+def test_every_slack_message_reads_variables_that_are_set_and_all_outputs_of_its_jobs() -> None:
+    # A variable or an output that nothing sets reads as empty, and the message then has no
+    # result. An output that the message does not read is a count that nobody sees.
+    for where, document, job, step in slack_steps():
+        # GitHub sets RUNNER_TEMP for every step.
+        variables = {"RUNNER_TEMP", *document.get("env", {}), *job.get("env", {})}
+        variables |= step.get("env", {}).keys()
+        config = step["with"]["config"]
+        assert set(ENV_PLACEHOLDER.findall(config)) <= variables, where
+        outputs = {
+            (needed, output)
+            for needed in job.get("needs", [])
+            for output in document["jobs"][needed].get("outputs", {})
+        }
+        assert set(JOB_OUTPUT.findall(config)) == outputs, where
 
 
 # --- secrets in every workflow, local action and dependabot.yml ---------------

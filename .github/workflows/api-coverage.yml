@@ -118,7 +118,8 @@ jobs:
   # A scheduled run has no PR to report on, so Slack is the only channel that reaches
   # a person; it posts only when the run did not pass. A manual run always posts, pass
   # or fail, so the Slack path can be tried on demand. The message carries counts and a
-  # link; the operations themselves are in the job summary.
+  # link; the operations themselves are in the job summary. A post Slack rejects fails
+  # this job; without the webhook, as in a fork, it posts nothing and logs a warning.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
@@ -129,64 +130,35 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'schedule' && needs.coverage.result != 'success')
       )
-    env:
-      # The secrets context is not available in a job-level `if:`, so the webhook is
-      # read into the environment here and the steps below gate on whether it is set.
-      SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+    permissions: {}
     steps:
-      # A fork, or any repository without SLACK_WEBHOOK_URL, gets a warning here
-      # instead of a failed job.
-      - name: Check Slack webhook is configured
-        id: check
-        run: |
-          set -uo pipefail
-          if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
-            echo "::warning title=Slack not configured::SLACK_WEBHOOK_URL is not set on this repository, so the API coverage result was not posted. Add the secret to enable notifications."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Render Slack message
-        id: slack
-        if: steps.check.outputs.configured == 'true'
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          REPO: ${{ github.repository }}
-          REPORT_EXIT: ${{ needs.coverage.outputs.exit }}
-          MISSING: ${{ needs.coverage.outputs.missing }}
-          STALE: ${{ needs.coverage.outputs.stale }}
-          CHANGED: ${{ needs.coverage.outputs.changed }}
-          SDK_ONLY: ${{ needs.coverage.outputs.sdk_only }}
-        run: |
-          set -uo pipefail
-          # A random delimiter: text that holds a fixed one would end the value
-          # early and write the lines after it as outputs of their own.
-          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
-          {
-            echo "text<<${delimiter}"
-            if [ "${REPORT_EXIT:-}" = "0" ]; then
-              echo ":white_check_mark: *${REPO} - API coverage against the live spec passed*"
-              echo ">Every GA operation in the live control-plane spec is covered or allowlisted."
-            elif [ "${REPORT_EXIT:-}" = "1" ]; then
-              echo ":warning: *${REPO} - API coverage: the live spec needs triage*"
-              echo ">${MISSING:-0} GA operation(s) neither covered nor allowlisted, ${CHANGED:-0} allowlisted operation(s) whose stage changed, ${STALE:-0} stale allowlist entry(ies), ${SDK_ONLY:-0} unexplained SDK-only request(s)."
-            else
-              echo ":warning: *${REPO} - API coverage check did not complete*"
-              echo ">The report did not run, so there is no result."
-            fi
-            echo ">${RUN_URL}"
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Post to Slack
-        if: steps.check.outputs.configured == 'true'
-        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+      - name: Post the result to Slack
+        id: post
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d # v1.0.0
         with:
-          webhook: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          # A post Slack rejects fails this job; the default only logs a warning.
-          errors: true
-          # toJSON quotes and escapes the rendered text for the payload.
-          payload: |
-            text: ${{ toJSON(steps.slack.outputs.text) }}
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          config: |
+            {
+              "title": "API coverage against the live spec",
+              "post": "manual",
+              "parts": [
+                {
+                  "type": "check",
+                  "title": "Coverage report",
+                  "job": "coverage",
+                  "result": "{needs.coverage.outputs.exit}",
+                  "level": "notice",
+                  "counts": [
+                    {"count": "{needs.coverage.outputs.missing}", "one": "GA operation neither covered nor allowlisted", "many": "GA operations neither covered nor allowlisted"},
+                    {"count": "{needs.coverage.outputs.changed}", "one": "allowlisted operation whose stage changed", "many": "allowlisted operations whose stage changed"},
+                    {"count": "{needs.coverage.outputs.stale}", "one": "stale allowlist entry", "many": "stale allowlist entries"},
+                    {"count": "{needs.coverage.outputs.sdk_only}", "one": "unexplained SDK-only request", "many": "unexplained SDK-only requests"}
+                  ],
+                  "passed": "Every GA operation in the live control-plane spec is covered or allowlisted",
+                  "when-found": "The job summary lists them."
+                }
+              ]
+            }
