@@ -119,7 +119,7 @@ dev = [
     "coverage==7.18.0",
     # Also what tests/test_typing_surface.py runs on tests/type_check/consumer.py;
     # the pinned version passes it on Python 3.11-3.14.
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     # Imported directly by the offline tests, which evaluate the version markers
     # in [project].dependencies the way an installer does.
     "packaging==26.4",
@@ -135,13 +135,13 @@ dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-httpserver==1.2.1",
-    "ruff==0.17.6",
+    "ruff==0.17.8",
     # Imported directly by tests/test_tls_trust_store_offline.py, which serves HTTPS with a
     # certificate signed by a throwaway CA that trustme makes in memory, so no private key
     # is committed. It brings cryptography, which only the tests use.
     "trustme==1.2.1",
     # The second type checker, run alongside mypy with the settings in [tool.ty].
-    "ty==0.0.115",
+    "ty==1.3.0",
     "typos==1.53.0",
     # The uv version CI runs: every setup-uv step reads it from uv.lock
     # (version-file), except the publish build job, which pins its own version
