@@ -328,10 +328,10 @@ there. Remove `dry-run` before the pull request: `test_ci_checks.py` fails on it
 another workflow.
 
 The last step of each `Notify Slack` job, and of the release's, runs when the action did not
-start, for example because GitHub could not download it. It posts one line with the run's
-link, with bash, `jq` and `curl`, and uses nothing from the checkout. Nothing escapes that
-line, so it holds no branch, tag or other text from outside. The bash is the same in each
-workflow.
+start, or stopped before it had a result. It posts one line with the run's link, with bash,
+`jq` and `curl`, and uses nothing from the checkout. When GitHub cannot download the action,
+no step of the job runs, and only the failed run shows it. Nothing escapes the line, so it
+holds no branch, tag or other text from outside. The bash is the same in each workflow.
 
 ### The CI scripts' tests
 

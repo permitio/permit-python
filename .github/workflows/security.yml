@@ -373,9 +373,10 @@ jobs:
               ]
             }
 
-      # `outcome` is empty when the action did not start, for example because GitHub could
-      # not download it. This step then posts that, without an action or a file of the
-      # repository. The action itself posts that it could not build its message, and fails
+      # `outcome` is empty when the action did not start, or stopped before it had a result.
+      # This step then posts that, without an action or a file of the repository. When GitHub
+      # cannot download the action, no step of the job runs, and only the failed run shows it.
+      # The action itself posts that it could not build its message, and fails
       # the job when Slack refuses it. The webhook reaches curl in a config it reads from a
       # pipe, not on its command line, which every process on the runner can read. TEXT
       # holds no branch, tag or other text from outside, since nothing escapes it. The last
