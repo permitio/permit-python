@@ -14,8 +14,8 @@ on:
   workflow_dispatch: {}
 
 # Read-only. No job writes to the repository; Slack is reached through its own
-# webhook secret, SECURITY_SLACK_WEBHOOK_URL. The gitleaks job alone also writes code
-# scanning alerts.
+# webhook secret, PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL. The gitleaks job alone
+# also writes code scanning alerts.
 permissions:
   contents: read
 
@@ -120,6 +120,10 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      verified: ${{ steps.scan.outputs.verified }}
+      # How the post of where the verified secrets are ended, for the weekly message.
+      locations_post: ${{ steps.locations.outcome }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,44 +147,35 @@ jobs:
           echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
 
       - name: Scan the history for verified secrets
+        id: scan
         env:
           LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
         run: .github/scripts/trufflehog-verified.sh
 
-      # Where each verified secret is, which the scan left out of the log. curl
-      # posts it, so it never reaches a log, as an action's inputs or a step's env
-      # would. It runs when the scan failed, and posts when the scan wrote a location.
+      # Where each verified secret is, which the scan left out of the log, goes to Slack.
+      # `failure()`: the scan fails when it verified a secret. It counts them also when it
+      # broke after that; without a count there is nothing to post.
       - name: Post where the verified secrets are to Slack
-        if: ${{ failure() }}
-        env:
-          LOCATIONS_FILE: ${{ runner.temp }}/trufflehog-locations.txt
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
-          # The branch too: main runs this workflow as well, and posts to the same channel.
-          REPO: ${{ github.repository }} (${{ github.ref_name }})
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          if [[ ! -s ${LOCATIONS_FILE} ]]; then
-            echo "The scan wrote no location of a verified secret, so nothing is posted."
-            exit 0
-          fi
-          if [[ -z ${SECURITY_SLACK_WEBHOOK_URL} ]]; then
-            echo "::warning title=Slack not configured::SECURITY_SLACK_WEBHOOK_URL is not set, so where each verified secret is was not posted. Run LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh in a clone to see it."
-            exit 0
-          fi
-          payload="${RUNNER_TEMP}/trufflehog-slack.json"
-          jq -Rs --arg repo "${REPO}" --arg run "${RUN_URL}" '{text: (
-            ":rotating_light: *\($repo) - TruffleHog verified secrets that still work.*"
-            + " Revoke each one where it was issued.\n" + . + ">\($run)")}' \
-            "${LOCATIONS_FILE}" >"${payload}"
-          # The webhook goes to curl on stdin, not on its command line.
-          printf 'url = "%s"\n' "${SECURITY_SLACK_WEBHOOK_URL}" |
-            curl --config - --fail --silent --show-error --max-time 30 --retry 3 \
-              --header "Content-Type: application/json" --data-binary "@${payload}"
+        id: locations
+        if: ${{ failure() && steps.scan.outputs.verified != '' && steps.scan.outputs.verified != '0' }}
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d # v1.0.0
+        with:
+          webhook-url: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: verified-secrets
+          steps: ${{ toJSON(steps) }}
+          config: |
+            {
+              "file": "{env.RUNNER_TEMP}/trufflehog-locations.txt",
+              "count": "{steps.scan.outputs.verified}",
+              "when-not-posted": "Run LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh in a clone to see it."
+            }
 
   # Weekly only. A scheduled run has no PR to comment on, so Slack is the only
   # channel that reaches a person -- which is why it carries the findings
   # themselves (packages, counts, upgrade targets) rather than just a verdict.
+  # `post: always` in its config: a clean scan posts too. main starts this scan and
+  # posts to the same channel, so the message names the branch.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
@@ -188,44 +183,21 @@ jobs:
     timeout-minutes: 5
     needs: [audit, gitleaks, trufflehog]
     if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
-    env:
-      # The secrets context is not available in a job-level `if:`, so the
-      # webhook is read into the environment here and the steps below gate on
-      # whether it is actually set.
-      SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
     steps:
-      # A fork, or any repository without SECURITY_SLACK_WEBHOOK_URL, gets a warning
-      # here instead of a failed job, so a missing webhook reads as
-      # unconfigured rather than as a broken weekly audit.
-      - name: Check Slack webhook is configured
-        id: check
-        run: |
-          set -uo pipefail
-          if [ -z "${SECURITY_SLACK_WEBHOOK_URL:-}" ]; then
-            echo "::warning title=Slack not configured::SECURITY_SLACK_WEBHOOK_URL is not set on this repository, so the weekly audit result was not posted. Add the secret to enable notifications."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Checkout
-        if: steps.check.outputs.configured == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python
-        if: steps.check.outputs.configured == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      # Rebuilding the message from the audit job's own artifact keeps all the
-      # Slack escaping inside the unit-tested renderer, rather than
-      # interpolating scanner output into the workflow's payload block.
+      # The message is built from the audit job's own reports.
       # NODE_OPTIONS: see the download step of test.yml's comment job.
       - name: Download audit artifacts
-        if: steps.check.outputs.configured == 'true'
+        id: download
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         env:
@@ -234,80 +206,89 @@ jobs:
           name: dependency-audit
           path: /tmp/audit
 
-      - name: Render Slack message
-        id: slack
-        if: steps.check.outputs.configured == 'true'
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          # The branch too: main runs this workflow as well, and posts to the same channel.
-          REPO: ${{ github.repository }} (${{ github.ref_name }})
-          AUDIT_RESULT: ${{ needs.audit.result }}
-          GITLEAKS_RESULT: ${{ needs.gitleaks.result }}
-          GITLEAKS_FINDINGS: ${{ needs.gitleaks.outputs.findings }}
-          TRUFFLEHOG_RESULT: ${{ needs.trufflehog.result }}
+      # The audit's findings and its exception list, in the two formats the message reads
+      # (audit-findings.json and audit-waivers.json). When the reports were not downloaded,
+      # or this step fails, the message says that there is no result rather than implying a
+      # clean tree.
+      - name: Summarise the audit
+        id: summarise
+        if: ${{ steps.download.outcome == 'success' }}
+        continue-on-error: true
         run: |
-          set -uo pipefail
-          # A random delimiter: text that holds a fixed one would end the value
-          # early and write the lines after it as outputs of their own.
-          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
-          {
-            echo "text<<${delimiter}"
-            if [ ! -f /tmp/audit/trivy-runtime-ceiling.json ]; then
-              # The audit job never produced a report. Say so plainly rather
-              # than rendering a message that would imply a clean tree.
-              echo ":warning: *${REPO} - weekly dependency audit did not complete*"
-              echo ">Result: ${AUDIT_RESULT}. No scan report was produced, so a clean history is not evidence of a clean tree."
-              echo ">${RUN_URL}"
-            else
-              python .github/scripts/format_audit.py \
-                "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
-                "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
-                "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
-                "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
-                "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
-                "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
-                "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
-                "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
-                "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
-                "docs-locked=/tmp/audit/trivy-docs-locked.json" \
-                --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
-                --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
-                --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
-                --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
-                --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
-                --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
-                --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
-                --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
-                --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
-                --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
-                --slack \
-                --repo "${REPO}" \
-                --run-url "${RUN_URL}"
-            fi
-            echo ""
-            if [ "${TRUFFLEHOG_RESULT}" = success ]; then
-              echo "*Secret scan:* TruffleHog found no verified secret in the history."
-            else
-              echo ":rotating_light: *${REPO} - TruffleHog: ${TRUFFLEHOG_RESULT}.* It found a working secret in the history, or did not complete; the run's log says which. Where each working secret is was posted before this message. Revoke each one where it was issued."
-              echo ">${RUN_URL}"
-            fi
-            if [ "${GITLEAKS_RESULT}" = success ]; then
-              echo "*gitleaks:* ${GITLEAKS_FINDINGS} finding(s) in code scanning to review."
-            else
-              echo ":warning: *gitleaks: ${GITLEAKS_RESULT}.* The history was not scanned. See ${RUN_URL}"
-            fi
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          python .github/scripts/format_audit.py \
+            "runtime-ceiling=/tmp/audit/trivy-runtime-ceiling.json" \
+            "runtime-floor=/tmp/audit/trivy-runtime-floor.json" \
+            "runtime-floor-pydantic-v2=/tmp/audit/trivy-runtime-floor-pydantic-v2.json" \
+            "runtime-lowest=/tmp/audit/trivy-runtime-lowest.json" \
+            "runtime-lowest-pydantic-v2=/tmp/audit/trivy-runtime-lowest-pydantic-v2.json" \
+            "dev-ceiling=/tmp/audit/trivy-dev-ceiling.json" \
+            "runtime-ceiling-newest-python=/tmp/audit/trivy-runtime-ceiling-newest-python.json" \
+            "runtime-lowest-newest-python=/tmp/audit/trivy-runtime-lowest-newest-python.json" \
+            "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/trivy-runtime-lowest-pydantic-v2-newest-python.json" \
+            "docs-locked=/tmp/audit/trivy-docs-locked.json" \
+            --pip-audit "runtime-ceiling=/tmp/audit/pip-audit-runtime-ceiling.json" \
+            --pip-audit "runtime-floor=/tmp/audit/pip-audit-runtime-floor.json" \
+            --pip-audit "runtime-floor-pydantic-v2=/tmp/audit/pip-audit-runtime-floor-pydantic-v2.json" \
+            --pip-audit "runtime-lowest=/tmp/audit/pip-audit-runtime-lowest.json" \
+            --pip-audit "runtime-lowest-pydantic-v2=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2.json" \
+            --pip-audit "dev-ceiling=/tmp/audit/pip-audit-dev-ceiling.json" \
+            --pip-audit "runtime-ceiling-newest-python=/tmp/audit/pip-audit-runtime-ceiling-newest-python.json" \
+            --pip-audit "runtime-lowest-newest-python=/tmp/audit/pip-audit-runtime-lowest-newest-python.json" \
+            --pip-audit "runtime-lowest-pydantic-v2-newest-python=/tmp/audit/pip-audit-runtime-lowest-pydantic-v2-newest-python.json" \
+            --pip-audit "docs-locked=/tmp/audit/pip-audit-docs-locked.json" \
+            --slack-reports "${RUNNER_TEMP}"
 
-      - name: Post to Slack
-        if: steps.check.outputs.configured == 'true'
-        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+      # It runs also when a step before it failed, and says then that the audit has no
+      # result. A post Slack rejects fails the job. Without the webhook, as in a fork, it
+      # posts nothing and logs a warning, so a missing webhook reads as unconfigured rather
+      # than as a broken weekly audit.
+      - name: Post the results to Slack
+        id: post
+        if: ${{ !cancelled() }}
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d # v1.0.0
         with:
-          webhook: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          # A post Slack rejects fails this job; the default only logs a warning.
-          errors: true
-          # toJSON quotes and escapes the rendered text, so advisory content
-          # cannot break out of the payload.
-          payload: |
-            text: ${{ toJSON(steps.slack.outputs.text) }}
+          webhook-url: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: security-scan
+          needs: ${{ toJSON(needs) }}
+          steps: ${{ toJSON(steps) }}
+          config: |
+            {
+              "title": "Weekly security scan",
+              "post": "always",
+              "list-by": "package",
+              "parts": [
+                {
+                  "type": "report",
+                  "format": "findings",
+                  "title": "Dependency audit",
+                  "job": "audit",
+                  "step": ["download", "summarise"],
+                  "file": "{env.RUNNER_TEMP}/audit-findings.json",
+                  "when-failed": "A quiet run is not evidence of a clean tree. The run's log says why."
+                },
+                {
+                  "type": "waivers",
+                  "title": "Exception list",
+                  "scope": "`.github/scripts/audit_exceptions.json`",
+                  "step": "summarise",
+                  "file": "{env.RUNNER_TEMP}/audit-waivers.json"
+                },
+                {
+                  "type": "trufflehog",
+                  "title": "TruffleHog (verified secrets)",
+                  "job": "trufflehog",
+                  "count": "{needs.trufflehog.outputs.verified}",
+                  "locations": "{needs.trufflehog.outputs.locations_post}",
+                  "when-not-posted": "Run `LOCATIONS_FILE=/dev/stdout .github/scripts/trufflehog-verified.sh` in a clone to see it."
+                },
+                {
+                  "type": "gitleaks",
+                  "title": "gitleaks (whole history)",
+                  "job": "gitleaks",
+                  "count": "{needs.gitleaks.outputs.findings}",
+                  "when-found": "[Code scanning]({run.repository-url}/security/code-scanning) lists them."
+                }
+              ]
+            }

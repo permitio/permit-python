@@ -5,8 +5,8 @@ reported, that the allowlist suppresses exactly what it records and nothing else
 that a run which could not compare exits 2 instead of passing, and that the
 generator the script runs is the one scripts/generate_models.sh runs. No network
 and no generator: each test compares small model modules written as source text.
-The last tests read schema-drift.yml with yq (mikefarah v4) and run its Slack
-message step with bash.
+The last tests read schema-drift.yml with yq (mikefarah v4) and check what its
+Slack message gets.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_check_schema_drift.py
@@ -17,7 +17,6 @@ from __future__ import annotations
 import http.client
 import io
 import json
-import os
 import re
 import shlex
 import shutil
@@ -606,17 +605,11 @@ def test_generator_matches_the_generate_models_script() -> None:
 
 # --- the workflow's Slack message ---------------------------------------------
 #
-# schema-drift.yml renders the Slack message in bash from the drift job's result
-# and the script's exit code. These tests read that step with yq (mikefarah v4)
-# and run it the way GitHub runs a `run:` step without `shell:` (bash -e), so the
-# three outcomes a person reads in Slack stay apart: passed, drift found, and a
-# run that did not complete.
+# schema-drift.yml's notify job runs permitio/actions/slack-notify, which words the drift
+# job's result, the script's exit code and its counts. These tests read the workflow with yq
+# (mikefarah v4) and check what the message gets.
 
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "schema-drift.yml"
-RENDER_STEP = "Render Slack message"
-COUNTS = {"FAILING": "3", "INFORMATIONAL": "2", "STALE": "1"}
-# GitHub renders a job output the script never wrote as an empty string.
-NO_COUNTS = dict.fromkeys(COUNTS, "")
 
 
 def tool(name: str) -> str:
@@ -635,119 +628,64 @@ def drift_workflow() -> dict[str, Any]:
     return workflow
 
 
-def notify_step(workflow: dict[str, Any], name: str) -> dict[str, Any]:
-    steps = [step for step in workflow["jobs"]["notify"]["steps"] if step.get("name") == name]
-    assert len(steps) == 1, f"expected one step named {name!r} in the notify job"
-    step: dict[str, Any] = steps[0]
-    return step
+@pytest.fixture(scope="module")
+def message(drift_workflow: dict[str, Any]) -> dict[str, Any]:
+    """The inputs of the notify job's post, with its config read."""
+    (post,) = drift_workflow["jobs"]["notify"]["steps"]
+    inputs: dict[str, Any] = {**post["with"], "config": json.loads(post["with"]["config"])}
+    return inputs
 
 
-def slack_message(
-    workflow: dict[str, Any],
-    tmp_path: Path,
-    result: str,
-    check_exit: str,
-    counts: dict[str, str] = COUNTS,
-) -> list[str]:
-    """Run the render step for a drift job `result` and script exit; return the message lines."""
-    step = notify_step(workflow, RENDER_STEP)
-    script = tmp_path / "render.sh"
-    script.write_text(step["run"], encoding="utf-8")
-    output = tmp_path / "github_output"
-    env = {key: f"<{key}>" for key in step["env"]}
-    env.update(
-        {
-            "PATH": os.environ["PATH"],
-            "GITHUB_OUTPUT": str(output),
-            "DRIFT_RESULT": result,
-            "CHECK_EXIT": check_exit,
-            **counts,
-        }
-    )
-    completed = subprocess.run(  # noqa: S603 - bash runs the workflow's own step script
-        [tool("bash"), "--noprofile", "--norc", "-e", str(script)],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert completed.returncode == 0, completed.stderr
-    lines = output.read_text(encoding="utf-8").splitlines()
-    start = re.fullmatch(r"text<<(SLACK_EOF_[0-9a-f]{32})", lines[0])
-    assert start, lines[0]
-    assert lines[-1] == start[1]
-    return lines[1:-1]
-
-
-def test_slack_says_passed_only_for_a_run_that_compared_and_passed(
-    drift_workflow: dict[str, Any], tmp_path: Path
+def test_the_drift_job_hands_the_exit_code_and_the_counts_to_its_outputs(
+    drift_workflow: dict[str, Any],
 ) -> None:
-    message = slack_message(drift_workflow, tmp_path, "success", "0")
-    assert message[0] == ":white_check_mark: *<REPO> - API schema drift check passed*"
-    assert "<GUIDE_URL>" not in "\n".join(message)
+    job = drift_workflow["jobs"]["drift"]
+    (check,) = [step for step in job["steps"] if step.get("id") == "check"]
+    assert '--github-output "$GITHUB_OUTPUT"' in check["run"]
+    assert 'echo "exit=${check_exit}" >> "$GITHUB_OUTPUT"' in check["run"]
+    assert job["outputs"] == {
+        name: f"${{{{ steps.check.outputs.{name} }}}}"
+        for name in ("exit", "failing", "informational", "stale")
+    }
 
 
-def test_slack_says_drift_found_with_the_counts_the_owner_and_the_guide(
-    drift_workflow: dict[str, Any], tmp_path: Path
+def test_the_message_reads_the_drift_jobs_result_its_exit_code_and_its_counts(
+    message: dict[str, Any],
 ) -> None:
-    message = slack_message(drift_workflow, tmp_path, "failure", "1")
-    text = "\n".join(message)
-    assert message[0] == ":x: *<REPO> - API schema drift found*"
-    assert "3 new failing difference(s), 1 stale allowlist entry(ies), 2 new informational" in text
+    assert message["message"] == "checks"
+    assert message["webhook-url"] == "${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}"
+    # A manual run posts a pass as well.
+    assert message["config"]["post"] == "manual"
+    (part,) = message["config"]["parts"]
+    assert part["type"] == "check"
+    # The result of the job: one that failed after the check passed has no clean result.
+    assert part["job"] == "drift"
+    # 0 is a pass and 1 is drift. Any other exit code, or 1 with a count that is not there,
+    # is a check that did not complete.
+    assert part["result"] == "{needs.drift.outputs.exit}"
+    # Only a count marked informational leaves the check passed.
+    counts = {count["count"]: count.get("informational", False) for count in part["counts"]}
+    assert counts == {
+        "{needs.drift.outputs.failing}": False,
+        "{needs.drift.outputs.stale}": False,
+        "{needs.drift.outputs.informational}": True,
+    }
+
+
+@pytest.mark.parametrize("ended", ["when-found", "when-failed"])
+def test_a_run_that_did_not_pass_names_its_owners_and_links_a_contributing_heading(
+    message: dict[str, Any], ended: str
+) -> None:
+    text = message["config"][ended]
     assert "SDK maintainers" in text
     assert "before the next scheduled run" in text
-    assert "<GUIDE_URL>" in text
-    assert "<RUN_URL>" in text
-
-
-@pytest.mark.parametrize(
-    ("result", "check_exit", "counts"),
-    [
-        ("failure", "2", NO_COUNTS),
-        ("failure", "", NO_COUNTS),
-        ("cancelled", "", NO_COUNTS),
-        ("failure", "0", COUNTS),
-        ("cancelled", "0", COUNTS),
-        ("failure", "1", NO_COUNTS),
-    ],
-    ids=[
-        "exit 2",
-        "failed before the check",
-        "cancelled",
-        "exit 0, failed job",
-        "exit 0, cancelled",
-        "exit 1 without counts",
-    ],
-)
-def test_slack_says_did_not_complete_when_there_is_no_result(
-    drift_workflow: dict[str, Any],
-    tmp_path: Path,
-    result: str,
-    check_exit: str,
-    counts: dict[str, str],
-) -> None:
-    message = slack_message(drift_workflow, tmp_path, result, check_exit, counts=counts)
-    text = "\n".join(message)
-    assert message[0] == ":warning: *<REPO> - API schema drift check did not complete*"
-    assert f"job result: {result}" in text
-    assert "SDK maintainers" in text
-    assert "<GUIDE_URL>" in text
-    assert "<RUN_URL>" in text
-    assert "passed" not in text
-    assert "drift found" not in text
-
-
-def test_the_slack_guide_link_points_at_a_contributing_heading(
-    drift_workflow: dict[str, Any],
-) -> None:
-    url = notify_step(drift_workflow, RENDER_STEP)["env"]["GUIDE_URL"]
-    page, _, anchor = url.partition("#")
-    assert page.endswith("/blob/main/CONTRIBUTING.md")
+    link = re.search(r"\]\(\{run\.repository-url\}/blob/main/CONTRIBUTING\.md#([\w-]+)\)", text)
+    assert link, text
     contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     headings = re.findall(r"^#+ (.+)$", contributing, re.MULTILINE)
     # GitHub's anchor: lower case, punctuation other than - and _ dropped, spaces as -.
     anchors = {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in headings}
-    assert anchor in anchors, f"CONTRIBUTING.md has no heading with the anchor #{anchor}"
+    assert link[1] in anchors, f"CONTRIBUTING.md has no heading with the anchor #{link[1]}"
 
 
 def test_notify_runs_after_a_failed_drift_job(drift_workflow: dict[str, Any]) -> None:

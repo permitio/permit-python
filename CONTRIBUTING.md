@@ -267,6 +267,26 @@ uv run python -m pytest -c skills/tests/pytest.ini skills/tests
 
 See [skills/tests/README.md](skills/tests/README.md).
 
+### Slack messages
+
+[permitio/actions/slack-notify](https://github.com/permitio/actions/tree/main/slack-notify)
+words and posts every Slack message. Each post is a step of a workflow, with what the message
+says as JSON in its `config`:
+
+- `security.yml`: the weekly message, and where the verified secrets are;
+- `schema-drift.yml` and `api-coverage.yml`: their results.
+
+The message reads the results of the jobs, and what the scripts write. `format_audit.py
+--slack-reports` writes the audit's findings and its exception list to two files, and
+`trufflehog-verified.sh` where each verified secret is to a third. `check_schema_drift.py` and
+`api_coverage.py` write their counts as step outputs.
+
+To change a message, change its `config`. To try the change, set `dry-run: true` on the step
+and start the workflow on your branch (Actions, Run workflow, or `gh workflow run <file> --ref
+<branch>`). The action then checks the message, posts nothing, and gives the message as JSON
+in its output `payload`. The log is public, so do not print the payload of `security.yml`
+there. Remove `dry-run` before the pull request: `test_ci_checks.py` fails on it.
+
 ### The CI scripts' tests
 
 `.github/scripts` holds the dependency audit's report formatter, the schema drift check, the
@@ -281,10 +301,12 @@ into an error. `test_ci_checks.py` also runs the bash of those three steps, read
 `PATH`, as GitHub's runners have them. It also checks that every `astral-sh/setup-uv` step
 sets `require-checksums`, so the step fails on a uv whose checksum neither the pinned
 setup-uv release bundles nor the step gives. Its last tests check that every Slack post in the
-workflows fails its job when Slack rejects it, and that the workflows read no secret but
-those listed under [Organization secrets](#organization-secrets); `test_check_docs_build.py` reads
-both workflows with yq, `test_check_schema_drift.py` runs `schema-drift.yml`'s Slack message
-step, read with yq, and `test_check_release_version.py` runs the tag check step of
+workflows is `permitio/actions/slack-notify`, fails its job when Slack rejects it and names
+every job it needs, that no other step reads a Slack webhook, and that the workflows read no
+secret but those listed under [Organization secrets](#organization-secrets);
+`test_check_docs_build.py` reads both workflows with yq, `test_check_schema_drift.py` reads
+`schema-drift.yml` with yq and checks what its Slack message reads, and
+`test_check_release_version.py` runs the tag check step of
 `python-sdk-publish.yml`, read with yq, with `uv` replaced by a stand-in.
 `test_check_release_branch.py` runs the branch check, and the steps of `python-sdk-publish.yml`
 and `docs-deploy.yml` that call it, against planted git repositories with a stand-in for `gh`,
@@ -478,8 +500,9 @@ of job results it gets is not `EXPECTED_JOBS`. When you delete a job, remove its
 `.github/workflows/security.yml` is the weekly dependency audit and secret scan. Every Monday
 at 09:00 UTC, and when started with Run workflow, it runs the same audit as the `Dependency
 Audit` job (`.github/actions/dependency-audit`), scans the whole history for secrets (see
-[Secret scanning](#secret-scanning)) and posts the results to the security channel in Slack.
-Each Slack message names the branch it scanned. The schedule runs on `main` only; `main`'s
+[Secret scanning](#secret-scanning)) and posts the results to the security channel in Slack
+(see [Slack messages](#slack-messages)), a clean scan too. Each Slack message names the branch
+it scanned. The schedule runs on `main` only; `main`'s
 copy starts this branch's copy every week (see
 [Releasing a 3.x security fix](#releasing-a-3x-security-fix)).
 It gates no pull request. Neither do the schema drift check (`schema-drift.yml`) and the
@@ -493,7 +516,7 @@ that, with the options actionlint uses.
 
 The repository's Actions settings allow only the actions GitHub owns and those of
 `aquasecurity/setup-trivy`, `aquasecurity/trivy-action`, `astral-sh/setup-uv`,
-`pypa/gh-action-pypi-publish`, `rhysd/actionlint`, `slackapi/slack-github-action` and
+`permitio/actions`, `pypa/gh-action-pypi-publish`, `rhysd/actionlint` and
 `zizmorcore/zizmor-action`, each pinned to a full commit SHA. A workflow that uses any other
 action, itself or through an action it uses, does not start. Install another tool from its
 release, pinned by version and checksum, as the secret scans install gitleaks and TruffleHog
@@ -736,19 +759,21 @@ workflow itself.
 
 The API schema changes without a commit here, so a red scheduled run (Mondays 08:00 UTC) is
 the only sign that the models fell behind. The `Notify Slack` job posts it to the channel
-the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to. It posts every scheduled run that did
+the `PERMITIO_RND_SLACK_WEBHOOK_URL` secret points to (see
+[Slack messages](#slack-messages)). It posts every scheduled run that did
 not pass and every manual run, so Run workflow tries the Slack path on demand. A post that
 Slack rejects fails `Notify Slack`, instead of passing with a warning.
 
 The SDK maintainers own a red scheduled run, and fix it before the next scheduled run, seven
 days later. The Slack message says which of two things happened:
 
-- **API schema drift found** (exit 1): the check ran and found new failing drift or a stale
-  allowlist entry; the job summary lists each one. Regenerate the models (above), or, for a
-  difference the SDK keeps on purpose, add an allowlist entry whose reason says why and
-  names the ticket that decided it. When the API returns something other than its schema,
-  follow the API and name the ticket that fixes the schema. Delete each stale entry.
-- **API schema drift check did not complete** (exit 2, or the job failed or was cancelled
+- **The API schema drift check found a problem** (exit 1): the check ran and found new
+  failing drift or a stale allowlist entry; the job summary lists each one. Regenerate the
+  models (above), or, for a difference the SDK keeps on purpose, add an allowlist entry whose
+  reason says why and names the ticket that decided it. When the API returns something other
+  than its schema, follow the API and name the ticket that fixes the schema. Delete each
+  stale entry.
+- **The API schema drift check did not complete** (exit 2, or the job failed or was cancelled
   before the check finished): there is no result, which is not a clean one. Read the log and
   run the workflow again. If it fails the same way, the job itself is broken, and fixing it
   has the same deadline.

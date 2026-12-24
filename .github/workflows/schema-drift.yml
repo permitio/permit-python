@@ -101,8 +101,8 @@ jobs:
   # always posts, pass or fail, so the Slack path can be tried on demand. The
   # message carries counts and links; the differences themselves are in the
   # job summary. It tells drift found (the check ran and failed) apart from a
-  # run that did not complete (no result); test_check_schema_drift.py runs the
-  # render step for each.
+  # run that did not complete (no result). A post Slack rejects fails this job;
+  # without the webhook, as in a fork, it posts nothing and logs a warning.
   notify:
     name: Notify Slack
     runs-on: ubuntu-24.04
@@ -113,73 +113,36 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'schedule' && needs.drift.result != 'success')
       )
-    env:
-      # The secrets context is not available in a job-level `if:`, so the
-      # webhook is read into the environment here and the steps below gate on
-      # whether it is actually set.
-      SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+    permissions: {}
     steps:
-      # A fork, or any repository without SLACK_WEBHOOK_URL, gets a warning
-      # here instead of a failed job.
-      - name: Check Slack webhook is configured
-        id: check
-        run: |
-          set -uo pipefail
-          if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
-            echo "::warning title=Slack not configured::SLACK_WEBHOOK_URL is not set on this repository, so the schema drift result was not posted. Add the secret to enable notifications."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Render Slack message
-        id: slack
-        if: steps.check.outputs.configured == 'true'
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          GUIDE_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails
-          REPO: ${{ github.repository }}
-          DRIFT_RESULT: ${{ needs.drift.result }}
-          CHECK_EXIT: ${{ needs.drift.outputs.exit }}
-          FAILING: ${{ needs.drift.outputs.failing }}
-          INFORMATIONAL: ${{ needs.drift.outputs.informational }}
-          STALE: ${{ needs.drift.outputs.stale }}
-        # Passed needs both a successful job and exit 0: a job that failed or
-        # was cancelled after the check wrote its exit code has no clean result.
-        # Drift found needs exit 1 and the counts the script writes before it
-        # exits 1; exit 1 without them is a crash, not a comparison.
-        run: |
-          set -uo pipefail
-          # A random delimiter: text that holds a fixed one would end the value
-          # early and write the lines after it as outputs of their own.
-          delimiter="SLACK_EOF_$(openssl rand -hex 16)"
-          {
-            echo "text<<${delimiter}"
-            if [ "${DRIFT_RESULT:-}" = "success" ] && [ "${CHECK_EXIT:-}" = "0" ]; then
-              echo ":white_check_mark: *${REPO} - API schema drift check passed*"
-              echo ">permit/api/models.py matches the API schema apart from allowlisted differences. ${INFORMATIONAL:-0} new informational."
-            else
-              if [ "${CHECK_EXIT:-}" = "1" ] && [ -n "${FAILING:-}" ]; then
-                echo ":x: *${REPO} - API schema drift found*"
-                echo ">permit/api/models.py differs from the API schema: ${FAILING:-0} new failing difference(s), ${STALE:-0} stale allowlist entry(ies), ${INFORMATIONAL:-0} new informational. The job summary lists them."
-              else
-                echo ":warning: *${REPO} - API schema drift check did not complete*"
-                echo ">The comparison did not run (job result: ${DRIFT_RESULT:-unknown}), so there is no result, which is not a clean one. Read the log and run the workflow again."
-              fi
-              echo ">The SDK maintainers own this run and fix it before the next scheduled run: ${GUIDE_URL}"
-            fi
-            echo ">${RUN_URL}"
-            echo "${delimiter}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Post to Slack
-        if: steps.check.outputs.configured == 'true'
-        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+      - name: Post the result to Slack
+        id: post
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d # v1.0.0
         with:
-          webhook: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          # A post Slack rejects fails this job; the default only logs a warning.
-          errors: true
-          # toJSON quotes and escapes the rendered text for the payload.
-          payload: |
-            text: ${{ toJSON(steps.slack.outputs.text) }}
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          config: |
+            {
+              "title": "The API schema drift check",
+              "post": "manual",
+              "parts": [
+                {
+                  "type": "check",
+                  "title": "API schema drift",
+                  "job": "drift",
+                  "result": "{needs.drift.outputs.exit}",
+                  "counts": [
+                    {"count": "{needs.drift.outputs.failing}", "one": "new failing difference", "many": "new failing differences"},
+                    {"count": "{needs.drift.outputs.stale}", "one": "stale allowlist entry", "many": "stale allowlist entries"},
+                    {"count": "{needs.drift.outputs.informational}", "one": "new informational difference", "many": "new informational differences", "informational": true}
+                  ],
+                  "passed": "`permit/api/models.py` matches the API schema apart from allowlisted differences",
+                  "when-found": "`permit/api/models.py` differs from the API schema. The job summary lists the differences.",
+                  "when-failed": "Read the log and run the workflow again."
+                }
+              ],
+              "when-found": "The SDK maintainers own this run and fix it before the next scheduled run: [When the schema drift job fails]({run.repository-url}/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails).",
+              "when-failed": "The SDK maintainers own this run and fix it before the next scheduled run: [When the schema drift job fails]({run.repository-url}/blob/main/CONTRIBUTING.md#when-the-schema-drift-job-fails)."
+            }

@@ -628,7 +628,7 @@ def test_curl_commands_finds_continued_lines_and_skips_comments() -> None:
 # every other process on the runner, and shows in error messages and traces.
 SECRET_VARIABLE = re.compile(
     r"\$\{?(PROJECT_API_KEY|ENV_API_KEY|PDP_API_KEY|ORG_PDP_API_KEY|PROJECT_PDP_API_KEY"
-    r"|SLACK_WEBHOOK_URL|SECURITY_SLACK_WEBHOOK_URL|GITHUB_TOKEN|GH_TOKEN)\b"
+    r"|\w*SLACK_WEBHOOK_URL|GITHUB_TOKEN|GH_TOKEN)\b"
 )
 DOCKER = re.compile(r"(?<![\w-])docker(?![\w-])")
 
@@ -662,7 +662,7 @@ def test_no_curl_or_docker_command_line_holds_a_secret() -> None:
     [
         'curl -H "Authorization: Bearer ${PROJECT_API_KEY}" https://a',
         'docker run -e PDP_API_KEY="$ENV_API_KEY" image',
-        "curl --max-time 5 https://hooks.example/$SLACK_WEBHOOK_URL",
+        "curl --max-time 5 https://hooks.example/$PERMITIO_RND_SLACK_WEBHOOK_URL",
     ],
 )
 def test_the_secret_check_finds_a_secret_on_a_command_line(command: str) -> None:
