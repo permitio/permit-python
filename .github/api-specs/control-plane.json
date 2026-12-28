@@ -1467,6 +1467,15 @@
         ]
       }
     },
+    "/v2/projects/{proj_id}/envs/{env_id}/policy-build": {
+      "get": {
+        "operationId": "get_policy_build_status",
+        "summary": "Get Policy Build Status",
+        "tags": [
+          "Environments"
+        ]
+      }
+    },
     "/v2/projects/{proj_id}/envs/{env_id}/stats": {
       "get": {
         "operationId": "stats_environments",
@@ -1530,6 +1539,13 @@
       "get": {
         "operationId": "get_policy_repo",
         "summary": "Get Policy Repo",
+        "tags": [
+          "Policy Git Repositories"
+        ]
+      },
+      "patch": {
+        "operationId": "update_policy_repo",
+        "summary": "Update Policy Repo",
         "tags": [
           "Policy Git Repositories"
         ]
