@@ -2013,7 +2013,8 @@ def run_snippet(code: str, namespace: dict[str, Any]) -> dict[str, Any]:
     exec(  # noqa: S102
         f"async def _snippet():\n{textwrap.indent(code, '    ')}\n    return locals()\n", namespace
     )
-    return asyncio.run(namespace["_snippet"]())
+    bound: dict[str, Any] = asyncio.run(namespace["_snippet"]())
+    return bound
 
 
 TIMESTAMP = "2024-01-01T00:00:00+00:00"
