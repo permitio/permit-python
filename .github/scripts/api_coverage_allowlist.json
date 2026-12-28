@@ -706,6 +706,14 @@
     },
     {
       "api": "control-plane",
+      "operation": "GET /v2/projects/{proj_id}/envs/{env_id}/policy-build",
+      "stage": "GA",
+      "status": "deferred",
+      "ticket": "PER-16337",
+      "reason": "Reads the outcome of an environment's last policy build; add on a request for checking policy builds from code."
+    },
+    {
+      "api": "control-plane",
       "operation": "POST /v2/projects/{proj_id}/envs/{env_id}/test_jwks",
       "stage": "GA",
       "status": "excluded",
@@ -751,6 +759,14 @@
       "status": "excluded",
       "ticket": "PER-16337",
       "reason": "One-time project setup (policy Git repositories), which the CLI and Terraform cover."
+    },
+    {
+      "api": "control-plane",
+      "operation": "PATCH /v2/projects/{proj_id}/repos/{repo_id}",
+      "stage": "GA",
+      "status": "excluded",
+      "ticket": "PER-16337",
+      "reason": "One-time project setup (policy Git repositories): it changes one setting of a repository."
     },
     {
       "api": "control-plane",
